@@ -14,7 +14,7 @@ from pydantic import SecretStr
 
 from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
-from app.workspace_host import cold, preview, reflink, repo_gc, repo_generations
+from app.workspace_host import cold, preview, reflink, repo_cold, repo_gc, repo_generations
 from app.workspace_host.host import RepositorySpec, WorkspaceHost
 from app.workspace_host.layout import read_json, write_json
 from app.workspace_host.operations import dispatch
@@ -553,6 +553,159 @@ def test_xfs_incremental_pack_keeps_unreferenced_blobs_readable(host, monkeypatc
     assert not any(pack.exists() for pack in small_packs)
     assert all(git_bytes(worktree, "cat-file", "blob", blob) == contents for blob, contents in objects)
     assert repo_generations.current(host.layout, base.stem) == base
+
+
+def test_loose_maintenance_handles_watermark_above_batch_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_LIGHT_BATCH_MIB", 64)
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_LIGHT_LOOSE_OBJECTS", 1000)
+    calls = []
+
+    def record(_cwd, *args):
+        calls.append(args)
+
+    repo_gc._light(tmp_path, [], 60, 192 * 1024**2, {}, record)
+    assert calls == [("-c", "maintenance.loose-objects.batchSize=20", "maintenance", "run", "--task=loose-objects")]
+
+
+def test_xfs_gc_disabled_still_archives_an_unbound_repository(host, monkeypatch):
+    if not host.pool:
+        pytest.skip("bare GC is specific to XFS")
+    source = repository(host)
+    checkout = task(host, source, "unused")
+    base = Path(host.require_state("unused")["entries"][0]["base"])
+    dispatch(host, "task.release", {"task_id": "unused"})
+    assert not checkout.exists()
+    host.collect(bound_urls=[], repo_pins={})
+    monkeypatch.setattr(settings, "WORKSPACE_UNUSED_REPO_TTL_HOURS", 0)
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_INTERVAL_HOURS", 0)
+    repo_gc.run_once(host, Event(), IdleNode())
+    assert not base.exists()
+
+
+def test_xfs_cold_task_survives_two_generation_retirements_and_undo(host, monkeypatch):
+    if not host.pool:
+        pytest.skip("bare GC is specific to XFS")
+    source = repository(host)
+    task_id = "retained"
+    checkout = task(host, source, task_id)
+    first = Path(host.require_state(task_id)["entries"][0]["base"])
+    original = revision(checkout, "HEAD")
+    pool = host.layout.root / "templates" / first.stem
+    template_file = pool / original / "tree" / "unchanged.bin"
+    template_inode = template_file.stat().st_ino
+
+    git(checkout, "config", "user.email", "test@example.test")
+    git(checkout, "config", "user.name", "Undo test")
+    (checkout / "committed.txt").write_text("historical commit")
+    previous = commit(checkout, "commit only referenced by Undo")
+    (checkout / "README.md").write_text("staged only in the saved index")
+    git(checkout, "add", "README.md")
+    staged = git(checkout, "rev-parse", ":README.md")
+    (checkout / "README.md").write_text("unstaged at Undo checkpoint")
+    checkpoint = dispatch(
+        host,
+        "task.snapshot_create",
+        {
+            "task_id": task_id,
+            "workspace_id": "workspace",
+            "workspace_name": "Workspace",
+            "task_name": "Task",
+            "provider": "none",
+        },
+    )
+    git(checkout, "reset", "--hard", original)
+    (checkout / "cold-only.txt").write_text("kept outside Undo checkpoint")
+    assert dispatch(host, "task.hibernate", {"task_id": task_id})
+    # Existing pre-journal workspaces stored only the cold checkpoint map.
+    path = host.layout.task_state(task_id)
+    state = read_json(path)
+    state.pop("cold_phase")
+    write_json(path, state)
+
+    gc = host.layout.root / "state" / "repo-gc"
+    missing_pin = "1" * len(original)
+    host.collect(bound_urls=[str(source)], repo_pins={first.stem: [original, missing_pin, "invalid"]})
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_HEAVY_PACKS", 1)
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_MIN_FREE_MIB", 0)
+    old = first
+    for _ in range(2):
+        timer = gc / f"{first.stem}.json"
+        write_json(timer, {**read_json(timer, {}), "next_at": 0, "last_heavy": 0})
+        repo_gc.run_once(host, Event(), IdleNode())
+        current = repo_generations.current(host.layout, first.stem)
+        assert current != old
+        assert read_json(path)["entries"][0]["base"] == str(old)
+        if old == first:
+            legacy = host.layout.root / "templates" / current.stem
+            legacy.mkdir()
+            (pool / original).rename(legacy / original)
+        write_json(gc / "cleanup.json", {"next": 0})
+        with monkeypatch.context() as iteration:
+            iteration.setattr(settings, "WORKSPACE_REPO_GC_INTERVAL_HOURS", 0)
+            repo_gc.run_once(host, Event(), IdleNode())
+        assert not old.exists()
+        assert not checkout.exists()
+        assert repo_generations.route(host.layout, first.stem)["retired"] is None
+        assert not (current / "objects" / "info" / "alternates").exists()
+        assert read_json(path)["entries"][0]["base"] == str(current)
+        assert template_file.stat().st_ino == template_inode
+        old = current
+
+    def fail_build(*_args):
+        pytest.fail("same commit must use the existing logical template")
+
+    monkeypatch.setattr(host.pool, "_build", fail_build)
+    task(host, source, "new-generation")
+    dispatch(host, "task.activate", {"task_id": task_id})
+    assert (checkout / "cold-only.txt").is_file()
+    dispatch(host, "task.snapshot", {"task_id": task_id, "action": "restore", "checkpoint": checkpoint["root"]})
+    assert revision(checkout, "HEAD") == previous
+    assert git(checkout, "rev-parse", ":README.md") == staged
+    assert (checkout / "README.md").read_text() == "unstaged at Undo checkpoint"
+    assert not (checkout / "cold-only.txt").exists()
+
+
+def test_xfs_cold_migration_can_retry_after_destination_refs_were_written(host, monkeypatch):
+    if not host.pool:
+        pytest.skip("bare GC is specific to XFS")
+    source = repository(host)
+    task_id = "interrupted"
+    checkout = task(host, source, task_id)
+    manifest = host.layout.task_state(task_id)
+    old = Path(read_json(manifest)["entries"][0]["base"])
+    assert dispatch(host, "task.hibernate", {"task_id": task_id})
+    host.collect(bound_urls=[str(source)], repo_pins={})
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_HEAVY_PACKS", 1)
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_MIN_FREE_MIB", 0)
+    repo_gc.run_once(host, Event(), IdleNode())
+    current = repo_generations.current(host.layout, old.stem)
+    first_checkpoint = revision(old, cold.cold_ref(task_id))
+    cleanup = host.layout.root / "state" / "repo-gc" / "cleanup.json"
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_INTERVAL_HOURS", 0)
+
+    def fail_binding(path, value):
+        if path == manifest:
+            raise OSError("interrupted before publishing task binding")
+        write_json(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo_cold, "write_json", fail_binding)
+        write_json(cleanup, {"next": 0})
+        repo_gc.run_once(host, Event(), IdleNode())
+    assert read_json(manifest)["entries"][0]["base"] == str(old)
+    assert revision(current, cold.cold_ref(task_id)) == first_checkpoint
+    dispatch(host, "task.activate", {"task_id": task_id})
+    (checkout / "changed.txt").write_text("changed between migration attempts")
+    write_json(manifest, {**read_json(manifest), "woke_at": 0})
+    assert dispatch(host, "task.hibernate", {"task_id": task_id})
+    new_checkpoint = revision(old, cold.cold_ref(task_id))
+    assert new_checkpoint != first_checkpoint
+    write_json(cleanup, {"next": 0})
+    repo_gc.run_once(host, Event(), IdleNode())
+    assert not old.exists()
+    assert revision(current, cold.cold_ref(task_id)) == new_checkpoint
+    dispatch(host, "task.activate", {"task_id": task_id})
+    assert (checkout / "changed.txt").read_text() == "changed between migration attempts"
 
 
 @pytest.mark.parametrize("kind", ["attributes", "pointer", "config", "submodule"])

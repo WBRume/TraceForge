@@ -14,6 +14,8 @@ from app.config import settings
 from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, _git_safe_env
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
+from .cgroup_cpu import counters
+
 
 class Deferred(Exception):
     """The current maintenance budget cannot accommodate this work."""
@@ -24,16 +26,24 @@ class Load:
         self.layout = layout
         device = layout.root.stat().st_dev
         self.device = Path(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}/stat")
+        self.cpu_counters = counters()
         self.previous = self._read()
         self.checked_at = 0.0
         self.overloaded = False
 
-    def _read(self) -> tuple[float, int, int, int]:
+    def _read(self):
         with Path("/proc/stat").open() as source:
             times = [int(value) for value in source.readline().split()[1:9]]
         # CPU iowait is reported separately from idle in /proc/stat.
         disk = self.device.read_text().split() if self.device.is_file() else []
-        return time.monotonic(), sum(times), sum(times[3:5]), int(disk[9]) if disk else 0
+        scoped = {}
+        for counter in self.cpu_counters:
+            try:
+                if sample := counter.read():
+                    scoped[counter] = sample
+            except (OSError, ValueError, KeyError, ZeroDivisionError):
+                continue
+        return time.monotonic(), sum(times), sum(times[3:5]), int(disk[9]) if disk else 0, scoped
 
     def busy(self) -> bool:
         if self.layout.repository_under_pressure():
@@ -49,6 +59,9 @@ class Load:
             cpu_ticks = sample[1] - self.previous[1]
             idle_ticks = sample[2] - self.previous[2]
             cpu = 100 * (1 - idle_ticks / cpu_ticks) if cpu_ticks > 0 else 0
+            for counter, (seconds, limit) in sample[4].items():
+                if counter in self.previous[4]:
+                    cpu = max(cpu, 100 * (seconds - self.previous[4][counter][0]) / (elapsed * limit))
             io = (sample[3] - self.previous[3]) / (10 * elapsed)
             self.overloaded = (
                 cpu >= settings.WORKSPACE_REPO_GC_MAX_CPU_PERCENT or io >= settings.WORKSPACE_REPO_GC_MAX_IO_PERCENT
@@ -68,7 +81,7 @@ class GitJob:
         seconds = settings.WORKSPACE_REPO_GC_HEAVY_SECONDS if heavy else settings.WORKSPACE_REPO_GC_LIGHT_SECONDS
         self.deadline = time.monotonic() + seconds
 
-    def __call__(self, cwd: Path, *args: str, data: bytes = b"") -> bytes:
+    def __call__(self, cwd: Path, *args: str, data: bytes = b"", env=None) -> bytes:
         self._check_budget()
         while self.load.busy():
             if not self.heavy:
@@ -80,7 +93,7 @@ class GitJob:
             command = [nice, "-n", "15", *command]
         if ionice := shutil.which("ionice"):
             command = [ionice, "-c", "3", *command]
-        env = _git_safe_env(unset=GIT_REPOSITORY_ENV_VARS)
+        env = _git_safe_env(env, unset=GIT_REPOSITORY_ENV_VARS)
         with (
             tempfile.TemporaryFile(dir=self.root) as stdin,
             tempfile.TemporaryFile(dir=self.root) as stdout,

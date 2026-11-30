@@ -19,6 +19,7 @@ from pydantic import ValidationError, validate_call
 from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
+from . import repo_generations
 from .host import WorkspaceHost
 from .layout import inside, relative, segment
 from .repository import allowed_url, git, git_result, validate_commit
@@ -131,15 +132,19 @@ class DiskOperations:
             )
             if current.parent != root_parent or current == root:
                 raise GitWorktreeError("恢复备份路径无效。", status_code=400)
-            admins = {
-                str(worktree): str(self.host.storage.admin_parent(base))
-                for base, worktree, _ in self.host._entries(task_id, self.host.require_state(task_id))
+            entries = list(self.host._entries(task_id, self.host.require_state(task_id)))
+            admins = {str(worktree): str(self.host.storage.admin_parent(base)) for base, worktree, _ in entries}
+            previous = {
+                str(worktree): repo_generations.previous_admin_dirs(self.layout, base, entry)
+                for base, worktree, entry in entries
+                if entry.get("previous_bases")
             }
             return snapshots._restore_worktree_sync(
                 str(root),
                 str(self.layout.task(task_id)),
                 str(current),
                 managed_git_dirs=admins,
+                previous_git_dirs=previous or None,
                 preserve_backup=preserve_backup,
             )
         if session_id:

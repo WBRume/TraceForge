@@ -403,6 +403,7 @@ def _restore_worktree_sync(
     current_backup_path: str,
     *,
     managed_git_dirs: dict[str, str] | None = None,
+    previous_git_dirs: dict[str, set[str]] | None = None,
     preserve_backup: bool = False,
 ) -> None:
     task_root = _task_root(task_root)
@@ -416,6 +417,7 @@ def _restore_worktree_sync(
             task_root,
             current_backup_path,
             managed_git_dirs=managed_git_dirs,
+            previous_git_dirs=previous_git_dirs,
             preserve_backup=preserve_backup,
         )
         return
@@ -427,6 +429,12 @@ def _restore_worktree_sync(
         for relative in metadata["manifest"]:
             store.safe_path(task_root, relative)
         store.validate_objects(object_store, metadata["manifest"])
+        if previous_git_dirs:
+            from app.domains.task.services.task_git_snapshot_store import _restore_and_validate_git_controls
+
+            _restore_and_validate_git_controls(
+                checkpoint_root, task_root, metadata, managed_git_dirs, previous_git_dirs
+            )
         repo_rels = [repo["repo_rel_path"] for repo in metadata["repositories"]]
         current = _capture_worktree(
             task_root,

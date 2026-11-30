@@ -680,7 +680,7 @@ def validate(payload: dict, *, rehash: bool = True) -> dict:
     return result
 
 
-def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs=None):
+def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs=None, previous_git_dirs=None):
     from app.domains.task.services import task_session_snapshot_service as service
 
     # A compensation checkpoint can own Git controls removed by an earlier restore.
@@ -698,10 +698,11 @@ def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs
         actual = git(repo["repo_path"], ["rev-parse", "--absolute-git-dir"]).decode().strip()
         if os.path.normcase(actual) != os.path.normcase(repo["git_dir"]):
             owned_dir = (managed_git_dirs or {}).get(repo["repo_path"])
+            previous = (previous_git_dirs or {}).get(repo["repo_path"], set())
             if (
                 not owned_dir
                 or Path(actual).parent != Path(owned_dir)
-                or Path(repo["git_dir"]).parent != Path(owned_dir)
+                or Path(repo["git_dir"]).parent not in {Path(owned_dir), *(Path(value) for value in previous)}
             ):
                 raise ValueError("Repository identity changed")
             # Hydration can allocate a new admin directory for the same worktree.
@@ -767,6 +768,7 @@ def restore(
     backup: str,
     *,
     managed_git_dirs: dict[str, str] | None = None,
+    previous_git_dirs: dict[str, set[str]] | None = None,
     preserve_backup: bool = False,
 ) -> None:
     from app.domains.task.services import task_session_snapshot_service as service
@@ -785,7 +787,7 @@ def restore(
             len(desired),
             (validated_at - started) * 1000,
         )
-        _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs)
+        _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs, previous_git_dirs)
 
         replay = preserve_backup and os.path.isfile(os.path.join(backup, "worktree.json"))
         if replay:

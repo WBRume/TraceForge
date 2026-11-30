@@ -14,23 +14,25 @@ from app.config import settings
 from app.core.filesystem import remove_owned_directory
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
+from . import repo_cold
 from . import repo_generations as generations
 from .layout import inside, read_json, write_json
+from .repo_objects import OID, append_pack, commits, copy_missing, sync_directory
 from .repo_process import Deferred, GitJob, Load
-from .repository import git, git_bytes, repo_key
+from .repository import git, repo_key
 
 logger = logging.getLogger(__name__)
 _MIB = 1024**2
-_OID = re.compile(r"[a-f0-9]{40}|[a-f0-9]{64}")
-_PACK = re.compile(r"(?:pack|loose)-[a-f0-9]{40,64}\.pack")
+_PACK = re.compile(r"(?:pack|loose|cold)-[a-f0-9]{40,64}\.pack")
 _PRIVATE = (
     "refs/traceforge/hibernated/",
-    "refs/traceforge/updates/",
     "refs/traceforge/initialize/",
     "refs/traceforge/fetch/",
     "refs/traceforge/maintenance/",
+    "refs/traceforge/templates/",
 )
 _PIN = "refs/traceforge/maintenance/"
+_TEMPLATE = "refs/traceforge/templates/"
 _FRESH_REFERENCES_SECONDS = 7200
 
 
@@ -83,7 +85,7 @@ def _loose(base, deadline):
             continue
         with os.scandir(shard) as objects:
             for item in objects:
-                if _OID.fullmatch(shard.name + item.name):
+                if OID.fullmatch(shard.name + item.name):
                     try:
                         used += item.stat(follow_symlinks=False).st_size
                         count += 1
@@ -103,7 +105,8 @@ def _light(base, packs, count, used, schedule, job):
         job(base, "multi-pack-index", "expire")
         schedule["redundant"] = False
         return
-    for_loose = count >= settings.WORKSPACE_REPO_GC_LIGHT_LOOSE_OBJECTS and used <= budget
+    loose_limit = settings.WORKSPACE_REPO_GC_LIGHT_LOOSE_OBJECTS
+    for_loose = count > 0 and (count >= loose_limit or used >= budget)
     batch = []
     total = 0
     for path, size in sorted(packs, key=lambda item: item[1]):
@@ -116,13 +119,15 @@ def _light(base, packs, count, used, schedule, job):
     if len(batch) >= 2 and (not for_loose or not schedule.get("packed_loose")):
         manifest = "".join(path.name + "\n" for path in batch).encode()
         oid = job(base, "pack-objects", "--stdin-packs", "objects/pack/pack", data=manifest).decode().strip()
-        if not _OID.fullmatch(oid):
+        if not OID.fullmatch(oid):
             raise GitWorktreeError("Invalid consolidated pack ID")
         job(base, "multi-pack-index", "write", "--no-incremental", "--no-bitmap", f"--preferred-pack=pack-{oid}.idx")
         schedule["redundant"] = True
         schedule["packed_loose"] = True
     elif for_loose:
-        batch_size = settings.WORKSPACE_REPO_GC_LIGHT_LOOSE_OBJECTS
+        # Git bounds this step by count. Use the sampled mean to size one
+        # batch while preserving progress even for a single large object.
+        batch_size = max(1, min(loose_limit, budget * count // max(used, 1)))
         job(
             base,
             "-c",
@@ -167,36 +172,25 @@ def _build(source, staged, pins, refs, job):
         ("core.trustctime", "true"),
     ):
         job(staged, "config", "--local", key, value)
-    refs.update({_PIN + oid: oid for oid in pins})
+    available = commits(source, pins, job)
+    if missing := set(pins) - available:
+        logger.info("Skipping %d unavailable fixed commits while building %s", len(missing), source.name)
+    refs.update({_PIN + oid: oid for oid in available})
     _transfer_roots(source, staged, refs, set(), job)
 
 
 def _transfer_roots(source, staged, refs, known, job):
     roots = sorted(set(refs.values()))
-    if not roots or any(not _OID.fullmatch(oid) for oid in roots):
+    if not roots:
         raise Deferred("missing or invalid repository roots")
     # All roots are resolved on the source. The pack is full and written
     # directly into the new store, so it has no alternates or live pack links.
-    job(
-        source,
-        "-c",
-        "core.fsync=all",
-        "--no-replace-objects",
-        "pack-objects",
-        "--revs",
-        "--non-empty",
-        str(staged / "objects" / "pack" / "pack"),
-        data=("\n".join([*roots, *("^" + oid for oid in sorted(known))]) + "\n").encode(),
-    )
+    append_pack(source, staged, set(roots), known, job)
     updates = "".join(f"create {ref} {oid}\n" for ref, oid in sorted(refs.items()))
     job(staged, "-c", "core.fsync=all", "update-ref", "--stdin", data=updates.encode("utf-8", "surrogateescape"))
     job(staged, "fsck", "--connectivity-only", "--no-reflogs", "--no-dangling")
-    for path in (staged / "objects" / "pack", staged, staged.parent):
-        handle = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(handle)
-        finally:
-            os.close(handle)
+    for path in (staged, staged.parent):
+        sync_directory(path)
 
 
 def _binding_snapshot(host, key, request_path):
@@ -239,6 +233,7 @@ def _rotate(host, key, base, request_path, path, schedule, required_bytes, job):
     write_json(path, schedule)
     with host.layout.repository_use(base):
         refs = _refs(host, base, job)
+        refs.update({_TEMPLATE + oid: oid for oid in commits(base, host.pool.ready_commits(base), job)})
         _build(base, staged, pins, refs, job)
     known = set(refs.values())
     for _ in range(4):
@@ -249,10 +244,11 @@ def _rotate(host, key, base, request_path, path, schedule, required_bytes, job):
         if job.stop.wait(0.025):
             raise Deferred("node is stopping")
         snapshot = _binding_snapshot(host, key, request_path)
-        if additions := snapshot[2] - pins:
+        with host.layout.repository_use(base):
+            additions = commits(base, snapshot[2] - known, job)
+        if additions:
             with host.layout.repository_use(base):
                 _transfer_roots(base, staged, {_PIN + oid: oid for oid in additions}, known, job)
-            pins |= additions
             known |= additions
     raise Deferred("repository bindings continued to change during publication")
 
@@ -278,26 +274,21 @@ def _owned(host, base):
     return worktrees.is_dir() and next(worktrees.iterdir(), None) is not None
 
 
-def _orphaned_refs(base, current):
+def _orphaned_refs(host, base, current):
     # Retain user-created refs if their exact tips were not transferred. The
     # remote-tracking tips are a cache and are fetched on subsequent admission.
     args = ("for-each-ref", "--format=%(objectname) %(refname)")
     carried = set(git(current, *args).splitlines())
+    carried.update(repo_cold.transferred_branches(host, base))
     return any(
         line not in carried and not line.partition(" ")[2].startswith((*_PRIVATE, "refs/remotes/origin/"))
         for line in git(base, *args).splitlines()
     )
 
 
-def _has_pins(base, pins):
-    if not pins:
-        return True
-    if any(not _OID.fullmatch(pin) for pin in pins):
-        return False
-    result = git_bytes(
-        base, "cat-file", "--batch-check=%(objectname) %(objecttype)", data=("\n".join(sorted(pins)) + "\n").encode()
-    )
-    return {line.split()[0].decode() for line in result.splitlines() if line.endswith(b" commit")} == pins
+def _has_pins(source, destination, pins):
+    available = commits(source, pins)
+    return commits(destination, available) == available
 
 
 def _retire(host, key, base, request_path=None, references=None, *, unused=False):
@@ -316,8 +307,9 @@ def _retire(host, key, base, request_path=None, references=None, *, unused=False
         if not unused and base.is_dir():
             current = generations.current(layout, key)
             with layout.repository_use(current):
-                if not _has_pins(current, pins) or _orphaned_refs(base, current):
+                if not _has_pins(base, current, pins) or _orphaned_refs(host, base, current):
                     return False
+            host.pool.adopt_legacy(base)
     with (
         layout.lock("repo-route", key, timeout=0),
         layout.repository_use(base, shared=False, timeout=0),
@@ -333,14 +325,16 @@ def _retire(host, key, base, request_path=None, references=None, *, unused=False
             )
         ):
             return False
-        templates = layout.scoped("templates", layout.root / "templates" / base.stem)
-        for target in (templates, base):
+        pools = {key, base.stem} if unused else {base.stem} - {key}
+        for target in (*(layout.scoped("templates", layout.root / "templates" / name) for name in pools), base):
             if target.is_dir():
                 trash = layout.root / "trash" / f"repo-{target.name}-{uuid4().hex}"
                 target.rename(trash)
                 os.utime(trash, None)
         if not unused:
             generations.forget_retired(layout, key, base)
+    if not unused:
+        remove_owned_directory(repo_cold.receipts(host, base))
     return True
 
 
@@ -386,7 +380,9 @@ def _maintain(host, state, bound, references, request_path, stop, lock_fd, load)
             now >= last_heavy + new_interval
             or used >= _MIB * settings.WORKSPACE_REPO_GC_HEAVY_LOOSE_MIB
             or cruft_bytes >= _MIB * settings.WORKSPACE_REPO_GC_HEAVY_CRUFT_MIB
-            or len(packs) >= settings.WORKSPACE_REPO_GC_HEAVY_PACKS
+            # Cold transfers are compacted by the light pass. Counting them as
+            # build pressure could immediately rotate the same retained tasks again.
+            or sum(not pack.name.startswith("cold-") for pack, _ in packs) >= settings.WORKSPACE_REPO_GC_HEAVY_PACKS
         )
         if heavy and references["pins"] is not None and now >= schedule.get("retry_heavy_at", 0):
             try:
@@ -422,7 +418,31 @@ def _maintain(host, state, bound, references, request_path, stop, lock_fd, load)
         write_json(path, schedule)
 
 
-def _collect_repositories(host, bound, references, request_path):
+def _drain_retired(host, key, old, current, references, request_path, job):
+    with host._use_repositories([old, current]):
+        pins = set(references["pins"].get(key, [])) | generations.workspace_pins(host.layout, key)
+        installed = repo_cold.refs_at(current, (), job)
+        transferred = repo_cold.transferred_branches(host, old)
+        refs = {
+            name: oid
+            for name, oid in _refs(host, old, job).items()
+            if name not in installed
+            and f"{oid} {name}" not in transferred
+            and not name.startswith("refs/remotes/origin/")
+        }
+        existing = commits(old, pins, job)
+        refs.update({_PIN + oid: oid for oid in existing - commits(current, existing, job)})
+        if refs:
+            anchors = {
+                oid for name, oid in installed.items() if name.startswith(("refs/heads/", "refs/remotes/origin/"))
+            }
+            copy_missing(old, current, set(refs.values()), job, anchors=anchors)
+            repo_cold.publish_refs(host.layout, current, refs)
+    repo_cold.migrate_batch(host, old, current, job)
+    _retire(host, key, old, request_path, references)
+
+
+def _collect_repositories(host, bound, references, request_path, stop, lock_fd, load):
     root = host.layout.root / "repos"
     for key in sorted({key for base in root.iterdir() if (key := generations.key_for(base.name))}):
         value = generations.route(host.layout, key)
@@ -430,12 +450,14 @@ def _collect_repositories(host, bound, references, request_path):
         try:
             if retired := value["retired"]:
                 physical = generations.generation(host.layout, key, retired)
-                _retire(host, key, physical, request_path, references)
+                if not _retire(host, key, physical, request_path, references) and not load.busy():
+                    job = GitJob(host.layout.transfers, stop, lock_fd, load, heavy=True)
+                    _drain_retired(host, key, physical, base, references, request_path, job)
             elif key not in bound and base.is_dir():
                 cutoff = time.time() - settings.WORKSPACE_UNUSED_REPO_TTL_HOURS * 3600
                 if base.stat().st_mtime < cutoff:
                     _retire(host, key, base, request_path, references, unused=True)
-        except (GitWorktreeError, OSError) as error:
+        except (Deferred, GitWorktreeError, OSError) as error:
             if getattr(error, "status_code", None) != 503:
                 logger.warning("Repository retirement deferred for %s: %s", key, error)
 
@@ -459,14 +481,13 @@ def run_once(host, stop: Event, load: Load) -> None:
                         "version": references.get("version"),
                     },
                 )
-            if not settings.WORKSPACE_REPO_GC_INTERVAL_HOURS or stop.is_set():
-                return
-            if not references_fresh or load.busy():
+            if stop.is_set() or not references_fresh:
                 return
             bound = {repo_key(url) for url in references["bound_urls"]}
             if time.time() >= cleanup.get("next", 0) and references.get("pins") is not None:
-                _collect_repositories(host, bound, references, request_path)
-            _maintain(host, state, bound, references, request_path, stop, lock_fd, load)
+                _collect_repositories(host, bound, references, request_path, stop, lock_fd, load)
+            if settings.WORKSPACE_REPO_GC_INTERVAL_HOURS and not load.busy():
+                _maintain(host, state, bound, references, request_path, stop, lock_fd, load)
     except GitWorktreeError as error:
         if error.status_code != 503:
             raise

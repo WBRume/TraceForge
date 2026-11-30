@@ -42,6 +42,17 @@ def current(layout: Layout, key: str) -> Path:
     return generation(layout, key, route(layout, key)["current"])
 
 
+def previous_admin_dirs(layout: Layout, base: Path, entry: dict) -> set[str]:
+    key = key_for(base.name)
+    directories = set()
+    for value in entry.get("previous_bases", ()):
+        previous = generation(layout, key, Path(value).name)
+        if Path(value) != previous:
+            raise GitWorktreeError("工作区历史仓库路径无效。")
+        directories.add(str(previous / "worktrees"))
+    return directories
+
+
 @contextmanager
 def reserve(layout: Layout, key: str):
     # Retirement uses the same gate. Resolve the pointer and take the physical
