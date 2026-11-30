@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import stat
 import tarfile
 import tempfile
 from contextlib import contextmanager
@@ -67,12 +68,22 @@ def preflight(worktree: Path) -> None:
         raise GitWorktreeError("任务仓库存在未合并的索引项，暂不能休眠。")
 
 
-def _raw_overlay(worktree: Path, canonical: str, env: dict, since: int, inherited: list[str]) -> tuple[str, list[str]]:
-    from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
+def _quote_hash_path(path: bytes) -> bytes:
+    # hash-object accepts Git's C-style quoting on its newline-delimited stdin.
+    if all(32 <= byte < 127 and byte not in (34, 92) for byte in path):
+        return path + b"\n"
+    return (
+        b'"'
+        + b"".join(
+            bytes((byte,)) if 32 <= byte < 127 and byte not in (34, 92) else f"\\{byte:03o}".encode() for byte in path
+        )
+        + b'"\n'
+    )
 
+
+def _raw_overlay(worktree: Path, canonical: str, env: dict, since: int, inherited: list[str]) -> tuple[str, list[str]]:
     inherited_paths = set(inherited)
-    updates = bytearray()
-    exact_paths = []
+    files = []
     for row in git_bytes(worktree, "ls-tree", "-r", "-z", canonical).split(b"\0"):
         if not row:
             continue
@@ -81,30 +92,38 @@ def _raw_overlay(worktree: Path, canonical: str, env: dict, since: int, inherite
         if kind != b"blob":
             continue
         relative = os.fsdecode(name)
-        path = worktree / relative
-        info = path.lstat()
+        info = (worktree / relative).lstat()
         recent = info.st_ctime_ns >= since if os.name != "nt" else info.st_mtime_ns >= since
         if not recent and relative not in inherited_paths:
             continue
-        if path.is_symlink():
-            raw_oid = git_bytes(worktree, "hash-object", "-w", "--stdin", data=os.fsencode(os.readlink(path))).strip()
-        else:
-            with path.open("rb") as source:
-                result = run_git(
-                    ["hash-object", "-w", "--stdin"],
-                    cwd=str(worktree),
-                    decode_text=False,
-                    stdin_file=source,
-                    unset_env=GIT_REPOSITORY_ENV_VARS,
-                )
-            if result.returncode:
-                raise GitWorktreeError("读取休眠工作区文件失败。")
-            raw_oid = result.stdout.strip()
+        # The canonical tree already stores symlink targets as raw bytes.
+        if stat.S_ISLNK(info.st_mode) and mode == b"120000":
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise GitWorktreeError("捕获休眠快照时工作区文件类型发生变化。")
+        files.append((name, mode, oid))
+
+    updates = bytearray()
+    exact_paths = []
+    if files:
+        oids = git_bytes(
+            worktree,
+            "hash-object",
+            "-w",
+            "--stdin-paths",
+            "--no-filters",
+            data=b"".join(_quote_hash_path(name) for name, _, _ in files),
+        ).splitlines()
+        if len(oids) != len(files):
+            raise GitWorktreeError("休眠原始文件的 Git 对象数量不匹配。")
+    else:
+        oids = []
+    for (name, mode, oid), raw_oid in zip(files, oids, strict=True):
         if raw_oid != oid:
             updates.extend(mode + b" " + raw_oid + b"\t" + name + b"\0")
         else:
             # Even equal blobs may differ from the bytes written by checkout filters.
-            exact_paths.append(relative)
+            exact_paths.append(os.fsdecode(name))
     if updates:
         git_bytes(worktree, "update-index", "-z", "--index-info", data=bytes(updates), env=env)
     return git(worktree, "write-tree", env=env), exact_paths
@@ -166,14 +185,14 @@ def restore(
                 git(worktree, *cmd, "read-tree", raw, env=env)
                 paths = b"".join(os.fsencode(name) + b"\0" for name in exact_paths)
                 git_bytes(worktree, *cmd, "checkout-index", "--force", "-z", "--stdin", data=paths, env=env)
-    git(worktree, "reset", "--mixed", "--no-refresh", head)
+    with layout.repository_lock(base):
+        git(worktree, "reset", "--mixed", "--no-refresh", head)
     git(worktree, "read-tree", index)
     if cache_stats:
         from .reflink import _stamp_index
 
         dirty = set(_changed_paths(base, index, canonical))
-        if overlay.returncode != 0:
-            dirty.update(changed)
+        dirty.update(changed)
         git(worktree, "update-index", "--index-version", "2")
         _stamp_index(index_path, index_path, worktree, git(base, "rev-parse", "--show-object-format"), skip=dirty)
     return changed + exact_paths

@@ -707,6 +707,12 @@ async def _notify_undo(task_id: str, operation_id: str, result: dict[str, Any]) 
         )
     except Exception:
         logger.exception("Task session undo broadcast failed: task={}, operation={}", task_id, operation_id)
+    try:
+        from app.domains.websocket.ws.public_share_manager import notify_task_shares_history_changed
+
+        await notify_task_shares_history_changed(task_id)
+    except Exception:
+        logger.exception("Task session undo share nudge failed: task={}", task_id)
 
 
 def _managed_undo_target(db, task_id: str, message_id: str, operation_id: str) -> tuple[dict, str] | None:
@@ -772,13 +778,6 @@ async def _run_managed_undo(run_txn, context: dict, task_snapshot, actor_user_id
         if isinstance(exc, TaskSessionUndoError):
             raise
         raise TaskSessionUndoError("撤回尚未完成，请重试同一操作。恢复快照已保留。", code="UNDO_FAILED") from exc
-
-    try:
-        from app.domains.websocket.ws.public_share_manager import notify_task_shares_history_changed
-
-        await notify_task_shares_history_changed(task_id)
-    except Exception:
-        logger.exception("Task session undo share nudge failed: task={}", task_id)
 
 
 async def _run_legacy_undo(run_txn, context: dict, task_snapshot, actor_user_id: str) -> dict:

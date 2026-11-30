@@ -159,7 +159,8 @@ def write_cli_workspace_copy(task: SddTask, file_name: str, file_content: bytes)
 
 def _managed_filename(file_name: str) -> str:
     stem, ext = os.path.splitext(normalize_filename(file_name))
-    return stem[:120].rstrip(".") + ext[:24].rstrip(".")
+    stem = stem.lstrip("-._")[:120].rstrip(".") or "document"
+    return stem + ext[:24].rstrip(".")
 
 
 def _managed_reference(path: str) -> tuple[dict, tuple[str, str, str, str]]:
@@ -183,6 +184,13 @@ def open_original(path: str):
     return asset_files.read(workspace_host.local_host(), *keys)
 
 
+def download_original(path: str):
+    profile, keys = _managed_reference(path)
+    if settings.WORKSPACE_HOST_MODE == "remote":
+        return binary.download(profile, _original_route(keys), asset_files.MAX_ASSET_BYTES)
+    return binary.download_file(asset_files.read(workspace_host.local_host(), *keys))
+
+
 def materialize_spec(path: str) -> str:
     profile, (task_id, asset_id, version_id, name) = _managed_reference(path)
     return workspace_host.call(
@@ -196,7 +204,7 @@ def local_original(path: str):
     if not path.startswith(MANAGED_PREFIX):
         yield path
         return
-    with tempfile.TemporaryDirectory(prefix="traceforge-asset-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="traceforge-asset-", dir=binary.transfer_directory()) as temporary:
         target = Path(temporary, path.rsplit("/", 1)[-1])
         with open_original(path) as source, target.open("wb") as output:
             shutil.copyfileobj(source, output, length=binary.CHUNK_BYTES)

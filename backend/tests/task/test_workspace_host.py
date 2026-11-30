@@ -2,8 +2,10 @@
 
 import hashlib
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from uuid import uuid4
 
 import pytest
@@ -12,9 +14,11 @@ from pydantic import SecretStr
 
 from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
-from app.workspace_host.host import WorkspaceHost
+from app.workspace_host import cold, preview, reflink
+from app.workspace_host.host import RepositorySpec, WorkspaceHost
+from app.workspace_host.layout import read_json, write_json
 from app.workspace_host.operations import dispatch
-from app.workspace_host.repository import LFS_ERROR, SUBMODULE_ERROR, git, git_bytes, revision
+from app.workspace_host.repository import LFS_ERROR, SUBMODULE_ERROR, git, git_bytes, git_result, revision
 
 
 def commit(repo, message):
@@ -276,6 +280,162 @@ def test_delayed_archive_preserves_a_recreated_workspace(host):
     assert (host.layout.root / "trash" / "workspace-old" / "old.txt").is_file()
 
 
+def test_legacy_cold_capture_batches_raw_paths_and_skips_raw_stat(host, monkeypatch):
+    repo = repository(host)
+    (repo / ".gitattributes").write_bytes(b"*.txt text eol=lf\n")
+    (repo / "raw.txt").write_bytes(b"exact\n")
+    commit(repo, "text attributes")
+    checkout = task(host, repo, "legacy")
+    state_path = host.layout.task_state("legacy")
+    state = read_json(state_path)
+    state.pop("raw_since_ns")
+    write_json(state_path, state)
+    paths = {f"nested file {index}.txt": b"line\n" for index in range(80)}
+    if os.name != "nt":
+        paths['line\nbreak\tand"quote\\.txt'] = b"LF\n"
+    paths["中文.txt"] = b"translated\r\n"
+    paths["raw.txt"] = b"exact\r\n"
+    for name, data in paths.items():
+        (checkout / name).write_bytes(data)
+
+    hash_calls = []
+    run = cold.git_bytes
+
+    def record(root, *args, **options):
+        if args[0] == "hash-object":
+            hash_calls.append(args)
+        return run(root, *args, **options)
+
+    monkeypatch.setattr(cold, "git_bytes", record)
+    stamp = reflink._stamp_index
+    omitted = []
+
+    def stamp_stats(*args, **kwargs):
+        omitted.extend(kwargs.get("skip", ()))
+        return stamp(*args, **kwargs)
+
+    monkeypatch.setattr(reflink, "_stamp_index", stamp_stats)
+    assert dispatch(host, "task.hibernate", {"task_id": "legacy"})
+    assert hash_calls == [("hash-object", "-w", "--stdin-paths", "--no-filters")]
+    dispatch(host, "task.activate", {"task_id": "legacy"})
+    for name, data in paths.items():
+        assert (checkout / name).read_bytes() == data
+    if host.pool:
+        assert "raw.txt" in omitted
+    assert git(checkout, "status", "--porcelain", "--", "raw.txt") == ""
+
+
+def test_dashboard_releases_mutation_lock_while_scanning(host, monkeypatch):
+    from app.domains.dashboard.services import diorama_repository
+
+    repo = repository(host)
+    config = spec(host, repo)
+    entries = dispatch(host, "workspace.prepare_batch", {**config, "workspace_id": "workspace"})
+    base = Path(entries[0]["base"])
+    started, finish = Event(), Event()
+
+    def scan(path, sha, since):
+        started.set()
+        assert finish.wait(10)
+        return {"head": sha}
+
+    monkeypatch.setattr(diorama_repository, "scan_committed_tree", scan)
+    with ThreadPoolExecutor(1) as worker:
+        future = worker.submit(
+            host.scan_repository, config["workspace_path"], RepositorySpec(**config["repositories"][0]), 0
+        )
+        try:
+            assert started.wait(10)
+            with host.layout.repository_lock(base, timeout=0):
+                assert base.is_dir()
+            with (
+                pytest.raises(GitWorktreeError, match="资源正忙"),
+                host.layout.repository_use(base, shared=False, timeout=0),
+            ):
+                pytest.fail("repository lifetimes cannot overlap maintenance")
+        finally:
+            finish.set()
+        assert future.result(timeout=10)["head"] == entries[0]["sha"]
+
+
+def test_failed_release_revokes_preview_and_collector_retries(host, monkeypatch):
+    repo = repository(host)
+    config = spec(host, repo)
+    monkeypatch.setattr(settings, "WORKSPACE_AGENT_TOOL_URL", "http://node.test")
+    result = dispatch(
+        host, "workspace.preview_prepare", {**config, "preview_id": "preview", "pins": {}, "remote_tools": True}
+    )
+    record, root = preview._record(host, "preview")
+    state = read_json(record)
+    tools = preview.PreviewTools(host, "preview", root, record.with_suffix(".result"), state)
+    tools.ensure_active()
+    assert result["binding"]["headers"]["Authorization"].endswith(state["token"])
+
+    def fail(*_args, **_kwargs):
+        raise OSError("directory busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(preview.candidates, "remove", fail)
+        with pytest.raises(OSError, match="directory busy"):
+            preview.release(host, "preview")
+    revoked = read_json(record)
+    assert not revoked["ready"] and revoked["token"] is None and revoked["expires"] == 0
+    from app.agents.domain_tools.runtime import DomainRunUnavailable
+
+    with pytest.raises(DomainRunUnavailable, match="DOMAIN_RUN_REVOKED"):
+        tools.ensure_active()
+    preview.collect(host)
+    assert not root.exists() and not record.exists()
+
+    dispatch(host, "workspace.preview_release", {"preview_id": "late"})
+    with pytest.raises(GitWorktreeError, match="预览作业已释放"):
+        dispatch(host, "workspace.preview_prepare", {**config, "preview_id": "late", "pins": {}})
+
+
+def test_release_preserves_existing_task_archive(host):
+    params = {"task_id": "old", "workspace_path": str(host.layout.root / "workspaces" / "empty"), "repositories": []}
+    dispatch(host, "task.register", params)
+    dispatch(host, "task.materialize", {"task_id": "old"})
+    (host.layout.task("old") / "new.txt").touch()
+    trash = host.layout.root / "trash"
+    (trash / "old").mkdir()
+    (trash / "old" / "before.txt").touch()
+    for _ in range(2):
+        dispatch(host, "task.release", {"task_id": "old"})
+    assert (trash / "old" / "before.txt").is_file()
+    assert len(list(trash.glob("old-*/new.txt"))) == 1
+    assert not host.layout.task_state("old").exists()
+
+
+def test_active_xfs_bare_gc_prunes_old_dangling_objects_and_keeps_pins(host):
+    if not host.pool:
+        pytest.skip("bare GC is specific to XFS")
+    source = repository(host)
+    checkout = task(host, source, "active")
+    entry = host.require_state("active")["entries"][0]
+    base = Path(entry["base"])
+    (checkout / "staged.txt").write_bytes(b"staged by an active task\n")
+    git(checkout, "add", "staged.txt")
+    staged = git(checkout, "rev-parse", ":staged.txt")
+    oid = git_bytes(base, "hash-object", "-w", "--stdin", data=b"orphan for scheduled GC\n").decode().strip()
+    loose = base / "objects" / oid[:2] / oid[2:]
+    past = time.time() - 30 * 24 * 3600
+    os.utime(loose, (past, past))
+    os.utime(base / "objects" / staged[:2] / staged[2:], (past, past))
+    host.collect(bound_urls=[str(source)], repo_pins={base.stem: [entry["sha"]]})
+    assert loose.is_file()
+    timer = host.layout.root / "state" / "repo-gc" / f"{base.stem}.json"
+    write_json(timer, {"next_at": 0})
+    with host.layout.repository_use(base):
+        host.collect(bound_urls=[str(source)], repo_pins={})
+        assert loose.is_file()
+    host.collect(bound_urls=[str(source)], repo_pins={base.stem: [entry["sha"]]})
+    assert git_result(base, "cat-file", "-e", oid).returncode != 0
+    assert git(base, "cat-file", "blob", staged) == "staged by an active task"
+    assert revision(base, "refs/traceforge/maintenance/" + entry["sha"]) == entry["sha"]
+    assert git(checkout, "status", "--porcelain") == "A  staged.txt"
+
+
 @pytest.mark.parametrize("kind", ["attributes", "pointer", "config", "submodule"])
 def test_unsupported_repository_is_refused_at_binding_and_task_creation(tmp_path, kind):
     host = WorkspaceHost(str(tmp_path / "data"), "worktree", "test-node", 2)
@@ -349,11 +509,20 @@ def test_xfs_mode_refuses_non_xfs(tmp_path):
 
 
 def test_cold_task_objects_and_journal_use_node_storage(tmp_path, monkeypatch):
+    from app.workspace_host import binary
     from app.workspace_host.api import app
 
     monkeypatch.setattr(settings, "WORKSPACE_DATA_ROOT", str(tmp_path / "node"))
     monkeypatch.setattr(settings, "WORKSPACE_NODE_ID", "test-node")
     monkeypatch.setattr(settings, "WORKSPACE_AGENT_TOKEN", SecretStr("test-bearer"))
+    open_spool = binary.temporary_file
+    spool_paths = []
+
+    def track_spool(path=None):
+        spool_paths.append(path)
+        return open_spool(path)
+
+    monkeypatch.setattr(binary, "temporary_file", track_spool)
     with TestClient(app, headers={"Authorization": "Bearer test-bearer"}) as http:
         host = app.state.host
         tree = task(host, repository(host), "test-task")
@@ -362,7 +531,13 @@ def test_cold_task_objects_and_journal_use_node_storage(tmp_path, monkeypatch):
         digest = hashlib.sha256(raw).hexdigest()
         url = f"/v1/tasks/test-task/objects/{digest}"
         assert http.put(url, content=raw).json() == {"sha256": digest, "size": len(raw)}
-        assert http.get(url).content == raw
+        download = http.get(url)
+        assert download.content == raw
+        assert download.headers["content-length"] == str(len(raw))
+        asset_url = "/v1/tasks/test-task/assets/asset/version/spec.md"
+        assert http.put(asset_url, content=b"# original\n").status_code == 200
+        assert http.get(asset_url).content == b"# original\n"
+        assert spool_paths == [host.layout.transfers, host.layout.transfers]
         assert http.put(url, content=b"invalid").status_code == 422
 
         def journal(action, **extra):

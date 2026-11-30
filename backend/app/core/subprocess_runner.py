@@ -20,6 +20,8 @@ import os
 import signal
 import subprocess
 from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
+from threading import Timer
 from typing import BinaryIO
 
 from app.config import settings
@@ -196,6 +198,34 @@ def run_git(
         stdin_file=stdin_file,
         stdout_file=stdout_file,
     )
+
+
+@contextmanager
+def git_stdout(args: list[str], *, cwd: str, request: bytes):
+    """Own a Git pipe for small plumbing requests with potentially large output."""
+    with subprocess.Popen(
+        ["git", *args],
+        cwd=cwd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=_git_safe_env(unset=GIT_REPOSITORY_ENV_VARS),
+        **_process_group_kwargs(),
+    ) as process:
+        timeout = max(1.0, float(settings.GIT_COMMAND_TIMEOUT_SECONDS))
+        watchdog = Timer(timeout, terminate_process_tree, args=(process,))
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            with process.stdin as stdin:
+                stdin.write(request)
+            yield process.stdout
+        finally:
+            watchdog.cancel()
+            if process.poll() is None:
+                terminate_process_tree(process)
+                if process.poll() is None:
+                    process.kill()
 
 
 def check_completed(

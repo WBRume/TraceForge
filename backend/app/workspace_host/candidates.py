@@ -1,6 +1,8 @@
 """Reflink-backed disposable checkouts for repository updates."""
 
 import shutil
+from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
 from app.domains.task.services.repository_updates import git as update_git
@@ -14,14 +16,16 @@ def register(host, base: Path, destination: Path, sha: str) -> None:
     git(base, "worktree", "add", "--no-checkout", "--detach", str(destination), sha)
 
 
-def populate(host, base: Path, destination: Path, sha: str) -> None:
-    git(destination, "update-ref", "--no-deref", "HEAD", sha)
+def populate(host, base: Path, destination: Path, sha: str, *, repo_locked: bool = False) -> None:
+    with nullcontext() if repo_locked else host.layout.repository_lock(base):
+        git(destination, "update-ref", "--no-deref", "HEAD", sha)
     host.storage.populate(base, destination, sha)
 
 
-def remove(host, base: Path, destination: Path) -> None:
+def remove(host, base: Path, destination: Path, *, repo_locked: bool = False) -> None:
     if (destination / ".git").is_file():
-        host._remove_worktree(base, destination)
+        with nullcontext() if repo_locked else host.layout.repository_lock(base):
+            host._remove_worktree(base, destination)
     elif destination.is_dir():
         shutil.rmtree(destination)
 
@@ -29,16 +33,18 @@ def remove(host, base: Path, destination: Path) -> None:
 def prepare(host, base: Path, source: Path, destination: Path, repo: dict) -> dict:
     try:
         remove(host, base, destination)
-        return update_git.prepare(
-            source,
-            destination,
-            url=repo["url"],
-            branch=repo["branch"],
-            baseline=repo["baseline"],
-            ref_type=repo.get("ref_type") or "BRANCH",
-            register=lambda path, sha: register(host, base, path, sha),
-            populate=lambda path, sha: populate(host, base, path, sha),
-        )
+        with host.layout.repository_use(base):
+            return update_git.prepare(
+                source,
+                destination,
+                url=repo["url"],
+                branch=repo["branch"],
+                baseline=repo["baseline"],
+                ref_type=repo.get("ref_type") or "BRANCH",
+                register=partial(register, host, base),
+                populate=partial(populate, host, base),
+                lock_repo=partial(host.layout.repository_lock, base),
+            )
     except BaseException:
         remove(host, base, destination)
         raise
@@ -47,10 +53,12 @@ def prepare(host, base: Path, source: Path, destination: Path, repo: dict) -> di
 def adapt(host, base: Path, destination: Path, repo: dict) -> None:
     try:
         remove(host, base, destination)
-        register(host, base, destination, repo["target"])
-        for name, field in [("task", "task_commit"), ("base", "base")]:
-            git(destination, "update-ref", update_git.candidate_ref(repo, name), repo[field])
-        populate(host, base, destination, repo["target"])
+        with host.layout.repository_use(base):
+            with host.layout.repository_lock(base):
+                register(host, base, destination, repo["target"])
+                for name, field in [("task", "task_commit"), ("base", "base")]:
+                    git(destination, "update-ref", update_git.candidate_ref(repo, name), repo[field])
+            populate(host, base, destination, repo["target"])
     except BaseException:
         remove(host, base, destination)
         raise

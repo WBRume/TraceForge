@@ -12,11 +12,30 @@ from itertools import chain
 from pathlib import Path
 from typing import BinaryIO
 
-from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
+from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, git_stdout, run_git
 from app.domains.task.services import task_git_snapshot_store as git_store
 from app.domains.task.services import task_snapshot_store as files
 
 from . import identity
+
+
+def _verified_download(source: BinaryIO, expected: str, size: int, chunk_size: int):
+    digest = hashlib.sha256()
+    remaining = size
+    block = b""
+    while remaining:
+        block = source.read(min(chunk_size, remaining))
+        if not block:
+            raise ValueError("Collaboration object is incomplete")
+        digest.update(block)
+        remaining -= len(block)
+        if remaining:
+            yield block
+    # Keeping the last chunk back makes a checksum failure an incomplete HTTP body.
+    if source.read(1) != b"\n" or digest.hexdigest() != expected:
+        raise ValueError("Collaboration object checksum failed")
+    if block:
+        yield block
 
 
 def require_content(content: str | None) -> str:
@@ -212,6 +231,27 @@ class GitObjects:
         if result.returncode or actual != sha256 or length != size:
             raise ValueError("Collaboration object checksum failed")
         return size
+
+    @contextmanager
+    def download(self, sha256: str):
+        from app.workspace_host import binary
+
+        from .content import MAX_OBJECT_BYTES
+
+        item = self.known([sha256]).get(sha256)
+        if item is None:
+            raise FileNotFoundError(sha256)
+        directory, oid, size, _content = item
+        if not 0 <= size <= MAX_OBJECT_BYTES:
+            raise ValueError("Collaboration object exceeds transfer limit")
+        with git_stdout(
+            ["--git-dir=.", "-c", "core.longpaths=true", "cat-file", "--batch"],
+            cwd=directory,
+            request=oid.encode() + b"\n",
+        ) as source:
+            if source.readline(128).split() != [oid.encode(), b"blob", str(size).encode()]:
+                raise ValueError("Collaboration object Git metadata differs")
+            yield binary.Download(_verified_download(source, sha256, size, binary.CHUNK_BYTES), size)
 
     def import_bytes(self, values) -> None:
         """Pack incoming bytes in one Git operation with bounded memory."""

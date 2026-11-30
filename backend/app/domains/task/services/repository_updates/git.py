@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 
 from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
@@ -135,6 +136,7 @@ def prepare(
     ref_type: str = "BRANCH",
     register=None,
     populate=None,
+    lock_repo=nullcontext,
 ) -> dict:
     head, source_tree = git(source, "rev-parse", "HEAD"), tree(source)
     # A synthetic child of the actual HEAD retains the full task history for
@@ -142,13 +144,14 @@ def prepare(
     commit = git(source, "commit-tree", source_tree, "-p", head, data=b"TraceForge task output\n")
     destination.parent.mkdir(parents=True, exist_ok=True)
     config = {"linked_candidate": register is not None}
-    if register is not None:
-        register(destination, head)
-    else:
-        git(source, "clone", "--no-hardlinks", "--no-checkout", "--", str(source), str(destination))
-        git(destination, "config", "core.longpaths", "true")
-        git(destination, "fetch", "--no-tags", str(source), commit)
-    target = fetch_target(destination, url, branch, ref_type=ref_type, ref=candidate_ref(config, "remote"))
+    with lock_repo():
+        if register is not None:
+            register(destination, head)
+        else:
+            git(source, "clone", "--no-hardlinks", "--no-checkout", "--", str(source), str(destination))
+            git(destination, "config", "core.longpaths", "true")
+            git(destination, "fetch", "--no-tags", str(source), commit)
+        target = fetch_target(destination, url, branch, ref_type=ref_type, ref=candidate_ref(config, "remote"))
     from app.domains.task.services.git_worktree_service import GitWorktreeError
     from app.workspace_host.repository import validate_commit
 
@@ -170,12 +173,13 @@ def prepare(
     if result.returncode and not unresolved:
         raise UpdateError("Git 无法生成合并结果，原任务代码保持不变。")
     # Pin all inputs, even when the merge has no changes and Git drops MERGE_HEAD.
-    git(
-        destination,
-        "update-ref",
-        "--stdin",
-        data=f"update {candidate_ref(config, 'task')} {commit}\nupdate {candidate_ref(config, 'base')} {base}\n".encode(),
-    )
+    with lock_repo():
+        git(
+            destination,
+            "update-ref",
+            "--stdin",
+            data=f"update {candidate_ref(config, 'task')} {commit}\nupdate {candidate_ref(config, 'base')} {base}\n".encode(),
+        )
     return {
         **config,
         "source_head": head,

@@ -168,7 +168,9 @@ class ObjectStore:
         if expected is not None and sha256 != expected:
             raise ValueError("Object digest does not match raw bytes")
         if self.host:
-            with tempfile.TemporaryFile() as source:
+            from app.workspace_host import binary
+
+            with binary.temporary_file(self.transfer_dir()) as source:
                 source.write(raw)
                 self.put_file(source, sha256)
             return sha256
@@ -198,13 +200,33 @@ class ObjectStore:
         if self.host:
             client.require_profile(self.host)
             return collaboration.open_file(client.local_host(), self.task_id, sha256)
-        output = tempfile.TemporaryFile()  # noqa: SIM115 - the download owns this handle
+        output = binary.temporary_file()
         try:
             self.git_objects.copy_to(sha256, output)
             return output
         except BaseException:
             output.close()
             raise
+
+    def transfer_dir(self) -> Path | None:
+        if self.host and settings.WORKSPACE_HOST_MODE == "inproc":
+            from app.workspace_host import client
+
+            client.require_profile(self.host)
+            return client.local_host().layout.transfers
+        return None
+
+    def download(self, sha256: str):
+        from app.workspace_host import binary, client, collaboration
+
+        if not HASH.fullmatch(sha256):
+            raise ValueError("Invalid SHA256 object identity")
+        if not self.host:
+            return self.git_objects.download(sha256)
+        if settings.WORKSPACE_HOST_MODE == "remote":
+            return binary.download(self.host, f"v1/tasks/{self.task_id}/objects/{sha256}", MAX_OBJECT_BYTES)
+        client.require_profile(self.host)
+        return collaboration.download(client.local_host(), self.task_id, sha256)
 
     def read(self, sha256: str) -> bytes:
         if self.host:

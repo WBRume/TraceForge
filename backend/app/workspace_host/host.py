@@ -8,6 +8,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
@@ -60,15 +61,23 @@ class WorkspaceHost:
         with self._prepare_group(workspace, [spec], checkout=checkout) as entries:
             return entries[0]
 
+    def _repo_location(self, workspace: Path, spec: RepositorySpec) -> tuple[str, str, Path]:
+        url = allowed_url(self.layout, spec.url)
+        relative = "." if spec.relative == "." else segment(spec.relative)
+        return url, relative, self.storage.base(workspace, relative, url)
+
+    @contextmanager
+    def _lock_repositories(self, bases):
+        with ExitStack() as locks:
+            for base in sorted(set(bases)):
+                locks.enter_context(self.layout.repository_lock(base))
+            yield
+
     @contextmanager
     def _prepare_group(
         self, workspace: Path, specs: list[RepositorySpec], *, checkout: bool, pins: dict[str, str] | None = None
     ):
-        locations = []
-        for item in specs:
-            url = allowed_url(self.layout, item.url)
-            rel = "." if item.relative == "." else segment(item.relative)
-            locations.append((item, url, rel, self.storage.base(workspace, rel, url)))
+        locations = [(item, *self._repo_location(workspace, item)) for item in specs]
         bases = {base for _, _, _, base in locations}
         relatives = {os.path.normcase(rel) for _, _, rel, _ in locations}
         if len(bases) != len(specs):
@@ -76,9 +85,7 @@ class WorkspaceHost:
         if len(relatives) != len(specs) or ("." in relatives and len(relatives) > 1):
             raise GitWorktreeError("任务仓库目录重叠。", status_code=400)
         entries, owned = [], []
-        with ExitStack() as locks:
-            for base in sorted(bases):
-                locks.enter_context(self.layout.lock("repo", str(base)))
+        with self._lock_repositories(bases):
             try:
                 for item, url, rel, base in locations:
                     created = ensure_repo(url, base, bare=self.storage.bare)
@@ -165,7 +172,11 @@ class WorkspaceHost:
         workspace = self.workspace(workspace_path)
         trash = self.layout.scoped("trash", self.layout.root / "trash" / ("workspace-" + segment(workspace_id)))
         record = self._workspace_record(workspace)
-        with self.layout.lock("workspace-path", os.path.normcase(str(workspace))):
+        workspace_key = os.path.normcase(str(workspace))
+        with (
+            self.layout.lock("workspace-path", workspace_key),
+            self.layout.lock("workspace-scan", workspace_key, timeout=0),
+        ):
             previous = read_json(record)
             if (previous and previous["workspace_id"] != workspace_id) or (not previous and not legacy_owner):
                 return
@@ -230,7 +241,8 @@ class WorkspaceHost:
                     raise
         if (state["workspace"], state["sources"]) != (str(workspace), sources):
             raise GitWorktreeError("任务已注册到不同的工作区仓库。")
-        return self._register_worktrees(task_id, state)
+        with self._lock_repositories(base for base, _, _ in self._entries(task_id, state)):
+            return self._register_worktrees(task_id, state)
 
     def _register_worktrees(self, task_id: str, state: dict) -> list[dict]:
         result = []
@@ -251,7 +263,8 @@ class WorkspaceHost:
             self._populate_task(task_id, state)
             write_json(path, {**state, "ready": True, "raw_since_ns": time.time_ns()})
         except BaseException:
-            self._rollback_task_setup(task_id, state)
+            with self._lock_repositories(base for base, _, _ in self._entries(task_id, state)):
+                self._rollback_task_setup(task_id, state)
             for entry in state["entries"]:
                 if entry.get("created"):
                     self._remove_unused_repo(Path(entry["base"]))
@@ -271,7 +284,12 @@ class WorkspaceHost:
                         child.unlink()
                     else:
                         shutil.rmtree(child)
-            self.storage.populate(base, worktree, entry["sha"])
+            with self.layout.repository_use(base):
+                if self.pool:
+                    self.storage.populate(base, worktree, entry["sha"])
+                else:
+                    with self.layout.repository_lock(base):
+                        self.storage.populate(base, worktree, entry["sha"])
 
     def _rollback_task_setup(self, task_id: str, state: dict) -> None:
         for base, worktree, _ in self._entries(task_id, state):
@@ -296,16 +314,23 @@ class WorkspaceHost:
 
     def _remove_unused_repo(self, base: Path, *, cutoff: float | None = None) -> None:
         scoped = self.layout.scoped(self.storage.repository_namespace, base)
-        with self.layout.lock("repo", str(scoped)):
-            if not scoped.is_dir() or (cutoff is not None and scoped.stat().st_mtime >= cutoff):
-                return
-            if not self._repo_referenced(scoped):
-                if self.pool:
-                    templates = inside(self.layout.root / "templates", self.layout.root / "templates" / scoped.stem)
-                    with self.layout.lock("template-pool", scoped.name):
-                        if templates.is_dir():
-                            shutil.rmtree(templates)
-                remove_owned_directory(scoped)
+        try:
+            with (
+                self.layout.repository_use(scoped, shared=False, timeout=0),
+                self.layout.repository_lock(scoped, timeout=0),
+            ):
+                if not scoped.is_dir() or (cutoff is not None and scoped.stat().st_mtime >= cutoff):
+                    return
+                if not self._repo_referenced(scoped):
+                    if self.pool:
+                        templates = inside(self.layout.root / "templates", self.layout.root / "templates" / scoped.stem)
+                        with self.layout.lock("template-pool", scoped.name):
+                            if templates.is_dir():
+                                shutil.rmtree(templates)
+                    remove_owned_directory(scoped)
+        except GitWorktreeError as exc:
+            if exc.status_code != 503:
+                raise
 
     def require_state(self, task_id: str) -> dict:
         state = read_json(self.layout.task_state(task_id))
@@ -327,12 +352,16 @@ class WorkspaceHost:
             return
         candidates.discard_task(self, task_id)
         for base, worktree, _ in self._entries(task_id, state):
-            self._remove_worktree(base, worktree)
-            git(base, "update-ref", "-d", f"refs/heads/{task_branch_name(task_id)}")
-            git(base, "update-ref", "-d", cold.cold_ref(task_id))
+            with self.layout.repository_lock(base):
+                self._remove_worktree(base, worktree)
+                git(base, "update-ref", "-d", f"refs/heads/{task_branch_name(task_id)}")
+                git(base, "update-ref", "-d", cold.cold_ref(task_id))
         root = self.layout.task(task_id)
-        trash = self.layout.scoped("trash", self.layout.root / "trash" / task_id)
         if root.exists():
+            archive = self.layout.root / "trash" / task_id
+            if archive.exists() or archive.is_symlink():
+                archive = archive.with_name(f"{task_id}-{uuid4().hex}")
+            trash = self.layout.scoped("trash", archive)
             root.rename(trash)
             os.utime(trash, None)
         cold.extra_path(self.layout, task_id).unlink(missing_ok=True)
@@ -373,13 +402,14 @@ class WorkspaceHost:
             checkpoints = {}
             for base, worktree, entry in entries:
                 ref = git_result(worktree, "symbolic-ref", "--quiet", "HEAD")
-                commit, exact_paths = cold.capture(
-                    self.layout,
-                    base,
-                    worktree,
-                    state.get("raw_since_ns", 0),
-                    state.get("raw_overlays", {}).get(entry["relative"], []),
-                )
+                with self.layout.repository_use(base):
+                    commit, exact_paths = cold.capture(
+                        self.layout,
+                        base,
+                        worktree,
+                        state.get("raw_since_ns", 0),
+                        state.get("raw_overlays", {}).get(entry["relative"], []),
+                    )
                 checkpoints[entry["relative"]] = {
                     "commit": commit,
                     "exact_paths": exact_paths,
@@ -387,7 +417,8 @@ class WorkspaceHost:
                 }
             cold.capture_extras(self.layout, task_id, self.layout.task(task_id), list(checkpoints))
             for base, _, entry in entries:
-                git(base, "update-ref", cold.cold_ref(task_id), checkpoints[entry["relative"]]["commit"])
+                with self.layout.repository_lock(base):
+                    git(base, "update-ref", cold.cold_ref(task_id), checkpoints[entry["relative"]]["commit"])
             state = {**state, "cold": checkpoints, "cold_phase": "COOLING"}
             write_json(manifest, state)
         self._clear_checkout(self.layout.task(task_id), entries)
@@ -431,7 +462,8 @@ class WorkspaceHost:
 
     def _clear_checkout(self, root: Path, entries: list) -> None:
         for base, worktree, _ in entries:
-            self._remove_worktree(base, worktree)
+            with self.layout.repository_lock(base):
+                self._remove_worktree(base, worktree)
         if root.exists():
             shutil.rmtree(root)
 
@@ -444,26 +476,33 @@ class WorkspaceHost:
             # Older activation journals only stored the commit ID.
             checkpoint, ref = (saved, branch) if isinstance(saved, str) else (saved["commit"], saved["ref"])
             head = revision(base, checkpoint + "^1")
-            if ref == branch:
-                self._add_worktree(task_id, base, worktree, head)
-            else:
-                worktree.parent.mkdir(parents=True, exist_ok=True)
-                # A non-task branch may have moved while its checkout was cold.
-                git(base, "worktree", "add", "--no-checkout", "--detach", str(worktree), head)
-            self.storage.populate(base, worktree, head, historical=True)
-            overlays[entry["relative"]] = cold.restore(
-                self.layout,
-                base,
-                worktree,
-                checkpoint,
-                exact_paths=[] if isinstance(saved, str) else saved.get("exact_paths", []),
-                cache_stats=self.pool is not None,
-            )
+            with self.layout.repository_use(base):
+                with self.layout.repository_lock(base):
+                    if ref == branch:
+                        self._add_worktree(task_id, base, worktree, head)
+                    else:
+                        worktree.parent.mkdir(parents=True, exist_ok=True)
+                        # A non-task branch may have moved while its checkout was cold.
+                        git(base, "worktree", "add", "--no-checkout", "--detach", str(worktree), head)
+                self.storage.populate(base, worktree, head, historical=True)
+                overlays[entry["relative"]] = cold.restore(
+                    self.layout,
+                    base,
+                    worktree,
+                    checkpoint,
+                    exact_paths=[] if isinstance(saved, str) else saved.get("exact_paths", []),
+                    cache_stats=self.pool is not None,
+                )
         cold.restore_extras(self.layout, task_id, root)
         return overlays
 
-    def collect(self, bound_urls: list[str] | None = None, asset_refs: list[str] | None = None) -> None:
-        from . import asset_files, preview
+    def collect(
+        self,
+        bound_urls: list[str] | None = None,
+        asset_refs: list[str] | None = None,
+        repo_pins: dict[str, list[str]] | None = None,
+    ) -> None:
+        from . import asset_files, preview, repo_gc
 
         preview.collect(self)
         if asset_refs is not None:
@@ -471,9 +510,16 @@ class WorkspaceHost:
         if self.pool and bound_urls is not None:
             bound = {repo_key(url) for url in bound_urls}
             stale = time.time() - settings.WORKSPACE_UNUSED_REPO_TTL_HOURS * 3600
+            bound_bases = []
             for base in (self.layout.root / "repos").glob("*.git"):
-                if re.fullmatch(r"[a-f0-9]{64}", base.stem) and base.stem not in bound and not base.is_symlink():
+                if not re.fullmatch(r"[a-f0-9]{64}", base.stem) or not base.is_dir() or base.is_symlink():
+                    continue
+                if base.stem in bound:
+                    bound_bases.append(base)
+                else:
                     self._remove_unused_repo(base, cutoff=stale)
+            if repo_pins is not None:
+                repo_gc.collect(self, bound_bases, repo_pins)
         cutoff = time.time() - settings.WORKSPACE_TRASH_TTL_HOURS * 3600
         for path in (self.layout.root / "trash").iterdir():
             if not path.is_symlink() and path.is_dir() and path.stat().st_mtime < cutoff:
@@ -520,8 +566,13 @@ class WorkspaceHost:
         from app.domains.dashboard.services.diorama_repository import scan_committed_tree
 
         workspace = self.workspace(workspace_path)
-        with self._prepare_group(
-            workspace, [repository], checkout=False, pins={repository.relative: pinned} if pinned else None
-        ) as entries:
-            entry = entries[0]
+        _, _, base = self._repo_location(workspace, repository)
+        with (
+            self.layout.lock("workspace-scan", os.path.normcase(str(workspace)), shared=True),
+            self.layout.repository_use(base),
+        ):
+            with self._prepare_group(
+                workspace, [repository], checkout=False, pins={repository.relative: pinned} if pinned else None
+            ) as entries:
+                entry = entries[0]
             return scan_committed_tree(entry["base"], entry["sha"], since)

@@ -1,4 +1,10 @@
+from contextlib import contextmanager
+
+import pytest
+from starlette.requests import ClientDisconnect
+
 from app.domains.workspace_collaboration.git_objects import GitObjects
+from app.workspace_host.binary import Download, DownloadResponse
 
 
 def test_export_reuses_existing_mappings_and_only_registers_a_new_git_location(tmp_path, monkeypatch):
@@ -23,3 +29,26 @@ def test_export_reuses_existing_mappings_and_only_registers_a_new_git_location(t
     saved.clear()
     store.export([entry, moved])
     assert saved == []
+
+
+@pytest.mark.asyncio
+async def test_binary_response_closes_the_source_on_client_disconnect():
+    closed = []
+
+    @contextmanager
+    def stream():
+        try:
+            yield Download(iter([b"test"]), 4)
+        finally:
+            closed.append(True)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            raise OSError("disconnected")
+
+    with pytest.raises(ClientDisconnect):
+        await DownloadResponse(stream())({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+    assert closed == [True]

@@ -260,6 +260,7 @@ class Settings(BaseSettings):
     WORKSPACE_HOST_MODE: Literal["inproc", "remote"] = "inproc"
     WORKSPACE_STORAGE_STRATEGY: Literal["worktree", "xfs_reflink"] = "worktree"
     WORKSPACE_DATA_ROOT: str = ""
+    WORKSPACE_TRANSFER_TEMP_DIR: str = "storage/workspace-transfers"
     WORKSPACE_NODE_ID: str = "default"
     WORKSPACE_AGENT_URL: str = ""
     WORKSPACE_AGENT_TOKEN: SecretStr = SecretStr("")
@@ -274,6 +275,7 @@ class Settings(BaseSettings):
     WORKSPACE_UNDO_TTL_HOURS: float = Field(default=168, gt=0)
     WORKSPACE_UPDATE_CANDIDATE_TTL_HOURS: float = Field(default=24, gt=0)
     WORKSPACE_UNUSED_REPO_TTL_HOURS: float = Field(default=168, gt=0)
+    WORKSPACE_REPO_GC_INTERVAL_HOURS: float = Field(default=168, ge=0)
 
     # ── Task document scanning ──
     # 任务执行时注入上下文的项目规则/文档路径，逗号分隔；目录会递归扫描 .md/.markdown
@@ -481,6 +483,9 @@ class Settings(BaseSettings):
         self.WORKSPACE_ARCHIVE_ROOT = _resolve_backend_path(
             self.WORKSPACE_ARCHIVE_ROOT,
             fallback="tmp/workspace_archive",
+        )
+        self.WORKSPACE_TRANSFER_TEMP_DIR = _resolve_backend_path(
+            self.WORKSPACE_TRANSFER_TEMP_DIR, fallback="storage/workspace-transfers"
         )
         self.TASK_SESSION_SNAPSHOT_ROOT = _resolve_backend_path(
             self.TASK_SESSION_SNAPSHOT_ROOT,

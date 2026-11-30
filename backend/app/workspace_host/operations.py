@@ -6,6 +6,7 @@ import re
 import shutil
 import tempfile
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
@@ -218,11 +219,16 @@ class DiskOperations:
             return worktree.clean_root(root, [{"rel_path": path} for path in repositories], protected)
         if not repository or repository.get("rel_path") not in repositories:
             raise GitWorktreeError("初始化仓库不存在。", status_code=400)
+        repo = self.repository(task_id, repository["rel_path"])
+        base = next(
+            base for base, path, _ in self.host._entries(task_id, self.host.require_state(task_id)) if path == repo
+        )
         if action == "fetch":
             allowed_url(self.layout, repository["url"])
-            result = worktree.fetch(root, repository)
-            repo = self.repository(task_id, repository["rel_path"])
-            validate_commit(str(repo), result["target"], guard_links=True)
+            with self.layout.repository_use(base):
+                with self.layout.repository_lock(base):
+                    result = worktree.fetch(root, repository)
+                validate_commit(str(repo), result["target"], guard_links=True)
             return result
         target = repository.get("target")
         if (
@@ -231,7 +237,8 @@ class DiskOperations:
             or any(c not in "0123456789abcdef" for c in target)
         ):
             raise GitWorktreeError("任务初始化缺少固定的目标提交。", status_code=400)
-        return worktree.reset(root, repository)
+        with self.layout.repository_lock(base):
+            return worktree.reset(root, repository)
 
     def skills(self, task_id: str, root: str, files: list[dict[str, str]], preserve: bool) -> list[str]:
         from app.domains.skill.services.runtime import materialization as runtime
@@ -371,7 +378,7 @@ class DiskOperations:
         refs = [baseline] if source_type == "FILE_PATH" else [baseline, source_ref]
         if any(not re.fullmatch(r"[a-fA-F0-9]{4,64}", sha) for sha in refs):
             raise GitWorktreeError("证据中缺少有效的 Git 提交标识。", status_code=422)
-        with self.layout.lock("repo", str(base)):
+        with self.layout.repository_lock(base):
             if any(git_result(base, "cat-file", "-e", sha + "^{commit}").returncode for sha in refs):
                 git(base, "fetch", "--no-tags", "--no-recurse-submodules", "origin")
             for sha in refs:
@@ -472,7 +479,9 @@ class DiskOperations:
             allowed_url(self.layout, repository["url"])
             if self.host.pool:
                 return candidates.prepare(self.host, base, original, staging, repository)
-        return files.execute(action, original, staging, repository, {**(options or {}), "retry": True})
+        lock = self.layout.repository_lock(base) if action in {"finish", "install"} else nullcontext()
+        with lock:
+            return files.execute(action, original, staging, repository, {**(options or {}), "retry": True})
 
 
 HOST_OPERATIONS = {

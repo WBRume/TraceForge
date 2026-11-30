@@ -4,16 +4,13 @@ import hashlib
 import hmac
 import json
 import logging
-import tempfile
 from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
@@ -74,9 +71,10 @@ async def put_object(task_id: str, sha256: str, request: Request):
     if not HASH.fullmatch(sha256):
         raise HTTPException(422, "协同对象标识无效。")
     try:
-        with tempfile.TemporaryFile() as source:
+        host = request.app.state.host
+        with binary.temporary_file(host.layout.transfers) as source:
             await binary.receive(request, source, MAX_OBJECT_BYTES)
-            return await run_in_threadpool(collaboration.put_file, request.app.state.host, task_id, sha256, source)
+            return await run_in_threadpool(collaboration.put_file, host, task_id, sha256, source)
     except ValueError as exc:
         raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
 
@@ -86,14 +84,11 @@ def get_object(task_id: str, sha256: str, request: Request):
     if not HASH.fullmatch(sha256):
         raise HTTPException(422, "协同对象标识无效。")
     try:
-        source = collaboration.open_file(request.app.state.host, task_id, sha256)
+        return binary.DownloadResponse(collaboration.download(request.app.state.host, task_id, sha256))
     except FileNotFoundError as exc:
         raise HTTPException(404, "协同对象不存在。") from exc
     except ValueError as exc:
         raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
-    return StreamingResponse(
-        binary.chunks(source), media_type="application/octet-stream", background=BackgroundTask(source.close)
-    )
 
 
 @app.put("/v1/tasks/{task_id}/assets/{asset_id}/{version_id}/{name}")
@@ -108,9 +103,10 @@ async def copy_asset_for_agent(task_id: str, name: str, request: Request):
 
 async def _receive_asset(request: Request, operation, *keys):
     try:
-        with tempfile.TemporaryFile() as source:
+        host = request.app.state.host
+        with binary.temporary_file(host.layout.transfers) as source:
             await binary.receive(request, source, asset_files.MAX_ASSET_BYTES)
-            return await run_in_threadpool(operation, request.app.state.host, *keys, source)
+            return await run_in_threadpool(operation, host, *keys, source)
     except ValueError as exc:
         raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
 
@@ -119,13 +115,11 @@ async def _receive_asset(request: Request, operation, *keys):
 def get_asset(task_id: str, asset_id: str, version_id: str, name: str, request: Request):
     try:
         source = asset_files.read(request.app.state.host, task_id, asset_id, version_id, name)
+        return binary.DownloadResponse(binary.download_file(source))
     except FileNotFoundError as exc:
         raise HTTPException(404, "资产版本文件不存在。") from exc
     except ValueError as exc:
         raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
-    return StreamingResponse(
-        binary.chunks(source), media_type="application/octet-stream", background=BackgroundTask(source.close)
-    )
 
 
 @app.post("/v1/operations")

@@ -81,6 +81,7 @@ class Layout:
         "assets",
         "previews",
         "imports",
+        "transfers",
         "state",
         "locks",
         "receipts",
@@ -104,6 +105,16 @@ class Layout:
 
     def task_state(self, task_id: str) -> Path:
         return self.scoped("state", self.root / "state" / f"{segment(task_id)}.json")
+
+    @property
+    def transfers(self) -> Path:
+        return inside(self.root, self.root / "transfers")
+
+    def repository_lock(self, path: Path, *, timeout: float = 300):
+        return self.lock("repo", os.path.normcase(str(path)), timeout=timeout)
+
+    def repository_use(self, path: Path, *, shared: bool = True, timeout: float = 300):
+        return self.lock("repo-use", os.path.normcase(str(path)), shared=shared, timeout=timeout)
 
     def operation_lock(self, operation_id: str, *, timeout: float):
         # UUID prefixes bound the number of lock files independently of receipt retention.

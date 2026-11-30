@@ -18,10 +18,19 @@ from app.domains.asset.services.document import repository, storage, transaction
 from app.domains.asset.services.review import manual_edit, resolutions
 from app.domains.asset.services.review.errors import ReviewError
 from app.domains.task.models.task import SddTask, TaskStatus
+from app.workspace_host.layout import segment
 from tests.postgres_support import temporary_postgres_schema
 from tests.workspace_asset.test_workspace_asset_boundary import _seed_workspace
 
 SPEC = b"# Requirement\n\nLogin must work.\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"), [("-spec.md", "spec.md"), ("---.md", "document.md"), ("--排期.txt", "document.txt")]
+)
+def test_managed_original_accepts_leading_punctuation(name, expected):
+    assert segment(storage._managed_filename(name)) == expected
+    assert storage.document_display_name(name) == name
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])

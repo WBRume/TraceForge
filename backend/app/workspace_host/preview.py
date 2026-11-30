@@ -1,6 +1,7 @@
 """Isolated, pinned repository views for requirement preview attempts."""
 
 import hmac
+import logging
 import secrets
 import shutil
 import time
@@ -20,6 +21,7 @@ from . import candidates
 from .layout import inside, read_json, segment, write_json
 
 tool_api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+logger = logging.getLogger(__name__)
 
 
 def _record(host, preview_id: str) -> tuple[Path, Path]:
@@ -41,8 +43,10 @@ def _binding(preview_id: str, token: str) -> dict:
 def prepare(host, workspace_path: str, preview_id: str, specs, pins, *, remote_tools: bool, split: bool) -> dict:
     record, directory = _record(host, preview_id)
     with host.layout.lock("preview", preview_id):
+        if record.with_suffix(".released").exists():
+            raise GitWorktreeError("预览作业已释放。", status_code=410)
         current = read_json(record)
-        token = current["token"] if current else secrets.token_urlsafe(32)
+        token = (current or {}).get("token") or secrets.token_urlsafe(32)
         binding = _binding(preview_id, token) if remote_tools else None
         if current and current.get("ready"):
             return {"path": directory.as_posix(), "binding": binding}
@@ -64,29 +68,36 @@ def prepare(host, workspace_path: str, preview_id: str, specs, pins, *, remote_t
                     base = Path(entry["base"])
                     checkout = inside(directory, directory / entry["relative"], equal=True)
                     candidates.register(host, base, checkout, entry["sha"])
-                    candidates.populate(host, base, checkout, entry["sha"])
+                    candidates.populate(host, base, checkout, entry["sha"], repo_locked=True)
                 write_json(record, {**payload, "ready": True})
             except BaseException:
-                _discard(host, record, directory, payload)
+                _discard(host, record, directory, payload, repo_locked=True)
                 raise
         return {"path": directory.as_posix(), "binding": binding}
 
 
-def _discard(host, record: Path, directory: Path, state: dict) -> None:
+def _discard(host, record: Path, directory: Path, state: dict, *, repo_locked: bool = False) -> None:
     for entry in state["entries"]:
         base = host.layout.scoped(host.storage.repository_namespace, entry["base"])
-        candidates.remove(host, base, inside(directory, directory / entry["relative"], equal=True))
+        candidates.remove(
+            host, base, inside(directory, directory / entry["relative"], equal=True), repo_locked=repo_locked
+        )
     if directory.is_dir():
         shutil.rmtree(directory)
-    record.unlink(missing_ok=True)
     record.with_suffix(".result").unlink(missing_ok=True)
+    record.unlink(missing_ok=True)
 
 
-def release(host, preview_id: str) -> None:
+def release(host, preview_id: str, *, expired_only: bool = False) -> None:
     record, directory = _record(host, preview_id)
     with host.layout.lock("preview", preview_id):
         state = read_json(record)
-        if state:
+        if not expired_only:
+            # A release can arrive before the server starts a timed-out prepare request.
+            grace = max(900, 2 * settings.WORKSPACE_AGENT_TIMEOUT_SECONDS)
+            write_json(record.with_suffix(".released"), {"expires": time.time() + grace})
+        if state and (not expired_only or state["expires"] <= time.time()):
+            write_json(record, {**state, "ready": False, "token": None, "expires": 0})
             _discard(host, record, directory, state)
 
 
@@ -103,7 +114,18 @@ def collect(host) -> None:
     for record in root.glob("*.json"):
         state = read_json(record)
         if state and state["expires"] <= time.time():
-            release(host, record.stem)
+            try:
+                release(host, record.stem, expired_only=True)
+            except (OSError, ValueError):
+                logger.exception("Preview checkout release deferred for %s", record.stem)
+    now = time.time()
+    for marker in root.glob("*.released"):
+        try:
+            with host.layout.lock("preview", marker.stem, timeout=0):
+                if (released := read_json(marker)) and released["expires"] <= now:
+                    marker.unlink(missing_ok=True)
+        except GitWorktreeError:
+            continue
 
 
 def _validate_split(value):
@@ -113,6 +135,12 @@ def _validate_split(value):
 
 class PreviewTools(DomainToolRun):
     def __init__(self, host, preview_id: str, directory: Path, path: Path, state: dict):
+        def revoked():
+            current = read_json(path.with_suffix(".json"), {})
+            return (
+                not current.get("ready") or current.get("token") != state["token"] or current["expires"] <= time.time()
+            )
+
         super().__init__(
             DomainTool(
                 "submit_requirements",
@@ -120,7 +148,7 @@ class PreviewTools(DomainToolRun):
                 RequirementSubmission,
                 _validate_split if state["split"] else None,
             ),
-            should_cancel=lambda: not path.with_suffix(".json").exists() or time.time() >= state["expires"],
+            should_cancel=revoked,
         )
         self.project_path = str(directory)
         self.receipt_path = path

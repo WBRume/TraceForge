@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.domains.ai.models.ai_job import AiJobStatus
+from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus
+from app.domains.ai.services.jobs import constants, store
 from app.domains.task.models.chat import ChatMessage
 from app.domains.task.models.session_turn import (
     TaskSessionOperation,
@@ -13,7 +14,10 @@ from app.domains.task.models.session_turn import (
     TaskSessionTurn,
     TaskSessionTurnStatus,
 )
+from app.domains.task.models.task import TaskStatus
 from app.domains.task.services import task_session_service as service
+from app.domains.websocket.ws import public_share_manager
+from app.workspace_host import maintenance
 from tests.task.test_task_session_interrupt_resume import _build_session, _seed_task
 
 
@@ -65,6 +69,40 @@ def prepare(db, operation_id="same-undo"):
     return service._prepare_undo_sync(
         db, task_id="task-1", message_id="message-1", actor_user_id="user-1", operation_id=operation_id
     )
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [constants.JOB_KIND_THREAD_AI_REPLY, constants.JOB_KIND_RESOLUTION_PROPOSAL, constants.JOB_KIND_RESOLUTION_REWRITE],
+)
+def test_finished_task_with_active_asset_thread_cannot_hibernate(undo_db, kind):
+    db, task, old_job, _turn = undo_db
+    task.status = TaskStatus.COMPLETED
+    task.task_meta_json = {
+        "workspace_host": {"path_style": "posix", "node_id": "node", "data_root": "/data", "strategy": "worktree"}
+    }
+    old_job.status = AiJobStatus.SUCCESS
+    db.flush()
+    assert maintenance._eligible(db, task.id)[2] is True
+    job = store.create_asset_thread_job(
+        db,
+        workspace_id=task.workspace_id,
+        task_id=task.id,
+        asset_id="asset-1",
+        thread_id="thread-1",
+        creator_id="user-1",
+        prompt_text=None,
+        job_kind=kind,
+    )
+    assert job.task_id == task.id and job.channel == AiJobChannel.ASSET_THREAD
+    assert maintenance._eligible(db, task.id) is None
+    for status in (AiJobStatus.RUNNING, AiJobStatus.TERMINATING, AiJobStatus.ORPHANED):
+        job.status = status
+        db.flush()
+        assert maintenance._eligible(db, task.id) is None
+    job.status = AiJobStatus.SUCCESS
+    db.flush()
+    assert maintenance._eligible(db, task.id)[2] is True
 
 
 def test_interrupted_turn_uses_durable_input_boundary_before_fencing(undo_db):
@@ -206,9 +244,12 @@ async def test_file_restore_failure_then_same_operation_retry_finishes(undo_db, 
     provider = AsyncMock(return_value=None)
     monkeypatch.setattr(service, "_restore_provider_for_suffix", provider)
     monkeypatch.setattr(service.manager, "send_message_to_room", AsyncMock())
+    public_share = AsyncMock()
+    monkeypatch.setattr(public_share_manager, "notify_task_shares_history_changed", public_share)
     kwargs = {"task_id": "task-1", "message_id": "message-1", "actor_user_id": "user-1", "operation_id": "same-undo"}
     with pytest.raises(service.TaskSessionUndoError):
         await service.undo_task_message(db, **kwargs)
+    public_share.assert_not_awaited()
     result = await service.undo_task_message(db, **kwargs)
     assert result["status"] == "REVERTED"
     db.expire_all()
@@ -219,6 +260,7 @@ async def test_file_restore_failure_then_same_operation_retry_finishes(undo_db, 
     assert restore.await_args_list[0].args[2] != restore.await_args_list[1].args[2]
     duplicate = await service.undo_task_message(db, **kwargs)
     assert duplicate == result
+    public_share.assert_awaited_once_with(task.id)
     assert provider.await_count == 2
     assert restore.await_count == 2
 
@@ -245,6 +287,8 @@ async def test_managed_undo_restores_before_provider_and_fences_ambiguous_revert
     provider = AsyncMock(side_effect=[TimeoutError("revert acknowledgement lost"), None])
     monkeypatch.setattr(service, "_restore_provider_for_suffix", provider)
     monkeypatch.setattr(service.manager, "send_message_to_room", AsyncMock())
+    public_share = AsyncMock()
+    monkeypatch.setattr(public_share_manager, "notify_task_shares_history_changed", public_share)
     kwargs = {
         "task_id": task.id,
         "message_id": "message-1",
@@ -254,11 +298,13 @@ async def test_managed_undo_restores_before_provider_and_fences_ambiguous_revert
     }
     with pytest.raises(service.TaskSessionUndoError, match="撤回尚未完成"):
         await service.undo_task_message(db, **kwargs)
+    public_share.assert_not_awaited()
     operation = db.query(TaskSessionOperation).one()
     assert operation.phase == "REVERTING_PROVIDER"
     assert "\\" not in operation.current_state_backup_path
     assert [call.kwargs["action"] for call in node.await_args_list] == ["exists", "restore"]
 
     assert (await service.undo_task_message(db, **kwargs))["status"] == "REVERTED"
+    public_share.assert_awaited_once_with(task.id)
     assert node.await_count == 2
     assert provider.await_args_list[1].kwargs["recovering"] is True

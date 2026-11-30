@@ -1,12 +1,13 @@
 """Run existing collaboration content operations with a node-owned object store."""
 
 import base64
-import tempfile
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration import content, review, workspace_review
 
+from . import binary
 from .layout import inside, segment
 
 STORE_ACTIONS = frozenset(
@@ -41,7 +42,7 @@ def put_file(host, task_id: str, sha256: str, source) -> dict:
 
 
 def open_file(host, task_id: str, sha256: str):
-    output = tempfile.TemporaryFile()  # noqa: SIM115 - the response owns the file
+    output = binary.temporary_file(host.layout.transfers)
     try:
         with host.layout.lock("collaboration-store", segment(task_id), shared=True):
             object_store(host, task_id).git_objects.copy_to(sha256, output)
@@ -49,6 +50,15 @@ def open_file(host, task_id: str, sha256: str):
     except BaseException:
         output.close()
         raise
+
+
+@contextmanager
+def download(host, task_id: str, sha256: str):
+    with (
+        host.layout.lock("collaboration-store", segment(task_id), shared=True),
+        object_store(host, task_id).git_objects.download(sha256) as transfer,
+    ):
+        yield transfer
 
 
 def execute(disk, task_id: str, action: str, data: dict):

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -297,7 +295,7 @@ async def upload_object(
     store = await run_in_threadpool(_object_upload_store, db, ws_id, task_id, user, identity)
     db.close()
     try:
-        with tempfile.TemporaryFile() as source:
+        with binary.temporary_file(store.transfer_dir()) as source:
             await binary.receive(request, source, content.MAX_OBJECT_BYTES)
             return await run_in_threadpool(store.put_file, source, sha256)
     except ValueError as exc:
@@ -312,17 +310,13 @@ def download_object(
     store = content.ObjectStore(task)
     db.close()
     try:
-        source = store.open_file(sha256)
+        return binary.DownloadResponse(
+            store.download(sha256), headers={"ETag": '"' + sha256 + '"', "Cache-Control": "private, immutable"}
+        )
     except FileNotFoundError as exc:
         raise HTTPException(404, "Collaboration object not found") from exc
     except ValueError as exc:
         raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
-    return StreamingResponse(
-        binary.chunks(source),
-        media_type="application/octet-stream",
-        headers={"ETag": '"' + sha256 + '"', "Cache-Control": "private, immutable"},
-        background=BackgroundTask(source.close),
-    )
 
 
 @router.post("/review/export")

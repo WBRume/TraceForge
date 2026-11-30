@@ -150,8 +150,8 @@ async def run_worker() -> None:
                 await _maintain(task_id)
             cursor = task_ids[-1] if len(task_ids) == 20 else ""
             if next_references <= datetime.utcnow():
-                urls, assets = await run_db_txn(_node_references)
-                await run_file_job(client.call, "node.collect", bound_urls=urls, asset_refs=assets)
+                urls, assets, pins = await run_db_txn(_node_references)
+                await run_file_job(client.call, "node.collect", bound_urls=urls, asset_refs=assets, repo_pins=pins)
                 next_references = datetime.utcnow() + timedelta(hours=1)
             else:
                 await run_file_job(client.call, "node.collect")
@@ -160,7 +160,9 @@ async def run_worker() -> None:
         await asyncio.sleep(settings.WORKSPACE_MAINTENANCE_INTERVAL_SECONDS)
 
 
-def _node_references(db) -> tuple[list[str], list[str]]:
+def _node_references(db) -> tuple[list[str], list[str], dict[str, list[str]]]:
+    from .repository import repo_key
+
     workspaces = (
         db.query(Workspace)
         .options(selectinload(Workspace.repositories))
@@ -177,4 +179,9 @@ def _node_references(db) -> tuple[list[str], list[str]]:
     }
     prefix = f"workspace-asset://{settings.WORKSPACE_NODE_ID}/"
     assets = db.query(SddAssetVersion.original_path).filter(SddAssetVersion.original_path.startswith(prefix))
-    return sorted(urls), [path for (path,) in assets]
+    pins: dict[str, set[str]] = {}
+    for workspace in workspaces:
+        for row in workspace.repositories:
+            if row.repo_url and row.base_commit_sha:
+                pins.setdefault(repo_key(row.repo_url), set()).add(row.base_commit_sha)
+    return sorted(urls), [path for (path,) in assets], {key: sorted(values) for key, values in pins.items()}

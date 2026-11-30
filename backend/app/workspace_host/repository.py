@@ -176,6 +176,7 @@ def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
                 git(temporary, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
                 git(temporary, "config", "core.checkStat", "default")
                 git(temporary, "config", "core.trustctime", "true")
+                configure_bare_maintenance(temporary)
             temporary.rename(path)
         finally:
             if temporary.exists():
@@ -183,7 +184,17 @@ def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
     origin = git(path, "config", "--local", "--get", "remote.origin.url")
     if repo_key(origin) != repo_key(url):
         raise GitWorktreeError("工作区仓库的远端地址与绑定不一致。")
+    if bare and not created:
+        configure_bare_maintenance(path)
     return created
+
+
+def configure_bare_maintenance(base: Path) -> None:
+    result = git_result(base, "config", "--local", "--get-regexp", r"^(maintenance\.auto|gc\.auto)$")
+    configured = set(result.stdout.splitlines())
+    for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+        if f"{key} {value}".encode() not in configured:
+            git(base, "config", "--local", "--replace-all", key, value)
 
 
 def fetch_ref(base: Path, ref: str, ref_type: str) -> tuple[str, str]:

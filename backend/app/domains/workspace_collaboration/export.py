@@ -1,11 +1,12 @@
 """Package selected immutable task files using their original relative paths."""
 
 import re
-import shutil
 from tempfile import SpooledTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from pydantic import BaseModel, Field
+
+from app.workspace_host.binary import transfer_directory
 
 from . import content
 
@@ -40,13 +41,16 @@ def archive(store: content.ObjectStore, files: list[ExportFile]):
     if sum(sizes[file.sha256] for file in files) > content.MAX_MANIFEST_BYTES:
         raise OverflowError("Selected task files exceed the 512 MiB export limit")
 
-    output = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")  # noqa: SIM115 - closed by the response
+    output = SpooledTemporaryFile(  # noqa: SIM115 - closed by the response
+        max_size=8 * 1024 * 1024, mode="w+b", dir=transfer_directory(store.transfer_dir())
+    )
     try:
         with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
             if store.host:
                 for file in files:
-                    with store.open_file(file.sha256) as source, archive.open(file.path, "w") as target:
-                        shutil.copyfileobj(source, target, length=256 * 1024)
+                    with store.download(file.sha256) as source, archive.open(file.path, "w") as target:
+                        for chunk in source.body:
+                            target.write(chunk)
             else:
                 _write_local(archive, store, files, sizes)
         output.seek(0)
