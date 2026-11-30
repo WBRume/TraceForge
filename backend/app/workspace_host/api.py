@@ -1,5 +1,6 @@
 """Standalone ASGI service. No TraceForge API workers or database sessions."""
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -17,7 +18,7 @@ from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration.content import HASH, MAX_OBJECT_BYTES
 
-from . import asset_files, binary, collaboration, preview
+from . import asset_files, binary, collaboration, preview, repo_gc
 from .client import local_host
 from .layout import read_json, write_json
 from .operations import dispatch
@@ -47,7 +48,15 @@ async def lifespan(app: FastAPI):
         raise ValueError("WORKSPACE_AGENT_TOKEN is required by workspace-agent")
     app.state.host = await run_in_threadpool(local_host)
     preview.tool_api.state.host = app.state.host
-    yield
+    if not app.state.host.pool:
+        yield
+        return
+    worker = asyncio.create_task(repo_gc.run_worker(app.state.host), name="workspace_repo_maintenance")
+    try:
+        yield
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
 
 
 app = FastAPI(

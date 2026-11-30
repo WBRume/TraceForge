@@ -1,6 +1,7 @@
 """File operations shared by the API's legacy worktrees and WorkspaceHost."""
 
 import shutil
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import git
@@ -24,8 +25,8 @@ def file_detail(root: Path, repo: dict, path: str) -> dict:
     return {**file, "versions": versions}
 
 
-def finish(original: Path, root: Path, repo: dict) -> str:
-    candidate = git.finish_candidate(root, repo)
+def finish(original: Path, root: Path, repo: dict, *, lock_repo=nullcontext) -> str:
+    candidate = git.finish_candidate(root, repo, lock_repo=lock_repo)
     before = git.entries(root, repo["task_commit"])
     after = git.entries(root, candidate)
     for path in after.keys() - before.keys():
@@ -73,7 +74,7 @@ def validate_adaptation(candidate: Path, repo: dict) -> None:
         raise UpdateError("Agent 适配结果仍有冲突标记，未应用到任务代码。", "CONFLICTS_REMAIN")
 
 
-def execute(action: str, original: Path, root: Path, repo: dict, options: dict):
+def execute(action: str, original: Path, root: Path, repo: dict, options: dict, *, lock_repo=nullcontext):
     if action == "prepare":
         if root.exists() and options.get("retry"):
             shutil.rmtree(root)
@@ -99,8 +100,8 @@ def execute(action: str, original: Path, root: Path, repo: dict, options: dict):
     if action == "conflicts":
         return bool(git.conflicts(root))
     if action == "finish":
-        return finish(original, root, repo)
+        return finish(original, root, repo, lock_repo=lock_repo)
     if action == "install":
-        git.install(original, root, repo, repo["candidate"])
+        git.install(original, root, repo, repo["candidate"], lock_repo=lock_repo)
         return None
     raise UpdateError("无效的代码更新操作。")

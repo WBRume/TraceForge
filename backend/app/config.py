@@ -276,6 +276,17 @@ class Settings(BaseSettings):
     WORKSPACE_UPDATE_CANDIDATE_TTL_HOURS: float = Field(default=24, gt=0)
     WORKSPACE_UNUSED_REPO_TTL_HOURS: float = Field(default=168, gt=0)
     WORKSPACE_REPO_GC_INTERVAL_HOURS: float = Field(default=168, ge=0)
+    WORKSPACE_REPO_GC_LIGHT_INTERVAL_SECONDS: float = Field(default=60, gt=0)
+    WORKSPACE_REPO_GC_LIGHT_SECONDS: float = Field(default=5, gt=0)
+    WORKSPACE_REPO_GC_LIGHT_BATCH_MIB: int = Field(default=64, gt=0)
+    WORKSPACE_REPO_GC_LIGHT_LOOSE_OBJECTS: int = Field(default=1000, gt=0)
+    WORKSPACE_REPO_GC_HEAVY_LOOSE_MIB: int = Field(default=512, gt=0)
+    WORKSPACE_REPO_GC_HEAVY_PACKS: int = Field(default=64, gt=0)
+    WORKSPACE_REPO_GC_HEAVY_CRUFT_MIB: int = Field(default=512, gt=0)
+    WORKSPACE_REPO_GC_HEAVY_SECONDS: float = Field(default=3600, gt=0)
+    WORKSPACE_REPO_GC_MIN_FREE_MIB: int = Field(default=1024, ge=0)
+    WORKSPACE_REPO_GC_MAX_CPU_PERCENT: float = Field(default=85, gt=0, le=100)
+    WORKSPACE_REPO_GC_MAX_IO_PERCENT: float = Field(default=65, gt=0, le=100)
 
     # ── Task document scanning ──
     # 任务执行时注入上下文的项目规则/文档路径，逗号分隔；目录会递归扫描 .md/.markdown

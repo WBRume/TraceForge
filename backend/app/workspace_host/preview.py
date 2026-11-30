@@ -5,6 +5,7 @@ import logging
 import secrets
 import shutil
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -17,7 +18,7 @@ from app.agents.tool_transports.mcp import dispatch, handle_request
 from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
-from . import candidates
+from . import candidates, repo_generations
 from .layout import inside, read_json, segment, write_json
 
 tool_api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -61,17 +62,22 @@ def prepare(host, workspace_path: str, preview_id: str, specs, pins, *, remote_t
                 "split": split,
                 "ready": False,
             }
+            if host.pool:
+                for entry in entries:
+                    repo_generations.note_binding(host.layout, Path(entry["base"]))
+                payload["boot_id"] = repo_generations.boot_id()
             write_json(record, payload)
             try:
                 directory.mkdir(exist_ok=True)
                 for entry in entries:
                     base = Path(entry["base"])
                     checkout = inside(directory, directory / entry["relative"], equal=True)
-                    candidates.register(host, base, checkout, entry["sha"])
-                    candidates.populate(host, base, checkout, entry["sha"], repo_locked=True)
+                    with host.layout.repository_lock(base) if host.pool else nullcontext():
+                        candidates.register(host, base, checkout, entry["sha"])
+                    candidates.populate(host, base, checkout, entry["sha"], repo_locked=not host.pool)
                 write_json(record, {**payload, "ready": True})
             except BaseException:
-                _discard(host, record, directory, payload, repo_locked=True)
+                _discard(host, record, directory, payload, repo_locked=not host.pool)
                 raise
         return {"path": directory.as_posix(), "binding": binding}
 
@@ -92,6 +98,12 @@ def release(host, preview_id: str, *, expired_only: bool = False) -> None:
     record, directory = _record(host, preview_id)
     with host.layout.lock("preview", preview_id):
         state = read_json(record)
+        if expired_only and state and host.pool and state.get("ready"):
+            # An issued path belongs to a native Agent run until explicit
+            # release. A previous node boot cannot have live processes here.
+            boot = repo_generations.boot_id()
+            if not boot or state.get("boot_id") in (None, boot):
+                return
         if not expired_only:
             # A release can arrive before the server starts a timed-out prepare request.
             grace = max(900, 2 * settings.WORKSPACE_AGENT_TIMEOUT_SECONDS)

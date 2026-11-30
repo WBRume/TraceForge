@@ -183,9 +183,11 @@ async def lifespan(app: FastAPI):
         start_worker("task_awareness", task_awareness_worker.run_worker)
         start_worker("task_deletion", task_deletion.run_worker)
         if workspace_host.enabled():
-            from app.workspace_host.maintenance import run_worker
+            from app.workspace_host import maintenance, repo_gc
 
-            start_worker("workspace_storage", run_worker)
+            start_worker("workspace_storage", maintenance.run_worker)
+            if settings.WORKSPACE_HOST_MODE == "inproc" and settings.WORKSPACE_STORAGE_STRATEGY == "xfs_reflink":
+                start_worker("workspace_repo_maintenance", lambda: repo_gc.run_worker(workspace_host.local_host()))
 
         producers.callback(setattr, app.state, "runtime_started", False)
         app.state.runtime_started = True

@@ -93,6 +93,7 @@ class Layout:
         if not path.is_absolute() or path.parent == path or path.resolve() != path:
             raise ValueError("WORKSPACE_DATA_ROOT must be an absolute, dedicated directory with no symlinks")
         self.root = path
+        self._repo_contention_at = float("-inf")
         for name in self.namespaces:
             directory = inside(path, path / name)
             directory.mkdir(parents=True, exist_ok=True, mode=0o750)
@@ -120,12 +121,16 @@ class Layout:
         # UUID prefixes bound the number of lock files independently of receipt retention.
         return self.lock("operation", operation_id[:4], timeout=timeout)
 
+    def repository_under_pressure(self) -> bool:
+        return time.monotonic() - self._repo_contention_at < 2
+
     @contextmanager
     def lock(self, *key: str, shared: bool = False, timeout: float = 300):
         digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()
         lock = self.scoped("locks", self.root / "locks" / digest)
         with lock.open("a+b") as handle:
-            until = time.monotonic() + timeout
+            started = time.monotonic()
+            until = started + timeout
             while True:
                 try:
                     if os.name == "nt":
@@ -147,10 +152,12 @@ class Layout:
                         raise GitWorktreeError("工作区资源正忙，请稍后重试。", status_code=503) from exc
                     time.sleep(0.025)
             try:
-                yield
+                if key[0] in {"repo", "repo-use", "repo-route", "repo-fetch"} and time.monotonic() - started > 0.1:
+                    self._repo_contention_at = time.monotonic()
+                yield handle.fileno()
             finally:
                 if os.name == "nt":
                     handle.seek(0)
                     msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                # On POSIX the last close releases flock, including inherited
+                # descriptors held by maintenance subprocesses.

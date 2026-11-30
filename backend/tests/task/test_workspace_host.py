@@ -14,7 +14,7 @@ from pydantic import SecretStr
 
 from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
-from app.workspace_host import cold, preview, reflink
+from app.workspace_host import cold, preview, reflink, repo_gc, repo_generations
 from app.workspace_host.host import RepositorySpec, WorkspaceHost
 from app.workspace_host.layout import read_json, write_json
 from app.workspace_host.operations import dispatch
@@ -407,10 +407,19 @@ def test_release_preserves_existing_task_archive(host):
     assert not host.layout.task_state("old").exists()
 
 
-def test_active_xfs_bare_gc_prunes_old_dangling_objects_and_keeps_pins(host):
+class IdleNode:
+    def busy(self):
+        return False
+
+
+def test_xfs_rotation_preserves_active_cold_and_unreferenced_objects(host, monkeypatch):
     if not host.pool:
         pytest.skip("bare GC is specific to XFS")
     source = repository(host)
+    workspace = dispatch(host, "workspace.prepare_batch", {**spec(host, source), "workspace_id": "workspace"})
+    gone = task(host, source, "cold")
+    (gone / "local.txt").write_bytes(b"worktree bytes")
+    assert dispatch(host, "task.hibernate", {"task_id": "cold"})
     checkout = task(host, source, "active")
     entry = host.require_state("active")["entries"][0]
     base = Path(entry["base"])
@@ -422,18 +431,128 @@ def test_active_xfs_bare_gc_prunes_old_dangling_objects_and_keeps_pins(host):
     past = time.time() - 30 * 24 * 3600
     os.utime(loose, (past, past))
     os.utime(base / "objects" / staged[:2] / staged[2:], (past, past))
-    host.collect(bound_urls=[str(source)], repo_pins={base.stem: [entry["sha"]]})
+    host.collect(bound_urls=[str(source)], repo_pins={base.stem: [entry["sha"]]}, references_at=2)
     assert loose.is_file()
-    timer = host.layout.root / "state" / "repo-gc" / f"{base.stem}.json"
-    write_json(timer, {"next_at": 0})
+    assert repo_generations.current(host.layout, base.stem) == base
+    host.collect(bound_urls=[], repo_pins={}, references_at=1)
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_HEAVY_PACKS", 1)
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_MIN_FREE_MIB", 0)
+    assert list((base / "objects" / "pack").glob("*.pack"))
+    build = repo_gc._build
+    extra = git(
+        base,
+        "-c",
+        "user.name=GC",
+        "-c",
+        "user.email=gc@example.invalid",
+        "commit-tree",
+        entry["sha"] + "^{tree}",
+        "-p",
+        entry["sha"],
+        "-m",
+        "pin arrived after staging",
+    )
+
+    def add_pin(source_base, staged_base, pins, refs, job):
+        build(source_base, staged_base, pins, refs, job)
+        host.collect(bound_urls=[str(source)], repo_pins={base.stem: [entry["sha"], extra]}, references_at=3)
+
+    monkeypatch.setattr(repo_gc, "_build", add_pin)
     with host.layout.repository_use(base):
-        host.collect(bound_urls=[str(source)], repo_pins={})
-        assert loose.is_file()
-    host.collect(bound_urls=[str(source)], repo_pins={base.stem: [entry["sha"]]})
-    assert git_result(base, "cat-file", "-e", oid).returncode != 0
+        repo_gc.run_once(host, Event(), IdleNode())
+    current = repo_generations.current(host.layout, base.stem)
+    assert current != base
+    assert git_result(current, "cat-file", "-e", oid).returncode != 0
+    assert git_result(base, "cat-file", "-e", oid).returncode == 0
     assert git(base, "cat-file", "blob", staged) == "staged by an active task"
-    assert revision(base, "refs/traceforge/maintenance/" + entry["sha"]) == entry["sha"]
+    assert revision(current, "refs/traceforge/maintenance/" + entry["sha"]) == entry["sha"]
+    assert revision(current, "refs/traceforge/maintenance/" + extra) == extra
     assert git(checkout, "status", "--porcelain") == "A  staged.txt"
+    new = task(host, source, "new")
+    assert Path(git(new, "rev-parse", "--path-format=absolute", "--git-common-dir")) == current
+    dispatch(host, "task.activate", {"task_id": "cold"})
+    assert (gone / "local.txt").read_bytes() == b"worktree bytes"
+    assert Path(git(gone, "rev-parse", "--path-format=absolute", "--git-common-dir")) == base
+    request_path = host.layout.root / "state" / "repo-gc" / "references.json"
+    references = read_json(request_path)
+    assert references["version"] == 3
+    assert not repo_gc._retire(host, base.stem, base, request_path, references)
+    for task_id in ("active", "cold"):
+        dispatch(host, "task.release", {"task_id": task_id})
+    git(base, "update-ref", "refs/heads/late-user-ref", extra)
+    assert not repo_gc._retire(host, base.stem, base, request_path, references)
+    git(base, "update-ref", "-d", "refs/heads/late-user-ref")
+    late = git(
+        base,
+        "-c",
+        "user.name=GC",
+        "-c",
+        "user.email=gc@example.invalid",
+        "commit-tree",
+        extra + "^{tree}",
+        "-p",
+        extra,
+        "-m",
+        "fixed pin reported after publication",
+    )
+    host.collect(bound_urls=[str(source)], repo_pins={base.stem: [late]}, references_at=4)
+    assert not repo_gc._retire(host, base.stem, base, request_path, read_json(request_path))
+    spec_for_scan = spec(host, source)
+    scan = host.scan_repository(
+        spec_for_scan["workspace_path"], RepositorySpec(**spec_for_scan["repositories"][0]), since=0, pinned=late
+    )
+    assert scan["commit"] == late
+    host.collect(bound_urls=[str(source)], repo_pins={base.stem: [entry["sha"], extra]}, references_at=5)
+    references = read_json(request_path)
+    assert repo_gc._retire(host, base.stem, base, request_path, references)
+    assert not base.exists()
+    assert revision(current, workspace[0]["sha"]) == workspace[0]["sha"]
+
+
+def test_xfs_expiry_keeps_issued_preview_until_release(host, monkeypatch):
+    if not host.pool:
+        pytest.skip("native preview ownership is specific to XFS")
+    source = repository(host)
+    monkeypatch.setattr(repo_generations, "boot_id", lambda: "current-boot")
+    response = dispatch(host, "workspace.preview_prepare", {**spec(host, source), "preview_id": "long", "pins": {}})
+    record, checkout = preview._record(host, "long")
+    write_json(record, {**read_json(record), "expires": 0})
+    preview.collect(host)
+    assert checkout.is_dir()
+    assert (Path(response["path"]) / "example" / "README.md").is_file()
+    dispatch(host, "workspace.preview_release", {"preview_id": "long"})
+    assert not checkout.exists()
+
+
+def test_xfs_incremental_pack_keeps_unreferenced_blobs_readable(host, monkeypatch):
+    if not host.pool:
+        pytest.skip("bare GC is specific to XFS")
+    source = repository(host)
+    worktree = task(host, source, "reader")
+    base = Path(host.require_state("reader")["entries"][0]["base"])
+    packs = base / "objects" / "pack"
+    for pack in packs.glob("*.pack"):
+        pack.with_suffix(".keep").touch()
+    objects = []
+    small_packs = []
+    for contents in (b"still needed by native Git", b"no published reference yet"):
+        blob = git_bytes(base, "hash-object", "-w", "--stdin", data=contents).strip()
+        pack = git_bytes(base, "pack-objects", str(packs / "pack"), data=blob + b"\n").decode().strip()
+        objects.append((blob.decode(), contents))
+        small_packs.append(packs / f"pack-{pack}.pack")
+    host.collect(bound_urls=[str(source)], repo_pins={})
+    timer = host.layout.root / "state" / "repo-gc" / f"{base.stem}.json"
+    monkeypatch.setattr(settings, "WORKSPACE_REPO_GC_LIGHT_SECONDS", 10)
+    with host.layout.repository_use(base):
+        repo_gc.run_once(host, Event(), IdleNode())
+        state = read_json(timer)
+        assert state["redundant"]
+        assert all(pack.exists() for pack in small_packs)
+        write_json(timer, {**state, "next_at": 0})
+        repo_gc.run_once(host, Event(), IdleNode())
+    assert not any(pack.exists() for pack in small_packs)
+    assert all(git_bytes(worktree, "cat-file", "blob", blob) == contents for blob, contents in objects)
+    assert repo_generations.current(host.layout, base.stem) == base
 
 
 @pytest.mark.parametrize("kind", ["attributes", "pointer", "config", "submodule"])

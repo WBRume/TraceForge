@@ -26,14 +26,15 @@ def repository_root(task_root, relative):
     return candidate
 
 
-def fetch(task_root, repo):
+def fetch(task_root, repo, *, shared=False):
     root = repository_root(task_root, repo["rel_path"])
     started = time.monotonic()
     namespace = "refs/tags/" if repo.get("ref_type") == "TAG" else "refs/heads/"
     branch = namespace + repo["branch"].removeprefix(namespace)
     git.git(root, "check-ref-format", branch)
     ref = "refs/traceforge/initialize/" + sha256(str(root).encode()).hexdigest()
-    git.git(root, "fetch", "--no-tags", "--no-recurse-submodules", "--", repo["url"], f"+{branch}:{ref}")
+    options = ["--no-write-fetch-head"] if shared else []
+    git.git(root, "fetch", "--no-tags", "--no-recurse-submodules", *options, "--", repo["url"], f"+{branch}:{ref}")
     target = git.git(root, "rev-parse", ref + "^{commit}")
     from app.workspace_host.repository import validate_commit
 

@@ -24,7 +24,11 @@ def populate(host, base: Path, destination: Path, sha: str, *, repo_locked: bool
 
 def remove(host, base: Path, destination: Path, *, repo_locked: bool = False) -> None:
     if (destination / ".git").is_file():
-        with nullcontext() if repo_locked else host.layout.repository_lock(base):
+        if host.pool:
+            guard = host.layout.repository_use(base)
+        else:
+            guard = nullcontext() if repo_locked else host.layout.repository_lock(base)
+        with guard:
             host._remove_worktree(base, destination)
     elif destination.is_dir():
         shutil.rmtree(destination)

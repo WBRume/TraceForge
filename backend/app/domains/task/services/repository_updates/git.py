@@ -122,7 +122,8 @@ def fetch_target(
     namespace = "refs/tags/" if ref_type == "TAG" else "refs/heads/"
     upstream = branch if branch.startswith(namespace) else namespace + branch
     git(root, "check-ref-format", upstream)
-    git(root, "fetch", "--no-tags", "--no-recurse-submodules", "--", url, f"+{upstream}:{ref}")
+    options = ["--no-write-fetch-head"] if ref.startswith("refs/worktree/") else []
+    git(root, "fetch", "--no-tags", "--no-recurse-submodules", *options, "--", url, f"+{upstream}:{ref}")
     return git(root, "rev-parse", ref + "^{commit}")
 
 
@@ -151,7 +152,7 @@ def prepare(
             git(source, "clone", "--no-hardlinks", "--no-checkout", "--", str(source), str(destination))
             git(destination, "config", "core.longpaths", "true")
             git(destination, "fetch", "--no-tags", str(source), commit)
-        target = fetch_target(destination, url, branch, ref_type=ref_type, ref=candidate_ref(config, "remote"))
+    target = fetch_target(destination, url, branch, ref_type=ref_type, ref=candidate_ref(config, "remote"))
     from app.domains.task.services.git_worktree_service import GitWorktreeError
     from app.workspace_host.repository import validate_commit
 
@@ -324,29 +325,32 @@ def resolve(root: Path, repo: dict, path: str, choice: str, text: str | None):
         repo["resolved"].append(path)
 
 
-def finish_candidate(root: Path, repo: dict) -> str:
+def finish_candidate(root: Path, repo: dict, *, lock_repo=nullcontext) -> str:
     if conflicts(root):
         raise UpdateError("请先处理全部仓库的冲突。", "CONFLICTS_REMAIN")
     result_tree = git(root, "write-tree")
     commit = git(root, "commit-tree", result_tree, "-p", repo["target"], data=b"TraceForge reviewed candidate\n")
-    git(root, "update-ref", candidate_ref(repo, "result"), commit)
+    with lock_repo():
+        git(root, "update-ref", candidate_ref(repo, "result"), commit)
     return commit
 
 
-def install(source: Path, staging: Path, repo: dict, candidate: str):
+def install(source: Path, staging: Path, repo: dict, candidate: str, *, lock_repo=nullcontext):
     # Preflight verified the complete input tree before any repo is changed.
     # A checkpoint covers compensation; hidden refs retain committed history.
     if not repo.get("linked_candidate"):
         git(source, "fetch", "--no-tags", str(staging), candidate)
-    git(
-        source,
-        "update-ref",
-        "--stdin",
-        data=(
-            f"update refs/traceforge/updates/{candidate}/before {repo['source_head']}\n"
-            f"update refs/traceforge/updates/{candidate}/result {candidate}\n"
-        ).encode(),
-    )
+    with lock_repo():
+        git(
+            source,
+            "update-ref",
+            "--stdin",
+            data=(
+                f"update refs/traceforge/updates/{candidate}/before {repo['source_head']}\n"
+                f"update refs/traceforge/updates/{candidate}/result {candidate}\n"
+            ).encode(),
+        )
     git(source, "read-tree", "--reset", "-u", candidate)
-    git(source, "update-ref", "HEAD", repo["target"], repo["source_head"])
+    with lock_repo():
+        git(source, "update-ref", "HEAD", repo["target"], repo["source_head"])
     git(source, "read-tree", repo["target"])

@@ -8,7 +8,7 @@ import tempfile
 import time
 from contextlib import nullcontext
 from dataclasses import asdict
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -225,6 +225,10 @@ class DiskOperations:
         )
         if action == "fetch":
             allowed_url(self.layout, repository["url"])
+            if self.host.pool:
+                result = worktree.fetch(root, repository, shared=True)
+                validate_commit(str(repo), result["target"], guard_links=True)
+                return result
             with self.layout.repository_use(base):
                 with self.layout.repository_lock(base):
                     result = worktree.fetch(root, repository)
@@ -237,7 +241,7 @@ class DiskOperations:
             or any(c not in "0123456789abcdef" for c in target)
         ):
             raise GitWorktreeError("任务初始化缺少固定的目标提交。", status_code=400)
-        with self.layout.repository_lock(base):
+        with nullcontext() if self.host.pool else self.layout.repository_lock(base):
             return worktree.reset(root, repository)
 
     def skills(self, task_id: str, root: str, files: list[dict[str, str]], preserve: bool) -> list[str]:
@@ -378,9 +382,28 @@ class DiskOperations:
         refs = [baseline] if source_type == "FILE_PATH" else [baseline, source_ref]
         if any(not re.fullmatch(r"[a-fA-F0-9]{4,64}", sha) for sha in refs):
             raise GitWorktreeError("证据中缺少有效的 Git 提交标识。", status_code=422)
-        with self.layout.repository_lock(base):
-            if any(git_result(base, "cat-file", "-e", sha + "^{commit}").returncode for sha in refs):
-                git(base, "fetch", "--no-tags", "--no-recurse-submodules", "origin")
+
+        def missing():
+            return any(git_result(base, "cat-file", "-e", sha + "^{commit}").returncode for sha in refs)
+
+        with nullcontext() if self.host.pool else self.layout.repository_lock(base):
+            if missing():
+                if self.host.pool:
+                    with self.layout.lock("repo-fetch-all", base.name):
+                        if missing():
+                            git(
+                                base,
+                                "fetch",
+                                "--no-tags",
+                                "--no-recurse-submodules",
+                                "--no-write-fetch-head",
+                                "--refmap=",
+                                "--",
+                                "origin",
+                                "+refs/heads/*:refs/traceforge/fetch/delta/*",
+                            )
+                else:
+                    git(base, "fetch", "--no-tags", "--no-recurse-submodules", "origin")
             for sha in refs:
                 git(base, "rev-parse", "--verify", sha + "^{commit}")
         if source_type == "FILE_PATH":
@@ -479,9 +502,12 @@ class DiskOperations:
             allowed_url(self.layout, repository["url"])
             if self.host.pool:
                 return candidates.prepare(self.host, base, original, staging, repository)
-        lock = self.layout.repository_lock(base) if action in {"finish", "install"} else nullcontext()
-        with lock:
-            return files.execute(action, original, staging, repository, {**(options or {}), "retry": True})
+        lock_repo = partial(self.layout.repository_lock, base)
+        args = (action, original, staging, repository, {**(options or {}), "retry": True})
+        if self.host.pool:
+            return files.execute(*args, lock_repo=lock_repo)
+        with lock_repo() if action in {"finish", "install"} else nullcontext():
+            return files.execute(*args)
 
 
 HOST_OPERATIONS = {
@@ -552,6 +578,10 @@ def dispatch(host: WorkspaceHost, name: str, payload: dict):
                         return function(instance, **payload)
                 if name in DISK_OPERATIONS and _requires_live_tree(name, payload):
                     host.activate(task_id)
+                if host.pool and _uses_shared_repository(name, payload):
+                    state = host.require_state(task_id)
+                    with host._use_repositories(base for base, _, _ in host._entries(task_id, state)):
+                        return function(instance, **payload)
                 return function(instance, **payload)
         return function(instance, **payload)
     except (ValidationError, KeyError) as exc:
@@ -568,3 +598,18 @@ def _requires_live_tree(name: str, payload: dict) -> bool:
     if name == "task.human_delta":
         return payload.get("source_type") == "FILE_PATH"
     return True
+
+
+def _uses_shared_repository(name: str, payload: dict) -> bool:
+    if name == "task.initialize":
+        return payload.get("action") in {"fetch", "reset"}
+    if name == "task.snapshot":
+        return _requires_live_tree(name, payload)
+    return name in {
+        "task.inspect",
+        "task.patch",
+        "task.human_delta",
+        "task.snapshot_create",
+        "task.repository_update",
+        "task.collaboration",
+    }

@@ -4,6 +4,7 @@ import hashlib
 import os
 import posixpath
 import re
+import time
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
@@ -16,7 +17,7 @@ from app.core.filesystem import remove_owned_directory
 from app.core.subprocess_runner import ProcessTimeoutError, run_git
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
-from .layout import Layout
+from .layout import Layout, read_json, write_json
 
 LFS_ERROR = "当前创建工作区暂不支持包含 Git LFS 的仓库，请移除 LFS 依赖或改用非 LFS 仓库"
 SUBMODULE_ERROR = "当前创建工作区暂不支持包含 Git 子模块的仓库，请移除子模块或改用不含子模块的仓库"
@@ -164,7 +165,7 @@ def repo_key(url: str) -> str:
 
 
 def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
-    """Publish a clone atomically. All callers take the corresponding repo lock."""
+    """Publish a clone atomically while the caller serializes creation."""
     created = not path.exists()
     if created:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,8 +185,6 @@ def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
     origin = git(path, "config", "--local", "--get", "remote.origin.url")
     if repo_key(origin) != repo_key(url):
         raise GitWorktreeError("工作区仓库的远端地址与绑定不一致。")
-    if bare and not created:
-        configure_bare_maintenance(path)
     return created
 
 
@@ -197,7 +196,7 @@ def configure_bare_maintenance(base: Path) -> None:
             git(base, "config", "--local", "--replace-all", key, value)
 
 
-def fetch_ref(base: Path, ref: str, ref_type: str) -> tuple[str, str]:
+def fetch_ref(base: Path, ref: str, ref_type: str, *, layout: Layout | None = None) -> tuple[str, str]:
     if not ref:
         refs = git(base, "ls-remote", "--symref", "--", "origin", "HEAD").splitlines()
         default = next((item.split("\t")[0] for item in refs if item.startswith("ref: refs/heads/")), "")
@@ -213,5 +212,41 @@ def fetch_ref(base: Path, ref: str, ref_type: str) -> tuple[str, str]:
     prefix = "refs/tags/" if ref_type == "TAG" else "refs/heads/"
     git(base, "check-ref-format", prefix + ref)
     target = prefix + ref if ref_type == "TAG" else "refs/remotes/origin/" + ref
+    if layout is not None:
+        return ref, _fetch_shared(layout, base, prefix + ref, target)
     git(base, "fetch", "--no-recurse-submodules", "--", "origin", f"+{prefix}{ref}:{target}")
     return ref, revision(base, target)
+
+
+def _fetch_shared(layout: Layout, base: Path, upstream: str, target: str) -> str:
+    requested = time.time_ns()
+    key = hashlib.sha256(os.fsencode(base) + b"\0" + os.fsencode(target)).hexdigest()
+    root = layout.root / "state" / "repo-fetch"
+    root.mkdir(exist_ok=True)
+    path = layout.scoped("state", root / (key + ".json"))
+    temporary = "refs/traceforge/fetch/" + key
+    with layout.lock("repo-fetch", key):
+        recent = read_json(path, {})
+        if recent.get("at", 0) >= requested:
+            return recent["sha"]
+        git(
+            base,
+            "fetch",
+            "--no-recurse-submodules",
+            "--no-auto-maintenance",
+            "--no-write-fetch-head",
+            "--no-tags",
+            "--refmap=",
+            "--",
+            "origin",
+            f"+{upstream}:{temporary}",
+        )
+        oid = git(base, "rev-parse", "--verify", temporary)
+        sha = revision(base, temporary)
+        with layout.repository_lock(base):
+            old = git_result(base, "rev-parse", "--verify", "--quiet", target)
+            expected = old.stdout.decode().strip() if old.returncode == 0 else "0" * len(oid)
+            commands = f"update {target} {oid} {expected}\ndelete {temporary} {oid}\n"
+            git_bytes(base, "update-ref", "--stdin", data=commands.encode("utf-8", "surrogateescape"))
+        write_json(path, {"at": time.time_ns(), "sha": sha})
+        return sha

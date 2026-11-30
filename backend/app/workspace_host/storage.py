@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from . import repo_generations
 from .layout import Layout
 from .reflink import TemplatePool, check_volume
 from .repository import git, repo_key
@@ -45,7 +46,7 @@ class ReflinkStorage:
         self.pool = TemplatePool(layout, template_limit)
 
     def base(self, workspace: Path, relative: str, url: str) -> Path:
-        return self.layout.scoped(self.repository_namespace, self.layout.root / "repos" / (repo_key(url) + ".git"))
+        return repo_generations.current(self.layout, repo_key(url))
 
     @staticmethod
     def admin_parent(base: Path) -> Path:

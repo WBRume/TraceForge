@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -20,6 +20,7 @@ from app.domains.ai.models.ai_job import AiJobChannel, SddAiJob
 from app.domains.ai.services.jobs.attempts import mark_task_chat_jobs_cancelled
 from app.domains.ai.services.jobs.constants import FINAL_STATUSES
 from app.domains.ai.services.jobs.registry import runtime
+from app.domains.ai.services.jobs.store import blocking_attempt_predicate
 from app.domains.auth.models.user import Workspace
 from app.domains.local_resource import service as local_resources
 from app.domains.local_resource.client import ResourceClient
@@ -58,16 +59,10 @@ def enqueue_workspace(db: Session, workspace) -> None:
 
 
 def ensure_execution_stopped(db: Session, task_id: str) -> None:
-    if (
-        db.query(SddAiJob.id)
-        .filter(
-            SddAiJob.task_id == task_id,
-            SddAiJob.channel == AiJobChannel.TASK_CHAT,
-            SddAiJob.status.notin_(FINAL_STATUSES),
-        )
-        .with_for_update()
-        .first()
-    ):
+    active = and_(SddAiJob.channel == AiJobChannel.TASK_CHAT, SddAiJob.status.notin_(FINAL_STATUSES))
+    if (profile := workspace_host.task_profile(db.get(SddTask, task_id))) and profile.get("strategy") == "xfs_reflink":
+        active = or_(active, blocking_attempt_predicate())
+    if db.query(SddAiJob.id).filter(SddAiJob.task_id == task_id, active).with_for_update().first():
         raise ValueError("任务执行正在停止，请稍后重试删除")
 
 

@@ -1,6 +1,7 @@
 """Reclaim inactive workspaces with the same task lock as chat and collaboration."""
 
 import asyncio
+import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_
@@ -150,8 +151,16 @@ async def run_worker() -> None:
                 await _maintain(task_id)
             cursor = task_ids[-1] if len(task_ids) == 20 else ""
             if next_references <= datetime.utcnow():
+                references_at = time.time_ns()
                 urls, assets, pins = await run_db_txn(_node_references)
-                await run_file_job(client.call, "node.collect", bound_urls=urls, asset_refs=assets, repo_pins=pins)
+                await run_file_job(
+                    client.call,
+                    "node.collect",
+                    bound_urls=urls,
+                    asset_refs=assets,
+                    repo_pins=pins,
+                    references_at=references_at,
+                )
                 next_references = datetime.utcnow() + timedelta(hours=1)
             else:
                 await run_file_job(client.call, "node.collect")

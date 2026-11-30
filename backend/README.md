@@ -165,7 +165,9 @@ XFS 启动时验证重要目录位于同一个挂载点并逐个执行 FICLONE�
 
 托管工作区可通过 `WORKSPACE_HIBERNATE_ENABLED=true` 启用休眠。默认保留 7 天的已删除目录和操作回执。可撤回轮次引用的检查点、初始快照及被更新恢复流程引用的快照随任务保存。脱离更新流程的候选目录单独按 `WORKSPACE_UPDATE_CANDIDATE_TTL_HOURS` 回收。Git LFS 和 Git 子模块在仓库准备与任务固定提交前返回明确错误。个人桌面 `LOCAL` 配置继续使用原有 local-resource。
 
-XFS 节点按 `WORKSPACE_REPO_GC_INTERVAL_HOURS` 维护有绑定的裸库，默认每 168 小时到期，设为 `0` 可关闭。维护轮次最多回收一个仓库，遇到占用会延后。工作区固定提交、任务引用和模板提交受到保护，孤立对象保留两周后进入 Git 回收范围。
+XFS 节点在 `node.collect` 保存引用清单后返回，节点后台执行整理和回收。进程内模式由 API 启动维护，远程模式由 workspace-agent 启动维护。`WORKSPACE_REPO_GC_INTERVAL_HOURS=0` 停用裸库维护，默认 168 小时触发一次重整理评估。轻维护按 `WORKSPACE_REPO_GC_LIGHT_*` 的预算压缩松散对象和小 pack，回收已有副本的对象。松散对象、pack 数量或 cruft 超过 `WORKSPACE_REPO_GC_HEAVY_*` 水位时可提前触发重整理。节点同时执行一个维护作业，遇到前台 CPU、I/O 或仓库锁压力时让路。
+
+重整理在独立裸库内构建新代，校验后发布当前路由。原有任务、预览和候选沿用固定的物理路径。仍有依赖的旧裸库会继续保留，退役后按现有回收目录保留期释放空间。每个逻辑仓库最多保留当前代和一个旧代，构建期间需要额外的可达 pack 空间和 `WORKSPACE_REPO_GC_MIN_FREE_MIB` 余量。升级时保留整个节点数据根，包含 `state/repo-generations` 路由和 `state/repo-gc` 调度状态。停用维护后仍使用已发布的路由。API 与 workspace-agent 应使用识别相同路由格式的版本。
 
 在 CentOS XFS 上从 `backend` 运行实盘验证。默认创建 52 个逻辑大小为 2560 MiB 的任务副本，使用 2 个并发并打印真实容量变化与共享 extent。
 
