@@ -272,6 +272,13 @@ def _ensure_store(db: Session, task: SddTask) -> content.ObjectStore:
         task.task_meta_json = metadata
         db.flush()
     store = content.ObjectStore(task)
+    if store.host:
+        from app.domains.task.services.task_snapshot_anchor import current_anchor
+
+        workspace = db.get(Workspace, task.workspace_id)
+        anchor = current_anchor(task, [repo["rel_path"] for repo in repository_metadata(db, task)], workspace.name)
+        store.bind(anchor, task.project_path)
+        return store
     if store.root.resolve().is_relative_to(Path(task.project_path).resolve()):
         raise ValueError("Collaboration snapshot storage must be outside the task worktree")
     if not metadata.get("collaboration_store_path"):
@@ -299,9 +306,12 @@ def _inventory(
 ) -> list[dict]:
     if not project_path:
         _fail("WORKSPACE_UNAVAILABLE", "Task execution directory is unavailable")
+    store = content.ObjectStore(task_id, root=store_root)
+    if store.host:
+        return store.execute("capture", repositories=repositories, stable=stable)
     return content.capture_task(
         Path(project_path).resolve(strict=True),
-        content.ObjectStore(task_id, root=store_root),
+        store,
         repositories,
         stable=stable,
     )
@@ -310,19 +320,13 @@ def _inventory(
 def _snapshot(db: Session, task: SddTask, state: CollaborationState, source: str, repositories: list[dict]) -> dict:
     snapshot_id = str(uuid4())
     if source != "PROGRESS":
-        import json
+        from app.workspace_host import client as workspace_host
 
-        from app.domains.task.services import task_snapshot_store
-
-        private_root = content.ObjectStore(task).root
-        capture_path = private_root / "captures" / (content.digest(repositories) + ".json")
-        if capture_path.exists():
-            # Bind the full private checkpoint to this exact public snapshot.
-            # Its paths and ignored files never enter the public manifest.
-            task_snapshot_store.write_json(
-                str(private_root / "snapshots" / (snapshot_id + ".json")),
-                json.loads(capture_path.read_text(encoding="utf-8")),
-            )
+        store = content.ObjectStore(task)
+        if workspace_host.task_profile(task):
+            store.attach_snapshot(repositories, snapshot_id)
+        else:
+            content.attach_private_snapshot(store.root, repositories, snapshot_id)
     manifest = {
         "protocol_version": 2,
         "snapshot_id": snapshot_id,
@@ -636,7 +640,7 @@ def local_input_expired(db: Session, task_id: str, submission_id: str) -> bool:
     )
 
 
-def recover_cloud_input_checkpoint(db: Session, task: SddTask, state: CollaborationState) -> Path:
+def recover_cloud_input_checkpoint(db: Session, task: SddTask, state: CollaborationState) -> dict:
     """Recapture a missing private checkpoint for the current published cloud input."""
     _check_session(state, task)
     _assert_no_writer(db, task.id)
@@ -647,18 +651,16 @@ def recover_cloud_input_checkpoint(db: Session, task: SddTask, state: Collaborat
     if not identity.same_repositories(captured, previous["repositories"]):
         _fail("INPUT_REQUIRED", "云端工作区与已发布快照不一致，请先核对代码再重试")
     snapshot = _snapshot(db, task, state, "RECOVERED_INPUT", captured)
-    path = content.ObjectStore(task).root / "snapshots" / (snapshot["snapshot_id"] + ".json")
-    if not path.is_file():
+    record = content.ObjectStore(task).snapshot_record(snapshot["snapshot_id"])
+    if record is None:
         _fail("INPUT_REQUIRED", "无法重建云端输入检查点，请重试")
     _publish(state, snapshot)
     state.input_snapshot_id = snapshot["snapshot_id"]
-    return path
+    return record
 
 
 def input_worktree_checkpoint(db: Session, task: SddTask, submission_id: str | None) -> dict | None:
     """Return the full private H checkpoint, never its filtered wire manifest."""
-    import json
-
     from .session import is_cloud_input
 
     state = _state(db, task.id)
@@ -671,17 +673,39 @@ def input_worktree_checkpoint(db: Session, task: SddTask, submission_id: str | N
         or not state.input_snapshot_id
     ):
         _fail("INPUT_REQUIRED", "The checkpoint must belong to this message's fixed input")
-    path = content.ObjectStore(task).root / "snapshots" / (state.input_snapshot_id + ".json")
-    if not path.exists():
+    store = content.ObjectStore(task)
+    record = store.snapshot_record(state.input_snapshot_id)
+    if record is None:
         if state.input_snapshot_id != state.snapshot_id or not is_cloud_input(db, task.id, submission_id):
             _fail("INPUT_REQUIRED", "本地协同输入检查点缺失，请重新交接后再发送")
-        path = recover_cloud_input_checkpoint(db, task, state)
+        record = recover_cloud_input_checkpoint(db, task, state)
     else:
         get_snapshot(db, task.id, state.input_snapshot_id)
-    payload = json.loads(path.read_text(encoding="utf-8"))["worktree"]
-    if Path(payload["task_root"]).resolve() != Path(task.project_path).resolve() or not payload.get("repositories"):
+    payload = record["worktree"]
+    if store.host:
+        from app.workspace_host import client as workspace_host
+
+        pure = workspace_host.path_type(store.host)
+        expected = pure(task.project_path)
+        actual = pure(payload["task_root"])
+    else:
+        expected = Path(task.project_path).resolve()
+        actual = Path(payload["task_root"]).resolve()
+    if actual != expected or not payload.get("repositories"):
         _fail("INPUT_REQUIRED", "Full private input checkpoint is unavailable")
     return payload
+
+
+def _changed_path_modes(store, task, repo, changed, old_files):
+    if not changed:
+        return {}, set()
+    paths = [entry["path"] for entry in changed] if len(changed) < 500 else None
+    links = any("120000" in {entry["mode"], old_files.get(entry["path"], {}).get("mode")} for entry in changed)
+    if store.host:
+        lookup = store.execute("tracked", relative=repo["rel_path"], paths=paths, links=links)
+        return lookup["modes"], set(lookup["placeholders"])
+    root = Path(task.project_path) / repo["rel_path"]
+    return content._tracked_modes(root, paths), content.windows_link_placeholder_paths(root) if links else set()
 
 
 def _validate_manifest(
@@ -711,24 +735,13 @@ def _validate_manifest(
     }
     total = 0
     changed_objects = []
+    windows = store.host["path_style"] == "windows" if store.host else content.os.name == "nt"
     for repo in received:
         seen = set()
         old_files = {entry["path"]: entry for entry in old_repositories[repo["task_repository_id"]]["files"]}
         changed = [entry for entry in repo["files"] if not identity.same_file(old_files.get(entry["path"]), entry)]
-        tracked = (
-            content._tracked_modes(
-                Path(task.project_path) / repo["rel_path"],
-                [entry["path"] for entry in changed] if len(changed) < 500 else None,
-            )
-            if changed
-            else {}
-        )
         changed_objects.extend(changed)
-        placeholders = (
-            content.windows_link_placeholder_paths(Path(task.project_path) / repo["rel_path"])
-            if any("120000" in {entry["mode"], old_files.get(entry["path"], {}).get("mode")} for entry in changed)
-            else set()
-        )
+        tracked, placeholders = _changed_path_modes(store, task, repo, changed, old_files)
         for entry in repo["files"]:
             folded = entry["path"].casefold()
             if folded in seen:
@@ -742,11 +755,11 @@ def _validate_manifest(
             if (name == ".env" or name.startswith(".env.")) and entry["path"] not in tracked:
                 _fail("PATH_EXCLUDED", "Untracked environment files cannot be included in collaboration input")
             if "120000" in {entry["mode"], old_files.get(entry["path"], {}).get("mode")} and (
-                (content.os.name == "nt" and entry["path"] not in placeholders)
+                (windows and entry["path"] not in placeholders)
                 or entry["mode"] != old_files.get(entry["path"], {}).get("mode")
             ):
                 _fail("MODE_UNSUPPORTED", "Git link placeholders cannot be created or converted to another file type")
-            if content.os.name == "nt" and entry["mode"] != old_files.get(entry["path"], {}).get("mode", "100644"):
+            if windows and entry["mode"] != old_files.get(entry["path"], {}).get("mode", "100644"):
                 _fail("MODE_UNSUPPORTED", "Executable mode changes require a server filesystem that supports them")
         repo["files"] = sorted(repo["files"], key=lambda e: e["path"])
         for path in seen:
@@ -913,10 +926,12 @@ def stage_progress(db: Session, task: SddTask, job_id: str, *, expected_run_toke
     if not state or not state.enabled:
         return None
     validate_execution(db, task, job_id, expected_run_token=expected_run_token)
+    store = content.ObjectStore(task)
     return {
         "task_id": task.id,
         "project_path": task.project_path,
-        "store_root": str(content.ObjectStore(task).root),
+        "store_root": str(store.root),
+        "workspace_host": store.host,
         "repositories": _check_repositories(db, state, task),
         "session_generation": state.session_generation,
         "session_revision": state.session_revision,
@@ -927,13 +942,24 @@ def stage_progress(db: Session, task: SddTask, job_id: str, *, expected_run_toke
 
 def collect_progress(staged: dict) -> dict:
     """Filesystem work outside a database transaction; candidates are provisional."""
-    repositories = _inventory(
-        staged["task_id"],
-        staged["project_path"],
-        staged["repositories"],
-        stable=False,
-        store_root=staged.get("store_root"),
-    )
+    if profile := staged.get("workspace_host"):
+        from app.workspace_host import client as workspace_host
+
+        repositories = workspace_host.call(
+            "task.collaboration",
+            profile=profile,
+            task_id=staged["task_id"],
+            action="capture",
+            data={"repositories": staged["repositories"], "stable": False},
+        )
+    else:
+        repositories = _inventory(
+            staged["task_id"],
+            staged["project_path"],
+            staged["repositories"],
+            stable=False,
+            store_root=staged.get("store_root"),
+        )
     return {"repositories": repositories, "content_digest": content.digest(repositories)}
 
 

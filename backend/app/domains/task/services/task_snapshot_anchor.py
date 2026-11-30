@@ -13,11 +13,15 @@ def current_anchor(task, repo_paths: list[str], workspace_name: str) -> str | No
     anchor = metadata.get("workspace_snapshot_checkpoint") or metadata.get("initial_workspace_checkpoint")
     if not anchor or str(anchor).startswith(PREFIX):
         return anchor
-    path = Path(anchor).resolve()
-    if not path.is_relative_to(Path(settings.TASK_SESSION_SNAPSHOT_ROOT).resolve()):
-        raise snapshots.TaskSessionSnapshotError("Snapshot is outside configured storage", code="SNAPSHOT_PATH_INVALID")
-    manifest = path / "worktree.json"
-    if manifest.is_file():
+    hosted, exists = snapshots.hosted_snapshot(anchor, "exists")
+    if not hosted:
+        path = Path(anchor).resolve()
+        if not path.is_relative_to(Path(settings.TASK_SESSION_SNAPSHOT_ROOT).resolve()):
+            raise snapshots.TaskSessionSnapshotError(
+                "Snapshot is outside configured storage", code="SNAPSHOT_PATH_INVALID"
+            )
+        exists = (path / "worktree.json").is_file()
+    if exists:
         # Existing but damaged/foreign stores still fail validation in capture.
         # Only missing manifests are recoverable from the current workspace.
         return anchor

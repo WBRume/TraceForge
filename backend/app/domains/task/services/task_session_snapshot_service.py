@@ -397,14 +397,18 @@ def _restore_provider_backup_sync(checkpoint_root: str) -> None:
     session_checkpoint_adapter(metadata["provider"]).restore(metadata, "", metadata.get("session_id"))
 
 
-def _restore_worktree_sync(checkpoint_root: str, task_root: str, current_backup_path: str) -> None:
+def _restore_worktree_sync(
+    checkpoint_root: str, task_root: str, current_backup_path: str, *, managed_git_dirs: dict[str, str] | None = None
+) -> None:
     task_root = _task_root(task_root)
     with open(os.path.join(checkpoint_root, "worktree.json"), encoding="utf-8") as handle:
         metadata = json.load(handle)
     if metadata.get("version") == 4:
         from app.domains.task.services import task_git_snapshot_store
 
-        task_git_snapshot_store.restore(checkpoint_root, task_root, current_backup_path)
+        task_git_snapshot_store.restore(
+            checkpoint_root, task_root, current_backup_path, managed_git_dirs=managed_git_dirs
+        )
         return
     if metadata.get("version") != 2:
         raise TaskSessionSnapshotError("Unsupported checkpoint version", code="WORKTREE_CHECKPOINT_VERSION")
@@ -500,20 +504,10 @@ def _cleanup_checkpoint_sync(path: str) -> None:
         task_git_snapshot_store.collect(object_store)
 
 
-def _create_checkpoint_sync(
-    task_root: str,
-    repo_rel_paths: list[str],
-    provider: str,
-    session_id: str | None,
-    workspace_id: str,
-    workspace_name: str,
-    task_id: str,
-    task_name: str,
-    initial_checkpoint: str | None = None,
-    pinned_worktree: dict | None = None,
-) -> dict[str, Any]:
-    task_root = _task_root(task_root)
-    configured_root = str(settings.TASK_SESSION_SNAPSHOT_ROOT or "").strip()
+def _checkpoint_store_root(
+    task_root, root_override, initial_checkpoint, workspace_id, workspace_name, task_id, task_name
+):
+    configured_root = str(root_override or settings.TASK_SESSION_SNAPSHOT_ROOT or "").strip()
     if not configured_root:
         raise TaskSessionSnapshotError("Task session snapshot root is not configured", code="SNAPSHOT_ROOT_MISSING")
     root = os.path.abspath(configured_root)
@@ -545,6 +539,45 @@ def _create_checkpoint_sync(
                 raise TaskSessionSnapshotError("Initial snapshot index is missing", code="SNAPSHOT_INDEX_MISSING")
     else:
         root = os.path.join(root, _directory_label(workspace_id, workspace_name), _directory_label(task_id, task_name))
+    return root
+
+
+def _create_checkpoint_sync(
+    task_root: str,
+    repo_rel_paths: list[str],
+    provider: str,
+    session_id: str | None,
+    workspace_id: str,
+    workspace_name: str,
+    task_id: str,
+    task_name: str,
+    initial_checkpoint: str | None = None,
+    pinned_worktree: dict | None = None,
+    *,
+    root_override: str | None = None,
+) -> dict[str, Any]:
+    if root_override is None:
+        from app.workspace_host import client as workspace_host
+
+        owner = workspace_host.owner_for_path(task_root, "tasks")
+        if owner:
+            if owner != task_id:
+                raise TaskSessionSnapshotError("Snapshot owner differs from task", code="SNAPSHOT_OWNER_INVALID")
+            return workspace_host.call(
+                "task.snapshot_create",
+                task_id=task_id,
+                workspace_id=workspace_id,
+                workspace_name=workspace_name,
+                task_name=task_name,
+                provider=provider,
+                session_id=session_id,
+                initial=initial_checkpoint,
+                pinned=pinned_worktree,
+            )
+    task_root = _task_root(task_root)
+    root = _checkpoint_store_root(
+        task_root, root_override, initial_checkpoint, workspace_id, workspace_name, task_id, task_name
+    )
     os.makedirs(root, exist_ok=True)
     operation_root = tempfile.mkdtemp(prefix="turn-", dir=root)
     try:
@@ -622,6 +655,19 @@ async def create_checkpoint(
         raise
 
 
+def hosted_snapshot(checkpoint: str, action: str, **kwargs):
+    from app.workspace_host import client as workspace_host
+
+    owner = workspace_host.owner_for_path(checkpoint, "snapshots")
+    if not owner:
+        return False, None
+    if kwargs.get("backup"):
+        kwargs["backup"] = kwargs["backup"].replace("\\", "/")
+    return True, workspace_host.call(
+        "task.snapshot", task_id=owner, action=action, checkpoint=checkpoint.replace("\\", "/"), **kwargs
+    )
+
+
 async def restore_provider(
     checkpoint_root: str, provider: str, project_path: str, current_session_id: str | None
 ) -> None:
@@ -632,7 +678,11 @@ async def restore_provider(
         return await remote.action(
             checkpoint_root, "restore_provider", provider=provider, session_id=current_session_id
         )
-    await run_git_job(_restore_provider_sync, checkpoint_root, provider, project_path, current_session_id)
+    hosted, _ = await run_git_job(
+        hosted_snapshot, checkpoint_root, "restore_provider", provider=provider, session_id=current_session_id
+    )
+    if not hosted:
+        await run_git_job(_restore_provider_sync, checkpoint_root, provider, project_path, current_session_id)
     return None
 
 
@@ -647,6 +697,11 @@ async def backup_current_provider(
 
     if checkpoint_root.startswith(remote.PREFIX):
         return await remote.action(checkpoint_root, "backup_provider", provider=provider, session_id=session_id)
+    hosted, result = await run_git_job(
+        hosted_snapshot, checkpoint_root, "backup_provider", provider=provider, session_id=session_id
+    )
+    if hosted:
+        return result
     return await run_git_job(
         _backup_current_provider_sync,
         checkpoint_root,
@@ -662,7 +717,9 @@ async def restore_provider_backup(checkpoint_root: str) -> None:
 
     if checkpoint_root.startswith(remote.PREFIX):
         return await remote.action(checkpoint_root, "restore_provider_backup")
-    await run_git_job(_restore_provider_backup_sync, checkpoint_root)
+    hosted, _ = await run_git_job(hosted_snapshot, checkpoint_root, "restore_backup")
+    if not hosted:
+        await run_git_job(_restore_provider_backup_sync, checkpoint_root)
     return None
 
 
@@ -760,7 +817,9 @@ async def restore_worktree(checkpoint_root: str, task_root: str, current_backup_
 
     if checkpoint_root.startswith(remote.PREFIX):
         return await remote.action(checkpoint_root, "restore_worktree", backup_path=current_backup_path)
-    await run_git_job(_restore_worktree_sync, checkpoint_root, task_root, current_backup_path)
+    hosted, _ = await run_git_job(hosted_snapshot, checkpoint_root, "restore", backup=current_backup_path)
+    if not hosted:
+        await run_git_job(_restore_worktree_sync, checkpoint_root, task_root, current_backup_path)
     return None
 
 
@@ -772,7 +831,9 @@ async def cleanup_checkpoint(path: str | None) -> None:
     if path:
         from app.core.offload import run_file_job
 
-        await run_file_job(_cleanup_checkpoint_sync, path)
+        hosted, _ = await run_file_job(hosted_snapshot, path, "cleanup")
+        if not hosted:
+            await run_file_job(_cleanup_checkpoint_sync, path)
     return None
 
 
@@ -782,4 +843,7 @@ async def checkpoint_exists(checkpoint_root: str) -> bool:
 
     if checkpoint_root.startswith(remote.PREFIX):
         return bool((await remote.action(checkpoint_root, "exists"))["exists"])
+    hosted, result = await run_file_job(hosted_snapshot, checkpoint_root, "exists")
+    if hosted:
+        return result
     return await run_file_job(os.path.isfile, os.path.join(checkpoint_root, "worktree.json"))

@@ -24,6 +24,7 @@ from app.domains.skill.services.runtime import layout as skill_runtime_layout
 from app.domains.skill.services.runtime import materialization as skill_runtime_materialization
 from app.domains.task.models.chat import ChatMessage, MessageType
 from app.domains.task.models.task import SddTask
+from app.workspace_host import client as workspace_host
 
 
 @dataclass(frozen=True)
@@ -122,11 +123,19 @@ def _fallback_runtime_dir_records(root: str, existing_folders: set[str]) -> list
 def _remote_skill(db, task, action, **payload):
     from app.domains.local_resource.service import execute
 
+    if workspace_host.task_profile(task):
+        return workspace_host.task_call(
+            task,
+            "task.skill_file",
+            action=action,
+            root=skill_runtime_layout.resolve_task_skills_rel_root(db, task),
+            **payload,
+        )
     return execute(db, task, "skills", {"action": action, **payload})
 
 
-def _local_resource(task):
-    return getattr(task, "execution_location", "SERVER") == "LOCAL"
+def _resource_backed(task):
+    return getattr(task, "execution_location", "SERVER") == "LOCAL" or bool(workspace_host.task_profile(task))
 
 
 def get_task_runtime_skill_records(db: Session, task: SddTask) -> list[RuntimeSkillRecord]:
@@ -155,7 +164,7 @@ def get_task_runtime_skill_records(db: Session, task: SddTask) -> list[RuntimeSk
         seen_skill_ids.add(skill.id)
         seen_folders.add(folder)
 
-    if _local_resource(task):
+    if _resource_backed(task):
         manifest = _remote_skill(db, task, "manifest")
         for item in manifest["items"]:
             folder = item.get("materialized_dir")
@@ -300,7 +309,7 @@ def list_task_runtime_skills(db: Session, task: SddTask) -> dict[str, object]:
     )
     root = _task_skills_root(db, task)
 
-    remote_folders = set(_remote_skill(db, task, "manifest")["folders"]) if _local_resource(task) else None
+    remote_folders = set(_remote_skill(db, task, "manifest")["folders"]) if _resource_backed(task) else None
     items: list[dict[str, object]] = []
     for record in records:
         folder = record.materialized_dir
@@ -362,13 +371,17 @@ def build_task_runtime_skill_file_tree(
     *,
     skill_id: str,
 ) -> list[dict[str, object]]:
-    if _local_resource(task):
+    if _resource_backed(task):
         record = next((r for r in get_task_runtime_skill_records(db, task) if r.skill_id == skill_id), None)
         if not record:
             raise ValueError("Skill runtime copy is not available")
         result = _remote_skill(db, task, "tree", folder=record.materialized_dir)
         return result["tree"]
     _, _, skill_root = _resolve_runtime_skill_root(db, task, skill_id)
+    return runtime_skill_tree(skill_root)
+
+
+def runtime_skill_tree(skill_root: str) -> list[dict]:
     if not os.path.isdir(skill_root):
         return []
 
@@ -404,13 +417,17 @@ def read_task_runtime_skill_file(
     skill_id: str,
     path: str,
 ) -> dict[str, object]:
-    if _local_resource(task):
+    if _resource_backed(task):
         record = next((r for r in get_task_runtime_skill_records(db, task) if r.skill_id == skill_id), None)
         if not record:
             raise ValueError("Skill runtime copy is not available")
         result = _remote_skill(db, task, "read", folder=record.materialized_dir, path=path)
         return result
     _, _, skill_root = _resolve_runtime_skill_root(db, task, skill_id)
+    return runtime_skill_read(skill_root, path)
+
+
+def runtime_skill_read(skill_root: str, path: str) -> dict:
     if not os.path.isdir(skill_root):
         raise FileNotFoundError("Skill runtime directory not found")
 
@@ -440,13 +457,17 @@ def write_task_runtime_skill_file(
     path: str,
     content: str,
 ) -> dict[str, object]:
-    if _local_resource(task):
+    if _resource_backed(task):
         record = next((r for r in get_task_runtime_skill_records(db, task) if r.skill_id == skill_id), None)
         if not record:
             raise ValueError("Skill runtime copy is not available")
         result = _remote_skill(db, task, "write", folder=record.materialized_dir, path=path, content=content)
         return result
     _, _, skill_root = _resolve_runtime_skill_root(db, task, skill_id)
+    return runtime_skill_write(skill_root, path, content)
+
+
+def runtime_skill_write(skill_root: str, path: str, content: str) -> dict:
     if not os.path.isdir(skill_root):
         raise FileNotFoundError("Skill runtime directory not found")
 

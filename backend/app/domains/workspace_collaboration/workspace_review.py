@@ -67,9 +67,8 @@ def _files(store: content.ObjectStore, entries: dict) -> dict:
     }
 
 
-def _baseline(db, task, root, store, policy, repository_paths, scope) -> dict | None:
+def _checkpoint(db, task, scope):
     checkpoint = (task.task_meta_json or {}).get("initial_workspace_checkpoint")
-    path = Path(checkpoint, "worktree.json") if checkpoint else None
     if scope == "round":
         turn = (
             db.query(TaskSessionTurn)
@@ -78,10 +77,14 @@ def _baseline(db, task, root, store, policy, repository_paths, scope) -> dict | 
             .first()
         )
         if turn and turn.worktree_snapshot_path:
-            path = Path(turn.worktree_snapshot_path)
-        elif turn is None and (task.session_generation or 0) > 1:
+            return turn.checkpoint_path or str(Path(turn.worktree_snapshot_path).parent), False
+        if turn is None and (task.session_generation or 0) > 1:
             # A new generation has no round edits until its first turn starts.
-            return None
+            return None, True
+    return checkpoint, False
+
+
+def _baseline(path, root, store, policy, repository_paths) -> dict:
     if not path or not path.is_file():
         return {}
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -103,28 +106,50 @@ def _baseline(db, task, root, store, policy, repository_paths, scope) -> dict | 
 
 def diff(db, task, repository_paths: list[str], scope: str) -> tuple[list[dict], bool]:
     """Use the initial task cut and the last stable workspace tree."""
-    if not task.project_path or not Path(task.project_path).is_dir():
-        return [], False
-    root = Path(task.project_path).resolve(strict=True)
-    store = content.ObjectStore(task)
-    if store.root.resolve().is_relative_to(root):
-        raise ValueError("Review storage must be outside the task workspace")
-    policy = _snapshot_policy()
-    policy["excluded_dirs"] = [name for name in policy["excluded_dirs"] if name not in GENERATED_DEMO_DIRS]
-    excluded_roots = sorted({*repository_paths, *SKILL_LAYOUT_ROOTS.values()})
-    cache = store.root / "workspace-review"
-    key = content.digest([str(root), task.session_generation, task.session_revision, excluded_roots, policy])
-    pointer = cache / "latest.json"
     try:
         service._assert_no_writer(db, task.id, read_only=True)
     except service.CollaborationError as exc:
         if exc.code != "WRITER_ACTIVE":
             raise
         running = True
+    else:
+        running = False
+    checkpoint, empty = _checkpoint(db, task, scope)
+    if empty:
+        return [], running
+    store = content.ObjectStore(task)
+    if store.host:
+        changes, active = store.execute(
+            "workspace_review",
+            checkpoint=checkpoint,
+            repository_paths=repository_paths,
+            generation=task.session_generation,
+            revision=task.session_revision,
+            running=running,
+        )
+        return changes, active
+    if not task.project_path or not Path(task.project_path).is_dir():
+        return [], False
+    root = Path(task.project_path).resolve(strict=True)
+    manifest = Path(checkpoint) / "worktree.json" if checkpoint else None
+    return capture_diff(
+        root, store, repository_paths, task.session_generation, task.session_revision, manifest, running
+    )
+
+
+def capture_diff(root, store, repository_paths, generation, revision, manifest, running):
+    if store.root.resolve().is_relative_to(root):
+        raise ValueError("Review storage must be outside the task workspace")
+    policy = _snapshot_policy()
+    policy["excluded_dirs"] = [name for name in policy["excluded_dirs"] if name not in GENERATED_DEMO_DIRS]
+    excluded_roots = sorted({*repository_paths, *SKILL_LAYOUT_ROOTS.values()})
+    cache = store.root / "workspace-review"
+    key = content.digest([str(root), generation, revision, excluded_roots, policy])
+    pointer = cache / "latest.json"
+    if running:
         saved = json.loads(pointer.read_text(encoding="utf-8")) if pointer.is_file() else {}
         part = saved.get("partition") if saved.get("key") == key else None
     else:
-        running = False
         with snapshot_files.store_lock(str(cache)):
             shadow = git_store.Shadow(str(root), str(cache), ".", None)
             part = shadow.capture(_workspace_paths(root, policy, excluded_roots), "refs/traceforge/workspace-review")
@@ -135,9 +160,7 @@ def diff(db, task, repository_paths: list[str], scope: str) -> tuple[list[dict],
             snapshot_files.write_json(str(pointer), {"key": key, "partition": part})
     if part is None:
         return [], running
-    old = _baseline(db, task, root, store, policy, excluded_roots, scope)
-    if old is None:
-        return [], running
+    old = _baseline(manifest, root, store, policy, excluded_roots)
     new = _files(store, git_store.tree_entries(part, str(root), snapshot_files.validate_relative_path))
     return [
         {

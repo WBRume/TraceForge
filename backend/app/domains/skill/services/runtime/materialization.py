@@ -289,8 +289,9 @@ def materialize_task_skills(
         raise ValueError("Task not found")
 
     from app.domains.local_resource.service import execute, is_local
+    from app.workspace_host import client as workspace_host
 
-    if is_local(task):
+    if is_local(task) or workspace_host.task_profile(task):
         import base64
         import hashlib
         import tempfile
@@ -315,8 +316,19 @@ def materialize_task_skills(
                             "sha256": hashlib.sha256(content).hexdigest(),
                         }
                     )
+            if workspace_host.task_profile(task):
+                return workspace_host.task_call(
+                    task, "task.skills", root=rel_root, files=files, preserve=preserve_deleted_runtime_skills
+                )
             execute(
-                db, task, "skills", {"action": "replace", "files": files, "preserve": preserve_deleted_runtime_skills}
+                db,
+                task,
+                "skills",
+                {
+                    "action": "replace",
+                    "files": files,
+                    "preserve": preserve_deleted_runtime_skills,
+                },
             )
         return [rel_root]
 

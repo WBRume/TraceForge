@@ -134,6 +134,9 @@ async def lifespan(app: FastAPI):
     from app.domains.system_config.services.feature_runtime import FeatureRuntime
     from app.domains.task.services.task_records import deletion as task_deletion
     from app.runtime.evidence_runner.registry import load_configured_bundles
+    from app.workspace_host import client as workspace_host
+
+    await asyncio.to_thread(workspace_host.identity)
 
     app.state.runtime_started = False
     workers: dict[str, asyncio.Task[None]] = {}
@@ -179,6 +182,10 @@ async def lifespan(app: FastAPI):
             logger.info("Recovered {} pending AI job queues", recovered_queue_count)
         start_worker("task_awareness", task_awareness_worker.run_worker)
         start_worker("task_deletion", task_deletion.run_worker)
+        if workspace_host.enabled():
+            from app.workspace_host.maintenance import run_worker
+
+            start_worker("workspace_storage", run_worker)
 
         producers.callback(setattr, app.state, "runtime_started", False)
         app.state.runtime_started = True

@@ -42,6 +42,8 @@ def _load(db, ws_id, task_id, operation_id):
 
 
 def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
+    from app.workspace_host import client as workspace_host
+
     task = db.query(SddTask).filter_by(id=task_id, workspace_id=ws_id).with_for_update().one()
     control._ensure_task_not_baselined(task)
     if has_blocking_chat_job(db, task_id):
@@ -58,7 +60,12 @@ def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
     if any(row.rel_path == "." for row in rows):
         raise state.InitializationError("旧版任务根目录仓库不支持重置，请使用独立仓库目录创建任务。")
     protected = list(PROTECTED)
-    if not resources.is_local(task):
+    profile = workspace_host.task_profile(task)
+    if profile:
+        workspace_host.task_call(
+            task, "task.initialize", action="verify", repositories=[row.rel_path for row in rows], protected=protected
+        )
+    elif not resources.is_local(task):
         roots = [worktree.repository_root(task.project_path, row.rel_path) for row in rows]
         if any(
             a == b or a.is_relative_to(b) or b.is_relative_to(a)
@@ -90,6 +97,7 @@ def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
         "roots": task.project_path,
         "protected": protected,
         "local": resources.is_local(task),
+        "workspace_host": profile,
     }
     # Fence every old desktop binding before the first file mutation. A new
     # conversation must never upload its previous local files as fresh input.
@@ -255,6 +263,20 @@ async def _action(task_id, identifier, operation, config, kind, index, repo):
             "initialize",
             payload,
             f"init-{identifier}-{kind}-{index if index is not None else 'root'}",
+        )
+    if profile := operation.get("workspace_host"):
+        from app.workspace_host import client as workspace_host
+
+        return await run_file_job(
+            workspace_host.call,
+            "task.initialize",
+            profile=profile,
+            task_id=task_id,
+            action=kind,
+            repositories=[row["rel_path"] for row in operation["repositories"]],
+            protected=operation["protected"],
+            repository=repo,
+            operation_key=f"{identifier}:{kind}:{index}",
         )
     if kind == "clean":
         return await run_file_job(

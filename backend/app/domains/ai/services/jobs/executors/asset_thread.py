@@ -387,10 +387,13 @@ def _build_asset_thread_run_sync(
     # 线程执行目录 = 任务目录（含 git worktree），评审答疑可直接读仓库内容
 
     project_path = task_task_workspace_repositories.resolve_task_cli_dir(db, task) if task else "."
-    if getattr(task, "execution_location", "SERVER") != "LOCAL" and not os.path.isdir(project_path):
-        project_path = (task.project_path if task and task.project_path else ".").strip() or "."
-    if getattr(task, "execution_location", "SERVER") != "LOCAL" and not os.path.isdir(project_path):
-        project_path = "."
+    from app.workspace_host import client as workspace_host
+
+    if getattr(task, "execution_location", "SERVER") != "LOCAL" and not workspace_host.task_profile(task):
+        if not os.path.isdir(project_path):
+            project_path = (task.project_path if task and task.project_path else ".").strip() or "."
+        if not os.path.isdir(project_path):
+            project_path = "."
     thread_cwd = project_path
 
     run_state: dict[str, Any] = {

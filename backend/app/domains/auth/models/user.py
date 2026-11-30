@@ -102,6 +102,7 @@ class Workspace(Base):
     avatar_image = deferred(Column(LargeBinary, nullable=True))
     description = Column(Text, nullable=True)
     project_path = Column(String(500), nullable=True)
+    workspace_host = Column(JSON, nullable=True)
     git_repo_url = Column(String(500), nullable=True)
     project_id = Column(
         String(36),

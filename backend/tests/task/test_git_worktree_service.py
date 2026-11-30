@@ -53,6 +53,7 @@ class GitWorktreeServiceTest(unittest.TestCase):
             mock.patch.object(git_worktree_service, "_branch_exists", return_value=False),
             mock.patch.object(git_worktree_service, "_remote_branch_exists", return_value=True),
             mock.patch.object(git_worktree_service, "resolve_workspace_base_branch", return_value="main"),
+            mock.patch.object(git_worktree_service, "_validate_checkout"),
             mock.patch.object(git_worktree_service, "_run_git_checked") as run_checked,
             mock.patch("os.path.exists", return_value=False),
             mock.patch("os.makedirs"),

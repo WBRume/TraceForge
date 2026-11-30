@@ -92,6 +92,7 @@ def serialize_runtime_event(event: SddSkillRuntimeEvent) -> dict[str, Any]:
 def build_runtime_skill_index(db: Session, task: SddTask) -> list[RuntimeSkillIndexItem]:
     records = task_skill_runtime_service.get_task_runtime_skill_records(db, task)
     from app.domains.local_resource.service import is_local, local_path
+    from app.workspace_host import client as workspace_host
 
     project_path = (
         local_path(db, task).replace("\\", "/") if is_local(task) else os.path.abspath(str(task.project_path or "."))
@@ -102,14 +103,18 @@ def build_runtime_skill_index(db: Session, task: SddTask) -> list[RuntimeSkillIn
         folder = str(record.materialized_dir or "").strip()
         if not folder:
             continue
+        if profile := workspace_host.task_profile(task):
+            runtime_root = workspace_host.path_type(profile)(task.project_path, rel_root, folder).as_posix()
+        elif is_local(task):
+            runtime_root = project_path.rstrip("/") + "/" + rel_root + "/" + folder
+        else:
+            runtime_root = os.path.abspath(os.path.join(project_path, rel_root, folder))
         items.append(
             RuntimeSkillIndexItem(
                 skill_id=record.skill_id if record.skill is not None and not record.config_deleted else None,
                 skill_name=record.name,
                 materialized_dir=folder,
-                runtime_root_abs=(project_path.rstrip("/") + "/" + rel_root + "/" + folder)
-                if is_local(task)
-                else os.path.abspath(os.path.join(project_path, rel_root, folder)),
+                runtime_root_abs=runtime_root,
                 runtime_root_rel=storage_service.normalize_path(os.path.join(rel_root, folder)),
             )
         )

@@ -13,6 +13,7 @@ from app.domains.task.models.task import SddTask, TaskStatus, TaskType
 from app.domains.task.services import git_worktree_service
 from app.domains.task.services import status_machine as sm
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
+from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="task_execution")
 
@@ -59,7 +60,7 @@ def _prepare_initial_workspace_checkpoint(db: Session, ws: Workspace, task: SddT
     task.task_meta_json = metadata
     # Persist ownership before the next cancellation check / terminal rollback.
     db.commit()
-    if not resource.is_local(task) and task.task_type != TaskType.DIAGNOSIS:
+    if not resource.is_local(task) and not workspace_host.task_profile(task) and task.task_type != TaskType.DIAGNOSIS:
         # The immutable remote baseline belongs to resource preparation. Building
         # its content identities here keeps the first code drawer from hashing
         # a whole repository, while ordinary chat remains independent of review.
@@ -92,6 +93,31 @@ def _commit_prepared_task(db, task, before_ready_commit):
     db.commit()
     db.refresh(task)
     return task
+
+
+def _prepare_server_workspace(db, ws, task, checkpoint):
+    from app.domains.task.services.provisioning.worktrees import materialize_worktrees, register_worktrees
+    from app.domains.task.services.task_repository_details import LEGACY_CHECKOUT_KEY
+
+    if workspace_host.task_profile(task):
+        register_worktrees(db, workspace_id=ws.id, task_id=task.id)
+    if materialize_worktrees(db, task, checkpoint):
+        return
+    task_repos = task_task_workspace_repositories.get_task_repositories(db, task.id)
+    if task_repos:
+        task_task_workspace_repositories.prepare_task_repositories(db, ws, task, task_repos)
+    elif git_worktree_service.should_use_git_worktree(ws.project_path, ws.git_repo_url):
+        checkout_details = {}
+        git_worktree_service.create_task_worktree(
+            repo_path=ws.project_path or "",
+            task_id=task.id,
+            task_project_path=task.project_path,
+            expected_git_repo_url=ws.git_repo_url,
+            checkout_details=checkout_details,
+        )
+        task.task_meta_json = {**(task.task_meta_json or {}), LEGACY_CHECKOUT_KEY: checkout_details}
+    else:
+        os.makedirs(task.project_path, exist_ok=False)
 
 
 def prepare_task_resources_for_provision(
@@ -129,31 +155,14 @@ def prepare_task_resources_for_provision(
             raise ProvisionJobCancelled("Task no longer provisioning")
 
     from app.domains.local_resource.service import is_local, provision_task
-    from app.domains.task.services.provisioning.worktrees import materialize_worktrees
 
     with bind_task_context(task_id=task.id, workspace_id=workspace_id, user_id=task.creator_id):
         try:
             _checkpoint()
             if is_local(task):
                 provision_task(db, task)
-            elif not materialize_worktrees(db, task, _checkpoint):
-                task_repos = task_task_workspace_repositories.get_task_repositories(db, task.id)
-                if task_repos:
-                    task_task_workspace_repositories.prepare_task_repositories(db, ws, task, task_repos)
-                elif git_worktree_service.should_use_git_worktree(ws.project_path, ws.git_repo_url):
-                    from app.domains.task.services.task_repository_details import LEGACY_CHECKOUT_KEY
-
-                    checkout_details = {}
-                    git_worktree_service.create_task_worktree(
-                        repo_path=ws.project_path or "",
-                        task_id=task.id,
-                        task_project_path=task.project_path,
-                        expected_git_repo_url=ws.git_repo_url,
-                        checkout_details=checkout_details,
-                    )
-                    task.task_meta_json = {**(task.task_meta_json or {}), LEGACY_CHECKOUT_KEY: checkout_details}
-                else:
-                    os.makedirs(task.project_path, exist_ok=False)
+            else:
+                _prepare_server_workspace(db, ws, task, _checkpoint)
 
             _checkpoint()
             if task.skill_links:
@@ -214,6 +223,8 @@ def rollback_provision_task(db: Session, *, workspace_id: str, task_id: str) -> 
 
                 _, path = remote.decode(checkpoint)
                 execute(db, task, "snapshot", {"action": "cleanup", "checkpoint_root": path})
+            elif workspace_host.task_profile(task):
+                workspace_host.task_call(task, "task.snapshot", action="cleanup", checkpoint=checkpoint)
             else:
                 snapshots._cleanup_checkpoint_sync(checkpoint)
         except Exception as exc:
@@ -232,7 +243,9 @@ def rollback_provision_task(db: Session, *, workspace_id: str, task_id: str) -> 
     task_repos = task_task_workspace_repositories.get_task_repositories(db, task.id)
 
     try:
-        if task_repos and ws:
+        if workspace_host.task_profile(task):
+            workspace_host.task_call(task, "task.release", operation_key=task.id)
+        elif task_repos and ws:
             task_task_workspace_repositories.cleanup_task_repositories(db, ws, task, missing_ok=True)
         elif ws and git_worktree_service.should_use_git_worktree(
             workspace_project_path, ws.git_repo_url or task.git_repo_url
@@ -247,9 +260,14 @@ def rollback_provision_task(db: Session, *, workspace_id: str, task_id: str) -> 
         else:
             shutil.rmtree(task.project_path, ignore_errors=True)
     except Exception as cleanup_exc:
+        if workspace_host.task_profile(task):
+            from app.domains.task.services.task_records import deletion
+
+            deletion.enqueue(db, task)
         logger.warning(f"Failed to cleanup provision task resources {task.id}: {cleanup_exc}")
     finally:
-        _prune_empty_parent_dirs(task.project_path, workspace_project_path)
+        if not workspace_host.task_profile(task):
+            _prune_empty_parent_dirs(task.project_path, workspace_project_path)
 
     db.delete(task)
     db.commit()

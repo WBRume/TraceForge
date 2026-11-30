@@ -534,7 +534,14 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
         workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
         if not workspace or not workspace.project_path:
             raise ValueError("Workspace or project path is missing")
-        _os.makedirs(workspace.project_path, exist_ok=True)
+        from app.workspace_host import client as workspace_host
+
+        if workspace.workspace_host:
+            workspace_host.call(
+                "workspace.create", profile=workspace.workspace_host, workspace_path=workspace.project_path
+            )
+        else:
+            _os.makedirs(workspace.project_path, exist_ok=True)
         rows = (
             db.query(SddWorkspaceRepository)
             .filter(SddWorkspaceRepository.workspace_id == workspace_id)
@@ -551,9 +558,23 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
                     message=f"Preparing repository {index + 1}/{len(rows)}: {row.repo_name} ({row.branch_name})",
                 )
             try:
-                head = git_worktree_service.prepare_workspace_repository(
-                    row.repo_url, row.base_dir or "", row.branch_name, ref_type=row.ref_type or "BRANCH"
-                )
+                if workspace.workspace_host:
+                    head = workspace_host.call(
+                        "workspace.prepare",
+                        profile=workspace.workspace_host,
+                        operation_key=f"{job_id}:{row.id}" if job_id else None,
+                        workspace_path=workspace.project_path,
+                        repository={
+                            "url": row.repo_url,
+                            "relative": row.repo_slug,
+                            "ref": row.branch_name,
+                            "ref_type": row.ref_type or "BRANCH",
+                        },
+                    )
+                else:
+                    head = git_worktree_service.prepare_workspace_repository(
+                        row.repo_url, row.base_dir or "", row.branch_name, ref_type=row.ref_type or "BRANCH"
+                    )
                 row.state = WorkspaceRepositoryState.READY
                 row.base_commit_sha = head
                 row.error_message = None

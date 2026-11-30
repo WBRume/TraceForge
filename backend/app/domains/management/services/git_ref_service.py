@@ -30,7 +30,7 @@ def _run_ls_remote(
     args = ["-c", "protocol.file.allow=always", "ls-remote"]
     if patterns:
         args.extend(patterns)
-    args.append(str(git_url or "").strip())
+    args.extend(("--", str(git_url or "").strip()))
     try:
         return run_git(args, timeout_seconds=timeout)
     except FileNotFoundError as exc:
@@ -68,6 +68,13 @@ def fetch_remote_refs(
     url = str(git_url or "").strip()
     if not url:
         raise GitRefAccessError("git_url is required", status_code=400)
+    from app.workspace_host import client as workspace_host
+
+    if workspace_host.enabled():
+        try:
+            return [tuple(item) for item in workspace_host.call("workspace.refs", url=url)]
+        except ValueError as exc:
+            raise GitRefAccessError(str(exc), status_code=getattr(exc, "status_code", 400)) from exc
     result = _run_ls_remote(url, patterns=["--heads", "--tags"], timeout=timeout)
     if result.returncode != 0:
         message = (result.stderr or "").strip() or (result.stdout or "").strip()

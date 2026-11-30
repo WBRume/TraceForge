@@ -8,6 +8,7 @@ from app.core.subprocess_runner import ProcessTimeoutError, run_git
 from app.domains.local_resource.models import TaskExecutionBinding
 from app.domains.task.schemas.task_inspection import GitCommitInfo, TaskRepositoryDetail
 from app.domains.task.services.task_workspace.repositories import get_task_repositories
+from app.workspace_host import client as workspace_host
 
 COMMIT_SNAPSHOTS_KEY = "repository_checkout_commits"
 LEGACY_CHECKOUT_KEY = "legacy_repository_checkout"
@@ -98,7 +99,7 @@ def inspect_task_repositories(db, task) -> dict:
         if commit and commit.get("sha") != repo.base_commit_sha:
             commit = None
         worktree_path = _join_resource_path(root, repo.rel_path)
-        if not commit and not local:
+        if not commit and not local and not workspace_host.task_profile(task):
             commit = read_commit_info(worktree_path, repo.base_commit_sha)
         repos.append(
             TaskRepositoryDetail(
@@ -119,7 +120,7 @@ def inspect_task_repositories(db, task) -> dict:
     if not repos and task.git_repo_url:
         legacy = metadata.get(LEGACY_CHECKOUT_KEY) or {}
         commit = legacy.get("base_commit")
-        if not commit and not local:
+        if not commit and not local and not workspace_host.task_profile(task):
             commit = read_commit_info(root, legacy.get("base_commit_sha"))
         repos.append(
             TaskRepositoryDetail(

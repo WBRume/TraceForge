@@ -15,6 +15,7 @@ from app.domains.task.schemas.task import TaskCreate
 from app.domains.task.services import status_machine as sm
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
 from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="task_execution")
 
@@ -51,6 +52,13 @@ def _build_task_project_path(base_path: str, task_id: str, task_name: str) -> st
     if skill_storage_service.measure_path_length(project_path) > skill_storage_service.os_path_limit():
         raise ValueError("Task path is too long under current workspace root; please shorten workspace project path.")
     return project_path
+
+
+def _task_storage(workspace: Workspace, task_id: str, name: str, metadata: dict | None) -> tuple[str, dict | None]:
+    profile = workspace.workspace_host
+    if profile:
+        return workspace_host.new_path(profile, "tasks", task_id), {**(metadata or {}), "workspace_host": profile}
+    return _build_task_project_path(workspace.project_path or os.getcwd(), task_id, name), metadata
 
 
 def _diagnosis_task_metadata(phenomenon, priority, sop_auto_run, description):
@@ -119,12 +127,10 @@ def create_task_record_for_provision(
     )
 
     task_id = generate_uuid()
-    base_path = ws.project_path or os.getcwd()
-    task_project_path = _build_task_project_path(base_path, task_id, name)
-
     task_meta = None
     if task_type == "DIAGNOSIS":
         task_meta, description = _diagnosis_task_metadata(phenomenon, priority, sop_auto_run, description)
+    task_project_path, task_meta = _task_storage(ws, task_id, name, task_meta)
 
     if diagnosis_playbook_spec_id:
         # 诊断规程仅问题定位任务可选，研发态任务不允许绑定

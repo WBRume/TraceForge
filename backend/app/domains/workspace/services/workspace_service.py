@@ -27,6 +27,7 @@ from app.domains.management.models.management import (
 )
 from app.domains.task.services import git_worktree_service
 from app.domains.workspace.models.invite_link import WorkspaceInviteLink
+from app.workspace_host import client as workspace_host
 
 PERMISSION_FIELD_MAP: dict[WorkspacePermission, str] = {
     WorkspacePermission.CREATE_TASK: "create_task",
@@ -378,6 +379,9 @@ def apply_workspace_root_dir_policy(
     - 配置非空：路径默认回退为 根目录/workspace/工作区名称，
       且传入路径仅允许位于 根目录/workspace 之内。
     """
+    if profile := workspace_host.current_profile():
+        return workspace_host.workspace_path(profile, project_path, slugify_workspace_dir_name(name))
+
     from app.domains.system_config.services import system_config_service
 
     root_dir = system_config_service.get_config_str(db, system_config_service.CONFIG_WORKSPACE_ROOT_DIR)
@@ -587,6 +591,36 @@ def _create_project_workspace(
     return workspace
 
 
+def _prepare_unbound_workspace(profile, directory, url, job_id):
+    if profile:
+        workspace_host.call(
+            "workspace.create",
+            profile=profile,
+            operation_key=job_id,
+            workspace_path=directory,
+            url=url,
+        )
+        return
+    if url:
+        git_worktree_service.clone_workspace_repository(directory, url)
+    elif directory:
+        try:
+            git_worktree_service.init_git_repository(directory)
+        except git_worktree_service.GitWorktreeError as exc:
+            raise git_worktree_service.GitWorktreeError(
+                f"Failed to initialize git repository in {directory}: {exc}",
+                status_code=exc.status_code,
+            ) from exc
+
+
+def _record_workspace_storage(workspace, profile):
+    if profile:
+        workspace.workspace_host = profile
+        path = workspace_host.path_type(profile)(workspace.project_path)
+        for repository in workspace.repositories:
+            repository.base_dir = (path / repository.repo_slug).as_posix()
+
+
 def create_workspace(
     db: Session,
     user: User,
@@ -608,9 +642,12 @@ def create_workspace(
     normalized_git_repo_url = _normalize_optional(git_repo_url)
     normalized_project_name = _normalize_optional(project_name)
     normalized_product_name = _normalize_optional(product_name)
+    host_profile = workspace_host.current_profile()
 
     # 工作区根目录配置项：为空保持原有逻辑；非空时填充默认路径并限制在 根目录/workspace 之内
     normalized_project_path = apply_workspace_root_dir_policy(db, name, normalized_project_path)
+    if host_profile and db.query(Workspace.id).filter_by(project_path=normalized_project_path).first():
+        raise git_worktree_service.GitWorktreeError("工作区已绑定该目录。")
 
     def _slugify_unique(slug: str, seen: set) -> str:
         candidate = slug
@@ -644,19 +681,7 @@ def create_workspace(
                 status_code=400,
             )
 
-        if git_worktree_service.should_use_git_worktree(normalized_project_path, normalized_git_repo_url):
-            git_worktree_service.clone_workspace_repository(
-                normalized_project_path or "",
-                normalized_git_repo_url or "",
-            )
-        elif normalized_project_path and not normalized_git_repo_url:
-            try:
-                git_worktree_service.init_git_repository(normalized_project_path)
-            except git_worktree_service.GitWorktreeError as exc:
-                raise git_worktree_service.GitWorktreeError(
-                    f"Failed to initialize git repository in {normalized_project_path}: {exc}",
-                    status_code=exc.status_code,
-                ) from exc
+        _prepare_unbound_workspace(host_profile, normalized_project_path, normalized_git_repo_url, provision_job_id)
 
         workspace = Workspace(
             name=name,
@@ -669,6 +694,8 @@ def create_workspace(
         )
         db.add(workspace)
         db.flush()
+
+    _record_workspace_storage(workspace, host_profile)
 
     owner_permissions = default_permissions_for_role(WorkspaceRole.OWNER)
     member = WorkspaceMember(
@@ -989,10 +1016,8 @@ def workspace_deletion_tasks(db: Session, workspace_id: str) -> list[str]:
 
 
 def delete_workspace(db: Session, workspace_id: str, *, locked_task_ids: list[str] | None = None) -> bool:
-    from app.domains.system_config.services import system_config_service
     from app.domains.task.models.task import SddTask, TaskStatus
-    from app.domains.task.services.task_records import commands, deletion
-    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+    from app.domains.task.services.task_records import deletion
 
     ws = db.query(Workspace).filter_by(id=workspace_id).populate_existing().with_for_update().first()
     if not ws:
@@ -1005,6 +1030,23 @@ def delete_workspace(db: Session, workspace_id: str, *, locked_task_ids: list[st
     if locked_task_ids is not None and set(locked_task_ids) != {task.id for task in tasks}:
         raise ValueError("工作区任务列表已变化，请重试删除")
 
+    for task in tasks:
+        deletion.ensure_execution_stopped(db, task.id)
+        deletion.enqueue(db, task)
+    if ws.workspace_host:
+        deletion.enqueue_workspace(db, ws)
+        db.delete(ws)
+        db.commit()
+        return True
+    return _delete_legacy_workspace(db, ws, tasks)
+
+
+def _delete_legacy_workspace(db, ws, tasks) -> bool:
+    from app.domains.system_config.services import system_config_service
+    from app.domains.task.services.task_records import commands
+    from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
+
+    workspace_id = ws.id
     original_project_path = str(ws.project_path or "").strip()
     configured_remote = str(ws.git_repo_url or "").strip()
     managed_root = system_config_service.get_config_str(db, system_config_service.CONFIG_WORKSPACE_ROOT_DIR)
@@ -1022,9 +1064,6 @@ def delete_workspace(db: Session, workspace_id: str, *, locked_task_ids: list[st
     archived_path: str | None = None
     archived_tasks: list[tuple[str, str]] = []
 
-    for task in tasks:
-        deletion.ensure_execution_stopped(db, task.id)
-        deletion.enqueue(db, task)
     try:
         if os.path.isdir(project_root) and (configured_remote or managed_path or owns_repositories):
             other_paths = db.query(Workspace.project_path).filter(

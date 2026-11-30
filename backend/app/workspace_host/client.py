@@ -1,0 +1,168 @@
+"""Route workspace operations to the configured node without local path I/O."""
+
+import re
+from functools import lru_cache
+from pathlib import PurePosixPath, PureWindowsPath
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+import httpx
+
+from app.config import settings
+from app.domains.task.services.git_worktree_service import GitWorktreeError
+
+from .host import WorkspaceHost
+
+
+def enabled() -> bool:
+    return (
+        bool(settings.WORKSPACE_DATA_ROOT)
+        or settings.WORKSPACE_HOST_MODE == "remote"
+        or (settings.WORKSPACE_STORAGE_STRATEGY == "xfs_reflink" or settings.WORKSPACE_HIBERNATE_ENABLED)
+    )
+
+
+@lru_cache(maxsize=4)
+def _local(root, strategy, node_id, template_limit):
+    return WorkspaceHost(root, strategy, node_id, template_limit)
+
+
+def local_host() -> WorkspaceHost:
+    if not settings.WORKSPACE_DATA_ROOT:
+        raise ValueError("An absolute WORKSPACE_DATA_ROOT is required for the managed workspace host")
+    return _local(
+        settings.WORKSPACE_DATA_ROOT,
+        settings.WORKSPACE_STORAGE_STRATEGY,
+        settings.WORKSPACE_NODE_ID,
+        settings.WORKSPACE_TEMPLATE_LIMIT,
+    )
+
+
+@lru_cache(maxsize=4)
+def _http(url: str, token: str, timeout: float) -> httpx.Client:
+    address = httpx.URL(url)
+    if address.scheme not in {"http", "https"} or not address.host or address.username or address.password or not token:
+        raise ValueError("WORKSPACE_AGENT_URL and WORKSPACE_AGENT_TOKEN are required in remote mode")
+    return httpx.Client(
+        base_url=url.rstrip("/") + "/",
+        headers={"Authorization": "Bearer " + token},
+        timeout=httpx.Timeout(timeout, connect=min(timeout, 5)),
+        trust_env=False,
+    )
+
+
+def _request(method, path, payload=None):
+    http = _http(
+        settings.WORKSPACE_AGENT_URL,
+        settings.WORKSPACE_AGENT_TOKEN.get_secret_value(),
+        settings.WORKSPACE_AGENT_TIMEOUT_SECONDS,
+    )
+    for attempt in range(2):
+        try:
+            response = http.request(method, path, json=payload)
+            data = response.json()
+            if response.is_error:
+                status = response.status_code if response.status_code != 401 else 503
+                raise GitWorktreeError(str(data.get("detail") or "工作区节点请求失败。"), status_code=status)
+            return data
+        except (httpx.TransportError, ValueError) as exc:
+            if isinstance(exc, GitWorktreeError):
+                raise
+            if attempt == 0:
+                continue
+            raise GitWorktreeError("工作区执行节点暂时不可用，请稍后重试。", status_code=503) from exc
+    raise RuntimeError("Unexpected workspace request retry state")
+
+
+@lru_cache(maxsize=4)
+def _remote_identity(url: str, node_id: str, strategy: str) -> dict:
+    remote = _request("GET", "v1/health")
+    if (remote["node_id"], remote["strategy"]) != (node_id, strategy):
+        raise GitWorktreeError("工作区节点或存储策略与 API 配置不匹配。", status_code=503)
+    return remote
+
+
+def identity() -> dict | None:
+    if not enabled():
+        return None
+    if settings.WORKSPACE_HOST_MODE == "remote":
+        return _remote_identity(
+            settings.WORKSPACE_AGENT_URL, settings.WORKSPACE_NODE_ID, settings.WORKSPACE_STORAGE_STRATEGY
+        )
+    return local_host().identity()
+
+
+def current_profile() -> dict | None:
+    info = identity()
+    return {key: info[key] for key in ("node_id", "strategy", "data_root", "path_style")} if info else None
+
+
+def task_profile(task) -> dict | None:
+    if getattr(task, "execution_location", "SERVER") == "LOCAL":
+        return None
+    metadata = getattr(task, "task_meta_json", None)
+    profile = metadata.get("workspace_host") if isinstance(metadata, dict) else None
+    return profile if isinstance(profile, dict) else None
+
+
+def path_type(info: dict):
+    return PureWindowsPath if info["path_style"] == "windows" else PurePosixPath
+
+
+def new_path(info: dict, *parts: str) -> str:
+    return path_type(info)(info["data_root"], *parts).as_posix()
+
+
+def workspace_path(info: dict, value: str | None, slug: str) -> str:
+    base = path_type(info)(info["data_root"], "workspaces")
+    path = path_type(info)(value) if value else base / slug[:150]
+    if path.parent != base or len(str(path)) > 500 or ".." in path.parts:
+        raise GitWorktreeError(f"工作区目录必须是 {base.as_posix()} 的直接子目录。", status_code=400)
+    return path.as_posix()
+
+
+def owner_for_path(path: str | None, namespace: str) -> str | None:
+    if not path or not enabled():
+        return None
+    info = identity()
+    pure = path_type(info)
+    path = pure(path.replace("\\", "/") if namespace == "snapshots" else path)
+    root = pure(info["data_root"], namespace)
+    if ".." in path.parts or not path.is_relative_to(root):
+        return None
+    parts = path.relative_to(root).parts
+    if namespace == "tasks" and len(parts) == 1:
+        return parts[0]
+    if namespace == "snapshots" and len(parts) in {3, 4} and parts[2].startswith("turn-"):
+        return parts[1].split("_", 1)[0]
+    return None
+
+
+def compensation_name(value: str) -> bool:
+    return value in {"current-worktree", "current-recovery-worktree"} or bool(
+        re.fullmatch(r"recovery-worktree-[0-9a-f]{32}", value)
+    )
+
+
+def call(name: str, /, *, profile: dict | None = None, operation_key: str | None = None, **payload):
+    current = current_profile()
+    if current is None or (profile is not None and profile != current):
+        raise GitWorktreeError("工作区位于其他执行节点，请连接该工作区的节点后重试。", status_code=503)
+    operation_id = uuid5(NAMESPACE_URL, f"traceforge:{name}:{operation_key}") if operation_key else uuid4()
+    if settings.WORKSPACE_HOST_MODE == "remote":
+        return _request(
+            "POST",
+            "v1/operations",
+            {
+                "operation_id": str(operation_id),
+                "node_id": current["node_id"],
+                "name": name,
+                "payload": payload,
+            },
+        )["result"]
+    from .operations import dispatch
+
+    return dispatch(local_host(), name, payload)
+
+
+def task_call(task, name: str, /, **payload):
+    return call(name, profile=task_profile(task), task_id=task.id, **payload)

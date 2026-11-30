@@ -1,0 +1,179 @@
+"""Git operations and committed-tree compatibility checks."""
+
+import hashlib
+import os
+import posixpath
+import re
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+from uuid import uuid4
+
+from app.config import settings
+from app.core.subprocess_runner import ProcessTimeoutError, run_git
+from app.domains.task.services.git_worktree_service import GitWorktreeError
+
+from .layout import Layout
+
+LFS_ERROR = "当前创建工作区暂不支持包含 Git LFS 的仓库，请移除 LFS 依赖或改用非 LFS 仓库"
+SUBMODULE_ERROR = "当前创建工作区暂不支持包含 Git 子模块的仓库，请移除子模块或改用不含子模块的仓库"
+
+
+def git_result(root: Path | str, *args: str, data: bytes | None = None, env=None):
+    try:
+        return run_git(
+            list(args),
+            cwd=str(root),
+            decode_text=False,
+            input_data=data,
+            env_extra=env,
+            timeout_seconds=settings.GIT_CLONE_TIMEOUT_SECONDS if args[0] == "clone" else None,
+        )
+    except (OSError, ProcessTimeoutError) as exc:
+        raise GitWorktreeError(f"Git 操作失败 ({args[0]})") from exc
+
+
+def git_bytes(root: Path | str, *args: str, data: bytes | None = None, env=None) -> bytes:
+    result = git_result(root, *args, data=data, env=env)
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip()[-900:]
+        # Avoid reflecting HTTP userinfo into API responses or operation logs.
+        detail = re.sub(r"(https?://)[^/\s@]+@", r"\1", detail)
+        raise GitWorktreeError(f"Git 操作失败 ({args[0]})：{detail}")
+    return result.stdout
+
+
+def git(root: Path | str, *args: str, env=None) -> str:
+    return git_bytes(root, *args, env=env).decode("utf-8", "surrogateescape").strip()
+
+
+def revision(root: Path | str, ref: str) -> str:
+    return git(root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+
+
+@lru_cache(maxsize=256)
+def validate_commit(root: str, sha: str, *, guard_links: bool = False) -> None:
+    """Check immutable objects before a Git checkout can run filters."""
+    candidates = {}
+    for row in git_bytes(root, "ls-tree", "-rlz", "--full-tree", sha).split(b"\0"):
+        if not row:
+            continue
+        header, name = row.split(b"\t", 1)
+        mode, _, oid, size = header.split()
+        if mode == b"160000":
+            raise GitWorktreeError(SUBMODULE_ERROR, status_code=422)
+        basename = name.rsplit(b"/", 1)[-1]
+        if basename == b".lfsconfig":
+            raise GitWorktreeError(LFS_ERROR, status_code=422)
+        if mode == b"120000":
+            if guard_links:
+                git_link_target = git_bytes(root, "cat-file", "blob", oid.decode())
+                target = git_link_target.replace(b"\\", b"/")
+                destination = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+                if (
+                    target.startswith(b"/")
+                    or b":" in target
+                    or destination == b".."
+                    or destination.startswith(b"../")
+                    or b".git" in destination.lower().split(b"/")
+                ):
+                    raise GitWorktreeError("仓库包含指向任务目录外或 Git 控制目录的符号链接。", status_code=422)
+            continue
+        if basename == b".gitattributes" or (size.isdigit() and int(size) <= 1024):
+            candidates[oid] = candidates.get(oid, False) or basename == b".gitattributes"
+
+    objects = list(candidates)
+    for offset in range(0, len(objects), 256):
+        query = b"\n".join(objects[offset : offset + 256]) + b"\n"
+        output = git_bytes(root, "cat-file", "--batch", data=query)
+        start = 0
+        while start < len(output):
+            end = output.index(b"\n", start)
+            oid, kind, size = output[start:end].split()
+            if kind != b"blob":
+                raise GitWorktreeError("仓库对象无效。")
+            next_start = end + 1 + int(size)
+            content = output[end + 1 : next_start]
+            start = next_start + 1
+            if content.startswith(
+                (b"version https://git-lfs.github.com/spec/v1", b"version https://hawser.github.com/spec/v1")
+            ):
+                raise GitWorktreeError(LFS_ERROR, status_code=422)
+            if candidates[oid] and any(
+                not line.lstrip().startswith(b"#") and b"filter=lfs" in line.split()[1:]
+                for line in content.splitlines()
+            ):
+                raise GitWorktreeError(LFS_ERROR, status_code=422)
+
+
+def allowed_url(layout: Layout, value: str) -> str:
+    value = value.strip()
+    if not value or value.startswith("-") or any(ord(char) < 32 for char in value):
+        raise GitWorktreeError("仓库地址无效。", status_code=400)
+    if Path(value).is_absolute():
+        path = layout.scoped("imports", value)
+        if not path.is_dir():
+            raise GitWorktreeError("本地导入仓库不存在。", status_code=404)
+        return str(path)
+    parts = urlsplit(value)
+    if parts.scheme.lower() in {"http", "https", "git", "ssh"} and parts.hostname and parts.path:
+        return value
+    if re.fullmatch(r"(?:[\w.-]+@)?[A-Za-z0-9][\w.-]*:[^:\\\s][^:\r\n]*", value):
+        return value
+    raise GitWorktreeError("托管节点仅接受 Git 网络地址或 imports 内的仓库。", status_code=400)
+
+
+def repo_key(url: str) -> str:
+    if "://" in url:
+        parts = urlsplit(url)
+        userinfo, separator, host = parts.netloc.rpartition("@")
+        netloc = userinfo + separator + host.lower()
+        url = urlunsplit((parts.scheme.lower(), netloc, parts.path.rstrip("/"), parts.query, ""))
+    elif Path(url).is_absolute():
+        url = os.path.normcase(os.path.normpath(url))
+    return hashlib.sha256(url.encode()).hexdigest()
+
+
+def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
+    """Publish a clone atomically. All callers take the corresponding repo lock."""
+    created = not path.exists()
+    if created:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".clone-{uuid4().hex}")
+        try:
+            options = ["--bare"] if bare else ["--no-checkout"]
+            git(path.parent, "clone", "--no-local", *options, "--", url, str(temporary))
+            if bare:
+                git(temporary, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+                git(temporary, "config", "core.checkStat", "default")
+                git(temporary, "config", "core.trustctime", "true")
+            temporary.rename(path)
+        finally:
+            if temporary.exists():
+                import shutil
+
+                shutil.rmtree(temporary)
+    origin = git(path, "config", "--local", "--get", "remote.origin.url")
+    if repo_key(origin) != repo_key(url):
+        raise GitWorktreeError("工作区仓库的远端地址与绑定不一致。")
+    return created
+
+
+def fetch_ref(base: Path, ref: str, ref_type: str) -> tuple[str, str]:
+    if not ref:
+        refs = git(base, "ls-remote", "--symref", "--", "origin", "HEAD").splitlines()
+        default = next((item.split("\t")[0] for item in refs if item.startswith("ref: refs/heads/")), "")
+        if default:
+            ref = default.removeprefix("ref: refs/heads/")
+        else:
+            local = git_result(base, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+            ref = (
+                local.stdout.decode().strip().removeprefix("origin/")
+                if local.returncode == 0
+                else git(base, "symbolic-ref", "--short", "HEAD")
+            )
+    prefix = "refs/tags/" if ref_type == "TAG" else "refs/heads/"
+    git(base, "check-ref-format", prefix + ref)
+    target = prefix + ref if ref_type == "TAG" else "refs/remotes/origin/" + ref
+    git(base, "fetch", "--no-recurse-submodules", "--", "origin", f"+{prefix}{ref}:{target}")
+    return ref, revision(base, target)

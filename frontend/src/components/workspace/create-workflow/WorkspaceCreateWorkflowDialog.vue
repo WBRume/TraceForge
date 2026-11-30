@@ -41,7 +41,8 @@ const standalone = computed(() => !mgmtSelectionEnabled.value)
 // 配置项：工作区根目录。非空时路径默认为 根目录/workspace/工作区名称，且仅允许位于该目录之内。
 const workspaceRootDir = computed(() => (systemConfigStore.workspaceRootDir || '').trim())
 const workspaceBase = computed(() =>
-  workspaceRootDir.value ? joinWorkspacePath(workspaceRootDir.value, WORKSPACE_BASE_SEGMENT) : ''
+  systemConfigStore.managedWorkspaceBase ||
+  (workspaceRootDir.value ? joinWorkspacePath(workspaceRootDir.value, WORKSPACE_BASE_SEGMENT) : '')
 )
 
 const ALL_STEPS = [

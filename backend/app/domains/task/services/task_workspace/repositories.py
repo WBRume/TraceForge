@@ -162,6 +162,10 @@ def resolve_task_cli_dir(db: Session, task: SddTask) -> str:
 
     if is_local(task):
         return local_path(db, task)
+    from app.workspace_host import client as workspace_host
+
+    if workspace_host.task_profile(task) and task.status != "PROVISIONING":
+        return workspace_host.task_call(task, "task.activate")
     return str(task.project_path or "").strip() or "."
 
 

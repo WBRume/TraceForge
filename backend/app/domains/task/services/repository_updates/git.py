@@ -121,10 +121,14 @@ def prepare(source: Path, destination: Path, *, url: str, branch: str, baseline:
     git(destination, "config", "core.longpaths", "true")
     git(destination, "fetch", "--no-tags", str(source), commit)
     target = fetch_target(destination, url, branch)
-    if any(entry["mode"] == "160000" for entry in entries(destination, commit).values()) or any(
-        entry["mode"] == "160000" for entry in entries(destination, target).values()
-    ):
-        raise UpdateError("包含 Git 子模块的仓库暂不支持任务代码更新，请先在 Git 中完成整合。", "SUBMODULE_UNSUPPORTED")
+    from app.domains.task.services.git_worktree_service import GitWorktreeError
+    from app.workspace_host.repository import validate_commit
+
+    try:
+        validate_commit(str(destination), commit)
+        validate_commit(str(destination), target)
+    except GitWorktreeError as exc:
+        raise UpdateError(str(exc), "UNSUPPORTED_REPOSITORY") from exc
     base_result = command(destination, "merge-base", commit, target, allowed=(0, 1))
     if not base_result.stdout.strip():
         raise UpdateError("远端与任务没有共同 Git 基线，请检查任务绑定的分支和仓库。", "NO_COMMON_BASE")

@@ -134,6 +134,39 @@ LOCAL_RESOURCES_ALLOWED_NETWORKS=<允许访问的客户端网段>
 
 ## 其他配置
 
+### 服务端工作区存储
+
+| 运行组合 | TraceForge API | 工作区和 OpenCode |
+| --- | --- | --- |
+| inproc + worktree | 同机 | 默认兼容路径，Windows、macOS 和 Linux 可用 |
+| remote + worktree | 独立机器 | 执行机运行 workspace-agent，标准 Git worktree |
+| inproc + xfs_reflink | 同机 | Linux XFS 数据盘，强制 Reflink |
+| remote + xfs_reflink | 独立机器 | 执行机运行 workspace-agent，Linux XFS 数据盘，强制 Reflink |
+
+执行 Alembic 迁移后启动 API。默认配置为 `inproc + worktree`。默认数据根为空时，新旧任务沿用原工作区路径。启用托管工作区时设置绝对路径 `WORKSPACE_DATA_ROOT`。新工作区记录节点 ID、策略和目录，任务目录使用 `tasks/<task_id>`。两台机器分别运行各自的代码和依赖。远程模式下，API 持有业务数据连接，执行节点持有仓库、任务目录、模板和快照。
+
+在执行节点设置 `WORKSPACE_DATA_ROOT`、`WORKSPACE_STORAGE_STRATEGY`、`WORKSPACE_NODE_ID` 和 `WORKSPACE_AGENT_TOKEN`，从 `backend` 启动：
+
+```bash
+python -m uvicorn app.workspace_host.api:app --host 0.0.0.0 --port 8097
+```
+
+独立代理复用后端的设置模型。可以为其设置仅供本进程校验的 `DB_PASSWORD` 和随机 `JWT_SECRET_KEY`。节点操作只建立本地 Git、文件和锁资源，业务数据库和 Redis 由 API 进程访问。将代理置于 API 可达的内部网络，跨信任边界的连接使用 HTTPS。远程 API 设置 `WORKSPACE_HOST_MODE=remote`、`WORKSPACE_AGENT_URL` 及与代理一致的策略、节点 ID 和令牌。OpenCode 的地址指向执行节点的 OpenCode Server。
+
+代理以 Bearer 验证 `GET /v1/health` 和 `POST /v1/operations`。健康检查返回节点归属、路径类型和磁盘真实容量。同个操作 UUID 和输入可重投，使用不同输入重用 UUID 会产生冲突。生产切换传输时保留执行节点数据根、节点 ID 和策略。已存在的默认兼容工作区仍由原路径所在 API 实例处理。
+
+XFS 启动时验证重要目录位于同一个挂载点并逐个执行 FICLONE。每个裸库共享有限数量的模板，默认上限为 6。借用模板时保留文件 mtime，并用新文件的纳秒级 stat 数据填充私有 Git 索引。启动自检同时验证 Git 能识别同一秒内大小和 mtime 保持不变的编辑。若执行节点的发行版 Git 缺少此能力，可在应用目录安装以 `USE_NSEC=YesPlease` 构建的 Git，并在进程内 API、workspace-agent 和 OpenCode 的 `PATH` 中使用同一 Git。 [Git 构建选项](https://github.com/git/git/blob/v2.56.1/Makefile#L200-L208)
+
+节点使用独立目录和请求路径校验，OpenCode 使用会话工作目录与工具级访问规则。若向互不信任的用户开放 Shell，部署侧需为可执行代码提供相应隔离。
+
+托管工作区可通过 `WORKSPACE_HIBERNATE_ENABLED=true` 启用休眠。默认保留 7 天的已删除目录、Undo 检查点和操作回执。初始快照以及被更新恢复流程引用的快照随任务保存。Git LFS 和 Git 子模块在仓库准备与任务固定提交前返回明确错误。个人桌面 `LOCAL` 配置继续使用原有 local-resource。
+
+在 CentOS XFS 上从 `backend` 运行实盘验证。默认创建 52 个逻辑大小为 2560 MiB 的任务副本，使用 2 个并发并打印真实容量变化与共享 extent。
+
+```bash
+python -m benchmarks.workspace_reflink --root /path/on/xfs
+```
+
 - **完整变量**：以 [`.env.example`](.env.example) 和 [`app/config.py`](app/config.py) 为准。配置文件固定读取 `backend/.env`，进程环境变量可覆盖它。
 - **持久化目录**：Skills、CLI 状态、上传文件、任务快照和工作区目录需要保留。主要存储路径的相对值以 `backend/` 为基准解析，部署时建议使用明确的绝对路径或持久化卷。
 - **结项证据附件**：在 `.env` 设置 `TASK_EVIDENCE_ATTACHMENT_ROOT` 后重启后端，例如 `TASK_EVIDENCE_ATTACHMENT_ROOT=G:/TraceForgeData/evidence-attachments`。默认值为 `storage/task-evidence-attachments`。切换目录时，先停后端并将原目录内按任务 ID 存放的文件复制到新目录，再启动后端。

@@ -653,7 +653,7 @@ def validate(payload: dict) -> dict:
     return result
 
 
-def _restore_and_validate_git_controls(checkpoint, root, saved):
+def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs=None):
     from app.domains.task.services import task_session_snapshot_service as service
 
     # A compensation checkpoint can own Git controls removed by an earlier restore.
@@ -670,7 +670,16 @@ def _restore_and_validate_git_controls(checkpoint, root, saved):
     for repo in saved["repositories"]:
         actual = git(repo["repo_path"], ["rev-parse", "--absolute-git-dir"]).decode().strip()
         if os.path.normcase(actual) != os.path.normcase(repo["git_dir"]):
-            raise ValueError("Repository identity changed")
+            owned_dir = (managed_git_dirs or {}).get(repo["repo_path"])
+            if (
+                not owned_dir
+                or Path(actual).parent != Path(owned_dir)
+                or Path(repo["git_dir"]).parent != Path(owned_dir)
+            ):
+                raise ValueError("Repository identity changed")
+            # Hydration can allocate a new admin directory for the same worktree.
+            repo["git_dir"] = actual
+            repo["index_path"] = str(Path(actual) / "index")
         if repo.get("index_copy") and service._sha256_file(repo["index_copy"]) != repo["index_sha256"]:
             raise ValueError("Snapshot Git index is corrupt")
 
@@ -707,7 +716,7 @@ def _restore_worktree_files(root, current, saved, before, desired, changed):
                     os.remove(temporary)
 
 
-def restore(checkpoint: str, root: str, backup: str) -> None:
+def restore(checkpoint: str, root: str, backup: str, *, managed_git_dirs: dict[str, str] | None = None) -> None:
     from app.domains.task.services import task_session_snapshot_service as service
 
     started = time.perf_counter()
@@ -724,7 +733,7 @@ def restore(checkpoint: str, root: str, backup: str) -> None:
             len(desired),
             (validated_at - started) * 1000,
         )
-        _restore_and_validate_git_controls(checkpoint, root, saved)
+        _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs)
 
         current = capture(
             root,

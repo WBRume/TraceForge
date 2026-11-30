@@ -94,6 +94,14 @@ def _run_git_checked(args: list[str], *, cwd: str | None = None, status_code: in
     return (result.stdout or "").strip()
 
 
+def _validate_checkout(repo: str, reference: str) -> str:
+    from app.workspace_host.repository import validate_commit
+
+    sha = _run_git_checked(["rev-parse", "--verify", f"{reference}^{{commit}}"], cwd=repo)
+    validate_commit(repo, sha)
+    return sha
+
+
 def is_git_repository(repo_path: str) -> bool:
     try:
         abs_repo_path = _to_abs_path(repo_path, label="repo_path")
@@ -146,8 +154,11 @@ def clone_workspace_repository(project_path: str, git_repo_url: str) -> None:
     os.makedirs(parent_dir, exist_ok=True)
 
     try:
-        _run_git_checked(["clone", repo_url, repo_path], status_code=400)
+        _run_git_checked(["clone", "--no-checkout", "--", repo_url, repo_path], status_code=400)
         ensure_workspace_repo_matches_remote(repo_path, repo_url)
+        if read_repo_head_sha(repo_path):
+            _validate_checkout(repo_path, "HEAD")
+            _run_git_checked(["reset", "--hard", "HEAD"], cwd=repo_path)
     except Exception:
         if os.path.isdir(repo_path):
             shutil.rmtree(repo_path, ignore_errors=True)
@@ -233,8 +244,9 @@ def create_task_worktree(
     branch_source = (
         f"origin/{base_branch}" if _remote_branch_exists(abs_repo_path, f"origin/{base_branch}") else base_branch
     )
+    pinned = _validate_checkout(abs_repo_path, branch_source)
     if not checkout:
-        branch_source = _run_git_checked(["rev-parse", f"{branch_source}^{{commit}}"], cwd=abs_repo_path)
+        branch_source = pinned
     _run_git_checked(
         ["worktree", "add", *([] if checkout else ["--no-checkout"]), "-b", task_branch, abs_task_path, branch_source],
         cwd=abs_repo_path,
@@ -452,7 +464,7 @@ def ensure_base_repository(repo_url: str, base_dir: str) -> str:
 
     staging_dir = f"{abs_base}.clone-{uuid4().hex}"
     try:
-        _run_git_checked(["clone", repo_url, staging_dir], status_code=400)
+        _run_git_checked(["clone", "--no-checkout", "--", repo_url, staging_dir], status_code=400)
         ensure_workspace_repo_matches_remote(staging_dir, repo_url)
         # A timed-out clone must not reserve the final repository directory,
         # even when Windows cannot immediately remove its temporary files.
@@ -471,13 +483,24 @@ def prepare_workspace_repository(repo_url: str, base_dir: str, branch_name: str,
     if not ref:
         raise GitWorktreeError("Repository branch or tag is required", status_code=400)
     if ref_type.upper() == "TAG":
+        _validate_checkout(abs_base, f"refs/tags/{ref}")
         _run_git_checked(["checkout", "--detach", f"refs/tags/{ref}", "--"], cwd=abs_base)
     else:
         _run_git_checked(["check-ref-format", "--branch", ref], cwd=abs_base, status_code=400)
         if not _remote_branch_exists(abs_base, f"origin/{ref}"):
             raise GitWorktreeError(f"Branch '{ref}' does not exist on origin", status_code=400)
-        # Checkout without forcing: retries must preserve any existing local edits.
-        _run_git_checked(["checkout", ref, "--"], cwd=abs_base)
+        _validate_checkout(abs_base, f"refs/remotes/origin/{ref}")
+        if _branch_exists(abs_base, ref):
+            _validate_checkout(abs_base, f"refs/heads/{ref}")
+        if not _run_git_raw(["ls-files"], cwd=abs_base).stdout and read_repo_head_sha(abs_base):
+            # A newly cloned repository starts with an empty index. Switching
+            # to its already-current branch would otherwise leave it empty.
+            _run_git_checked(["reset", "--mixed", ref], cwd=abs_base) if _branch_exists(abs_base, ref) else None
+            _run_git_checked(["checkout", ref, "--"], cwd=abs_base)
+            _run_git_checked(["checkout", "HEAD", "--", "."], cwd=abs_base)
+        else:
+            # Checkout without forcing: retries must preserve existing local edits.
+            _run_git_checked(["checkout", ref, "--"], cwd=abs_base)
     head = read_repo_head_sha(abs_base)
     if not head:
         raise GitWorktreeError(f"Repository has no readable HEAD commit: {abs_base}", status_code=400)
@@ -588,8 +611,9 @@ def create_task_worktrees(
                 )
 
             os.makedirs(os.path.dirname(abs_task), exist_ok=True)
+            pinned = _validate_checkout(abs_repo, branch_source)
             if not checkout:
-                branch_source = _run_git_checked(["rev-parse", f"{branch_source}^{{commit}}"], cwd=abs_repo)
+                branch_source = pinned
             _run_git_checked(
                 [
                     "worktree",

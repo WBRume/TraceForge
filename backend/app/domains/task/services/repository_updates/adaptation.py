@@ -6,8 +6,9 @@ from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
 from app.domains.ai.services.jobs.constants import queue_key_for_task
 from app.domains.task.models.task import SddTask
 from app.domains.task.services import status_machine as sm
+from app.workspace_host import client as workspace_host
 
-from . import git, service, storage
+from . import files, service, storage
 from .git import UpdateError
 
 KIND = "TASK_REPOSITORY_ADAPT"
@@ -17,6 +18,10 @@ def _candidate_roots(task, operation_id, job_id):
     directory = storage.directory(task, operation_id)
     # Keep accepting already queued jobs created with the previous directory layout.
     return directory / ("a-" + UUID(job_id).hex), directory / "adaptations" / job_id
+
+
+def _host_candidate(task, operation_id, job_id) -> dict:
+    return {"id": operation_id, "candidate_directory": "a-" + UUID(job_id).hex}
 
 
 def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply=False):
@@ -33,26 +38,19 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
     sm.dispatch(db, task, sm.Trigger.INPUT_SUBMITTED, event_key=f"adapt-input:{attempt_id}", actor_id=actor_id)
     # Git's Windows repository discovery also needs room for .git/config.lock.
     # Keep the candidate under its operation while avoiding another UUID directory level.
-    root = _candidate_roots(task, operation_id, attempt_id)[0]
-    root.mkdir(parents=True)
-    for repo in plan["repositories"]:
-        original = service.stage(task, plan, repo)
-        destination = root / repo["rel_path"]
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        git.git(original, "clone", "--no-hardlinks", "--no-checkout", "--", str(original), str(destination))
-        git.git(destination, "config", "core.longpaths", "true")
-        git.git(
-            destination,
-            "fetch",
-            "--no-tags",
-            str(original),
-            "+refs/traceforge/task:refs/traceforge/task",
-            "+refs/traceforge/base:refs/traceforge/base",
-        )
-        git.git(destination, "checkout", "--detach", repo["target"])
+    if workspace_host.task_profile(task):
+        candidate = _host_candidate(task, operation_id, attempt_id)
+        for repo in plan["repositories"]:
+            root = service.disk(task, candidate, "adapt_create", repo)
+    else:
+        candidate_root = _candidate_roots(task, operation_id, attempt_id)[0]
+        candidate_root.mkdir(parents=True)
+        for repo in plan["repositories"]:
+            files.create_adaptation(service.stage(task, plan, repo), candidate_root / repo["rel_path"], repo["target"])
+        root = str(candidate_root.resolve())
     prompt = (
         "继续当前任务会话，沿用此前的需求、讨论和决策，将任务成果适配到远端新版本。\n"
-        f"本轮候选工作目录：{root.resolve()}\n"
+        f"本轮候选工作目录：{root}\n"
         "本轮所有文件读取、修改和验证均使用上述候选目录的绝对路径，执行命令时显式切换到候选目录。\n"
         "会话的原工作目录仅用于保留上下文；不要修改原任务代码，不推送远端，不修改 refs/traceforge/*。\n"
         "每个仓库中 refs/traceforge/task 保存全部旧任务产出，refs/traceforge/base 是共同基线。"
@@ -111,7 +109,7 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
         context_json={
             "job_kind": KIND,
             "operation_id": operation_id,
-            "candidate_root": str(root.resolve()),
+            "candidate_root": root,
             "chat_message_id": message.id,
             "auto_apply": auto_apply,
         },
@@ -139,6 +137,15 @@ def prepare_job(db, job_id, token):
     service.validate_source(db, task, plan)
     if not job.session_id or job.session_id != task.session_id:
         raise UpdateError("原任务会话已变化，无法继续本次适配。", "SOURCE_CHANGED")
+    return _validated_root(task, plan, job)
+
+
+def _validated_root(task, plan, job):
+    if workspace_host.task_profile(task):
+        root = service.disk(task, _host_candidate(task, plan["id"], job.id), "adapt_inspect")
+        if root != job.context_json["candidate_root"]:
+            raise UpdateError("候选代码目录与适配请求不一致。")
+        return root
     from pathlib import Path
 
     root = Path(job.context_json["candidate_root"]).resolve()
@@ -171,31 +178,12 @@ def settle(db, job_id):
             service.validate_source(db, task, plan)
             if not job.session_id or job.session_id != task.session_id:
                 raise UpdateError("原任务会话已变化，无法应用本次适配。", "SOURCE_CHANGED")
-            root = Path(job.context_json["candidate_root"])
-            expected = {path.resolve() for path in _candidate_roots(task, plan["id"], job.id)}
-            if root.resolve() not in expected:
-                raise UpdateError("候选代码目录与适配请求不一致。")
+            root = _validated_root(task, plan, job)
             for repo in plan["repositories"]:
-                candidate = root / repo["rel_path"]
-                if git.git(candidate, "rev-parse", "refs/traceforge/task") != repo["task_commit"]:
-                    raise UpdateError("适配过程修改了原成果引用，请重新检查。")
-                if git.conflicts(candidate):
-                    raise UpdateError("Agent 适配仍有未解决的 Git 冲突。")
-                git.git(candidate, "add", "-A", "--", ".")
-                # Check against the pinned remote, including edits the Agent
-                # already committed; ignore whitespace-only lint warnings.
-                checked = git.command(
-                    candidate,
-                    "-c",
-                    "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
-                    "diff",
-                    "--cached",
-                    "--check",
-                    repo["target"],
-                    allowed=(0, 2),
-                )
-                if checked.returncode:
-                    raise UpdateError("Agent 适配结果仍有冲突标记，未应用到任务代码。", "CONFLICTS_REMAIN")
+                if workspace_host.task_profile(task):
+                    service.disk(task, _host_candidate(task, plan["id"], job.id), "adapt_check", repo)
+                else:
+                    files.validate_adaptation(Path(root) / repo["rel_path"], repo)
                 repo["mode"], repo["resolved"] = "ADAPTED", []
             plan["candidate_directory"] = str(root)
             plan["agent_summary"] = (job.result_json or {}).get(

@@ -34,9 +34,9 @@ def fetch(task_root, repo):
     ref = "refs/traceforge/initialize/" + sha256(str(root).encode()).hexdigest()
     git.git(root, "fetch", "--no-tags", "--no-recurse-submodules", "--", repo["url"], f"+{branch}:{ref}")
     target = git.git(root, "rev-parse", ref + "^{commit}")
-    # Submodules are separate worktrees and cannot be silently left at old heads.
-    if any(item["mode"] == "160000" for item in git.entries(root, target).values()):
-        raise InitializationError("包含子模块的仓库暂不支持初始化重置。")
+    from app.workspace_host.repository import validate_commit
+
+    validate_commit(str(root), target)
     return {"target": target, "fetch_seconds": round(time.monotonic() - started, 3)}
 
 

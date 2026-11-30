@@ -76,6 +76,7 @@ def _archive_task_dir_into_delete_trash(task_project_path: str, workspace_projec
     while os.path.lexists(target):
         target = os.path.join(trash_root, f"{base_name}_{sequence}")
         sequence += 1
+    deletion.record_trash_expiry(target)
     shutil.move(task_abs, target)
     logger.info(f"Task dir moved to delete trash: {task_abs} -> {target}")
     return target
@@ -112,8 +113,9 @@ def delete_task(db: Session, task_id: str, workspace_id: str) -> bool:
 
 def archive_server_task(db: Session, workspace: Workspace, task: SddTask) -> str | None:
     from app.domains.local_resource.service import is_local
+    from app.workspace_host import client as workspace_host
 
-    if is_local(task) or not task.project_path:
+    if is_local(task) or not task.project_path or workspace_host.task_profile(task):
         return None
     workspace_project_path = str(workspace.project_path or "").strip()
     task_dir_name = os.path.basename(task.project_path)

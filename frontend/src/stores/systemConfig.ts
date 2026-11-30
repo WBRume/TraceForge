@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import api from '@/utils/api'
 
 /**
@@ -13,6 +13,7 @@ import api from '@/utils/api'
 export const useSystemConfigStore = defineStore('systemConfig', () => {
   const projectProductManagementEnabled = ref(false)
   const workspaceRootDir = ref('')
+  const managedWorkspaceBase = shallowRef('')
   const loaded = ref(false)
   let pending: Promise<void> | null = null
 
@@ -29,6 +30,7 @@ export const useSystemConfigStore = defineStore('systemConfig', () => {
         if (typeof data.workspace_root_dir === 'string') {
           workspaceRootDir.value = data.workspace_root_dir
         }
+        managedWorkspaceBase.value = typeof data.managed_workspace_base === 'string' ? data.managed_workspace_base : ''
         loaded.value = true
       } catch {
         // 拉取失败时保持默认，不阻塞主流程
@@ -60,6 +62,7 @@ export const useSystemConfigStore = defineStore('systemConfig', () => {
   return {
     projectProductManagementEnabled,
     workspaceRootDir,
+    managedWorkspaceBase,
     loaded,
     load,
     updateProjectProductManagementEnabled,

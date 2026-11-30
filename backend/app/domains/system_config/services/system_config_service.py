@@ -152,4 +152,8 @@ def list_public_configs(db: Session) -> dict[str, Any]:
         spec = _CONFIG_SPECS[key]
         raw = get_config_value(db, key)
         result[key] = spec["parser"](raw)
+    from app.workspace_host import client as workspace_host
+
+    if profile := workspace_host.current_profile():
+        result["managed_workspace_base"] = workspace_host.new_path(profile, "workspaces")
     return result

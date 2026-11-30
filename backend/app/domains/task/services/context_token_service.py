@@ -801,7 +801,13 @@ def _iter_superpowers_docs(task: SddTask) -> Iterable[Path]:
     return iter_task_rule_docs(Path(str(task.project_path or ".")).resolve())
 
 
-def record_superpowers_rules_from_task(db: Session, *, snapshot: SddContextTokenSnapshot, task: SddTask) -> None:
+def _project_rules(task):
+    from app.domains.task.services.task_doc_scan import rule_doc_scan_paths
+    from app.workspace_host import client as workspace_host
+
+    if workspace_host.task_profile(task):
+        yield from workspace_host.task_call(task, "task.rules", entries=rule_doc_scan_paths())
+        return
     project_path = Path(str(task.project_path or ".")).resolve()
     for path in _iter_superpowers_docs(task):
         try:
@@ -812,13 +818,19 @@ def record_superpowers_rules_from_task(db: Session, *, snapshot: SddContextToken
             relative_path = str(path.resolve().relative_to(project_path)).replace("\\", "/")
         except (OSError, ValueError):
             relative_path = str(path)
+        yield {"path": relative_path, "content": content}
+
+
+def record_superpowers_rules_from_task(db: Session, *, snapshot: SddContextTokenSnapshot, task: SddTask) -> None:
+    for rule in _project_rules(task):
+        relative_path = rule["path"]
         record_segment(
             db,
             snapshot=snapshot,
             category=ContextTokenCategory.SUPERPOWERS_RULES,
             source_kind="project_rule_file",
             source_ref_id=relative_path,
-            content=content,
+            content=rule["content"],
             title=relative_path,
             locator_json={"path": relative_path},
             dedupe=True,

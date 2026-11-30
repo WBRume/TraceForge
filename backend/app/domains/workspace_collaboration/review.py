@@ -67,9 +67,27 @@ def committed_baseline(db, task, _user_id):
     saved = next((row for row in previous if row.manifest_json.get("review_key") == key), None)
     if saved:
         return manifest_store.read_manifest(db, saved)
+    inventory = (
+        store.execute("committed", repositories=repositories)
+        if store.host
+        else committed_inventory(task.project_path, repositories, store)
+    )
+    metadata = CollaborationState(
+        workspace_revision=0,
+        session_generation=task.session_generation or 0,
+        session_revision=task.session_revision or 0,
+        repository_set_digest=key,
+    )
+    manifest = service._snapshot(db, task, metadata, "REVIEW_BASELINE", inventory)
+    row = db.get(CollaborationSnapshot, manifest["snapshot_id"])
+    row.manifest_json = {**row.manifest_json, "review_key": key}
+    return manifest
+
+
+def committed_inventory(task_root, repositories, store):
     exported, public = [], []
     for repo in repositories:
-        root = Path(task.project_path) / repo["rel_path"]
+        root = Path(task_root) / repo["rel_path"]
         directory = content.git(root, ["rev-parse", "--absolute-git-dir"]).decode().strip()
         entries = git_store.tree_entries(
             {"git_dir": directory, "tree": repo["base_commit_sha"], "relative": "."},
@@ -92,28 +110,13 @@ def committed_baseline(db, task, _user_id):
     if len(public) > 100000 or sum(item["size"] for item in public) > content.MAX_MANIFEST_BYTES:
         raise ValueError("Review snapshot exceeds limits")
     mapped, _ = store.git_objects.export(public)
-    metadata = CollaborationState(
-        workspace_revision=0,
-        session_generation=task.session_generation or 0,
-        session_revision=task.session_revision or 0,
-        repository_set_digest=key,
-    )
-    manifest = service._snapshot(
-        db,
-        task,
-        metadata,
-        "REVIEW_BASELINE",
-        [
-            {
-                **repo,
-                "files": [_checkout_file(store, name, item, mapped, crlf_paths) for name, item in scoped],
-            }
-            for repo, scoped, crlf_paths in exported
-        ],
-    )
-    row = db.get(CollaborationSnapshot, manifest["snapshot_id"])
-    row.manifest_json = {**row.manifest_json, "review_key": key}
-    return manifest
+    return [
+        {
+            **repo,
+            "files": [_checkout_file(store, name, item, mapped, crlf_paths) for name, item in scoped],
+        }
+        for repo, scoped, crlf_paths in exported
+    ]
 
 
 def _ignored_at_checkpoint(names, entries, untracked):
@@ -330,9 +333,16 @@ def _round(db, task, _user_id):
             session_revision=task.session_revision or 0,
             repository_set_digest=content.digest(repositories),
         )
-        baseline = service._snapshot(
-            db, task, metadata, "REVIEW_INPUT", _checkpoint_inventory(path, task, repositories, store)
+        inventory = (
+            store.execute(
+                "checkpoint",
+                checkpoint=turn.checkpoint_path if turn else task.task_meta_json["initial_workspace_checkpoint"],
+                repositories=repositories,
+            )
+            if store.host
+            else _checkpoint_inventory(path, task, repositories, store)
         )
+        baseline = service._snapshot(db, task, metadata, "REVIEW_INPUT", inventory)
         row = db.get(CollaborationSnapshot, baseline["snapshot_id"])
         row.manifest_json = {**row.manifest_json, "review_key": key}
     try:

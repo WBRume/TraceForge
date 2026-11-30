@@ -257,6 +257,20 @@ class Settings(BaseSettings):
     # 工作区根目录默认值（env 层）。留空 = 未启用；
     # 系统配置表（界面保存）非空时覆盖该值，系统配置清空后回退到该 env 默认值。
     WORKSPACE_ROOT_DIR: str = ""
+    WORKSPACE_HOST_MODE: Literal["inproc", "remote"] = "inproc"
+    WORKSPACE_STORAGE_STRATEGY: Literal["worktree", "xfs_reflink"] = "worktree"
+    WORKSPACE_DATA_ROOT: str = ""
+    WORKSPACE_NODE_ID: str = "default"
+    WORKSPACE_AGENT_URL: str = ""
+    WORKSPACE_AGENT_TOKEN: SecretStr = SecretStr("")
+    WORKSPACE_AGENT_TIMEOUT_SECONDS: float = Field(default=300, gt=0)
+    WORKSPACE_AGENT_RECEIPT_TTL_HOURS: float = Field(default=168, gt=0)
+    WORKSPACE_TEMPLATE_LIMIT: int = Field(default=6, ge=1, le=32)
+    WORKSPACE_HIBERNATE_ENABLED: bool = False
+    WORKSPACE_HIBERNATE_IDLE_HOURS: float = Field(default=72, ge=0)
+    WORKSPACE_MAINTENANCE_INTERVAL_SECONDS: float = Field(default=60, gt=0)
+    WORKSPACE_TRASH_TTL_HOURS: float = Field(default=168, gt=0)
+    WORKSPACE_UNDO_TTL_HOURS: float = Field(default=168, gt=0)
 
     # ── Task document scanning ──
     # 任务执行时注入上下文的项目规则/文档路径，逗号分隔；目录会递归扫描 .md/.markdown

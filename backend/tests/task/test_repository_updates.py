@@ -102,6 +102,22 @@ def apply(env, plan):
     return result
 
 
+def test_failed_preview_keeps_journal_and_cleans_candidate(env, monkeypatch):
+    db, task, _, _, actor = env
+
+    def fail(source, destination, **kwargs):
+        write(destination, "partial.txt", "incomplete")
+        raise git.UpdateError("Preview failed")
+
+    monkeypatch.setattr(git, "prepare", fail)
+    with pytest.raises(git.UpdateError, match="Preview failed"):
+        service.prepare(db, task, actor)
+    plan = storage.load(task)
+    assert plan["state"] == "FAILED"
+    assert plan["error"] == "Preview failed"
+    assert not (storage.directory(task, plan["id"]) / "candidate").exists()
+
+
 def test_two_repositories_merge_and_preserve_creation_metadata(env):
     db, task, root, remotes, _ = env
     from app.domains.task.models.session_turn import TaskSessionTurn

@@ -107,9 +107,12 @@ def validate_export_type(root: Path, relative: str, mode: str, tracked: dict, pl
 
 class ObjectStore:
     def __init__(self, task_id, *, root: str | None = None):
+        from app.workspace_host import client as workspace_host
+
         from .git_objects import GitObjects
 
         metadata = {} if isinstance(task_id, str) else task_id.task_meta_json or {}
+        self.host = workspace_host.task_profile(task_id) if root is None else None
         task_id = task_id if isinstance(task_id, str) else task_id.id
         if not SAFE_ID.fullmatch(task_id):
             raise ValueError("Invalid task identity")
@@ -122,11 +125,25 @@ class ObjectStore:
         )
         if root is not None:
             self.root = Path(root)
-        self.git_objects = GitObjects(self.root)
+        elif self.host:
+            self.root = workspace_host.path_type(self.host)(
+                self.host["data_root"], "snapshots", "collaboration", task_id
+            )
+        self.git_objects = None if self.host else GitObjects(self.root)
         self._verified_input: dict[str, bytes] = {}
 
-    def bind(self, initial_checkpoint: str, task_root: str) -> None:
-        configured = Path(settings.TASK_SESSION_SNAPSHOT_ROOT).resolve()
+    def execute(self, action, **data):
+        from app.workspace_host import client as workspace_host
+
+        return workspace_host.call(
+            "task.collaboration", profile=self.host, task_id=self.task_id, action=action, data=data
+        )
+
+    def bind(self, initial_checkpoint: str, task_root: str, *, snapshot_root: str | None = None) -> None:
+        if self.host:
+            self.execute("bind", checkpoint=initial_checkpoint)
+            return
+        configured = Path(snapshot_root or settings.TASK_SESSION_SNAPSHOT_ROOT).resolve()
         if not Path(initial_checkpoint).resolve().is_relative_to(configured):
             raise ValueError("Initial checkpoint escapes configured snapshot root")
         self.git_objects.bind(initial_checkpoint, task_root)
@@ -137,10 +154,21 @@ class ObjectStore:
         sha256 = hashlib.sha256(raw).hexdigest()
         if expected is not None and sha256 != expected:
             raise ValueError("Object digest does not match raw bytes")
+        if self.host:
+            import base64
+
+            return self.execute("put", body=base64.b64encode(raw).decode(), sha256=sha256)
         self.git_objects.put(raw, sha256)
         return sha256
 
     def read(self, sha256: str) -> bytes:
+        if self.host:
+            import base64
+
+            body = self.execute("read", sha256=sha256)
+            if body is None:
+                raise FileNotFoundError(sha256)
+            return base64.b64decode(body, validate=True)
         if sha256 in self._verified_input:
             return self._verified_input[sha256]
         return self.git_objects.read(sha256)
@@ -149,12 +177,16 @@ class ObjectStore:
         for value in hashes:
             if not HASH.fullmatch(value):
                 raise ValueError("Invalid SHA256 object identity")
-        return set(self.git_objects.verify(hashes))
+        return set(self.execute("has", hashes=hashes) if self.host else self.git_objects.verify(hashes))
 
     def has(self, sha256: str) -> bool:
         return sha256 in self.has_many([sha256])
 
     def validate_objects(self, entries: list[dict]) -> None:
+        if self.host:
+            if not self.execute("validate", entries=entries):
+                raise FileNotFoundError("Workspace agent is missing input objects")
+            return
         hashes = list({entry["sha256"] for entry in entries})
         known = self.git_objects.known(hashes)
         missing = sorted(value for value in hashes if value not in known)
@@ -183,12 +215,37 @@ class ObjectStore:
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def input_journals(self, submission_id: str) -> list[dict]:
+        if self.host:
+            return self.execute("input_journals", submission_id=submission_id)
         result = []
         for path in (self.root / "operations").glob("*.json"):
             value = json.loads(path.read_text(encoding="utf-8"))
             if value.get("target", {}).get("submission_id") == submission_id:
                 result.append(value)
         return result
+
+    def attach_snapshot(self, repositories: list[dict], snapshot_id: str) -> None:
+        if self.host:
+            self.execute("attach", repositories=repositories, snapshot_id=snapshot_id)
+            return
+        attach_private_snapshot(self.root, repositories, snapshot_id)
+
+    def snapshot_record(self, snapshot_id: str) -> dict | None:
+        if self.host:
+            return self.execute("record", snapshot_id=snapshot_id)
+        path = self.root / "snapshots" / (snapshot_id + ".json")
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def attach_private_snapshot(root: Path, repositories: list[dict], snapshot_id: str) -> None:
+    from app.domains.task.services import task_snapshot_store
+
+    capture = root / "captures" / (digest(repositories) + ".json")
+    if capture.is_file():
+        task_snapshot_store.write_json(
+            str(root / "snapshots" / (snapshot_id + ".json")),
+            json.loads(capture.read_text(encoding="utf-8")),
+        )
 
 
 def git(root: Path, arguments: list[str]) -> bytes:
@@ -517,6 +574,9 @@ def apply_manifest(
     The durable plan retains old bytes before writes and is resumed unchanged.
     Delete children before replacing directories; never remove extra local files.
     """
+    if store.host:
+        store.execute("apply", baseline=baseline, target=target, operation_id=operation_id, recover=recover)
+        return
     existing = store.read_journal(operation_id)
     if existing and existing.get("status") != "COMPLETED" and not recover:
         raise ValueError("Incomplete collaboration input requires recovery")

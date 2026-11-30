@@ -288,6 +288,7 @@ def _generate_patch_snapshot_for_repo(
     base_branch_hint: str | None = None,
     workspace: Workspace | None = None,
     task_id: str | None = None,
+    base_commit_hint: str | None = None,
 ) -> TaskPatchSnapshot:
     abs_repo_path = os.path.abspath(repo_path)
     if not abs_repo_path or not os.path.isdir(abs_repo_path):
@@ -297,7 +298,7 @@ def _generate_patch_snapshot_for_repo(
         raise GitPatchError("Task worktree is not a git repository", status_code=409)
 
     base_branch = (str(base_branch_hint or "").strip()) or _resolve_base_branch(abs_repo_path, workspace)
-    base_commit_sha = _resolve_base_commit(abs_repo_path, base_branch)
+    base_commit_sha = base_commit_hint or _resolve_base_commit(abs_repo_path, base_branch)
     cloud_head_sha = _try_git(abs_repo_path, ["rev-parse", "HEAD"])
     branch = _try_git(abs_repo_path, ["rev-parse", "--abbrev-ref", "HEAD"])
     cloud_task_branch = (
@@ -366,6 +367,16 @@ def generate_task_patch_snapshot(
     task: SddTask,
     workspace: Workspace | None = None,
 ) -> TaskPatchSnapshot:
+    from app.workspace_host import client as workspace_host
+
+    if workspace_host.task_profile(task):
+        legacy = (task.task_meta_json or {}).get("legacy_repository_checkout", {})
+        result = _host_patch(
+            task, ".", task.git_repo_url, legacy.get("branch_name") or "main", legacy.get("base_commit_sha")
+        )
+        if not result:
+            raise GitPatchError("No changes in task worktree", status_code=409)
+        return result
     repo_path = _assert_task_repo(task)
     base_repo_url = (
         str(task.git_repo_url or "").strip() or str((workspace.git_repo_url if workspace else "") or "").strip()
@@ -376,6 +387,19 @@ def generate_task_patch_snapshot(
         workspace=workspace,
         task_id=task.id,
     )
+
+
+def _host_patch(task, path, url, branch, baseline) -> TaskPatchSnapshot | None:
+    from app.workspace_host import client as workspace_host
+
+    try:
+        result = workspace_host.task_call(task, "task.patch", path=path, url=url, branch=branch, baseline=baseline)
+    except git_worktree_service.GitWorktreeError as exc:
+        raise GitPatchError(str(exc), status_code=exc.status_code) from exc
+    if result:
+        result["files"] = [PatchFileChange(**file) for file in result["files"]]
+        return TaskPatchSnapshot(**result)
+    return None
 
 
 def generate_task_repo_patch_snapshots(
@@ -427,23 +451,34 @@ def generate_task_repo_patch_snapshots(
             )
         ]
 
-    task_root = os.path.abspath(str(task.project_path or "").strip())
+    from app.workspace_host import client as workspace_host
+
+    profile = workspace_host.task_profile(task)
+    task_root = str(task.project_path or "").strip()
     snapshots: list[RepoPatchSnapshot] = []
     for binding in bindings:
-        repo_path = os.path.join(task_root, str(binding.rel_path or binding.repo_slug).strip())
-        if not os.path.isdir(repo_path):
-            continue
-        try:
-            inner = _generate_patch_snapshot_for_repo(
-                repo_path,
-                base_repo_url=binding.repo_url,
-                base_branch_hint=binding.branch_name,
-                task_id=task.id,
-            )
-        except GitPatchError as exc:
-            if "No changes" in str(exc):
+        relative = str(binding.rel_path or binding.repo_slug).strip()
+        if profile:
+            from app.domains.task.services.repository_updates.storage import baseline
+
+            inner = _host_patch(task, relative, binding.repo_url, binding.branch_name, baseline(task, binding))
+            if not inner:
                 continue
-            raise
+        else:
+            repo_path = os.path.join(os.path.abspath(task_root), relative)
+            if not os.path.isdir(repo_path):
+                continue
+            try:
+                inner = _generate_patch_snapshot_for_repo(
+                    repo_path,
+                    base_repo_url=binding.repo_url,
+                    base_branch_hint=binding.branch_name,
+                    task_id=task.id,
+                )
+            except GitPatchError as exc:
+                if "No changes" in str(exc):
+                    continue
+                raise
         snapshots.append(
             RepoPatchSnapshot(
                 repository_id=binding.repository_id,
