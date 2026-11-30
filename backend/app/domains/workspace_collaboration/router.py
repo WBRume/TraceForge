@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+import tempfile
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -14,6 +16,7 @@ from app.dependencies import get_current_user, get_db
 from app.domains.auth.models.user import User, WorkspacePermission
 from app.domains.task.models.task import SddTask
 from app.domains.workspace.services import workspace_service
+from app.workspace_host import binary
 
 from . import content, export, history, service, session
 from .schemas import (
@@ -220,6 +223,35 @@ def snapshot(
     return target
 
 
+@router.get("/snapshots/{snapshot_id}/pages")
+def snapshot_page(
+    ws_id: str,
+    task_id: str,
+    snapshot_id: str,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=2048, ge=1, le=4096),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _task(db, ws_id, task_id, user)
+    try:
+        manifest = service.get_snapshot(db, task_id, snapshot_id)
+    except service.CollaborationError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
+    repositories = []
+    position = 0
+    for repo in manifest["repositories"]:
+        files = repo["files"]
+        start = max(0, offset - position)
+        end = max(0, offset + limit - position)
+        repositories.append({**repo, "files": files[start:end]})
+        position += len(files)
+    return {
+        "manifest": {**manifest, "repositories": repositories},
+        "next_offset": offset + limit if offset + limit < position else None,
+    }
+
+
 @router.post("/objects/missing")
 def missing(
     ws_id: str,
@@ -237,22 +269,16 @@ def missing(
         raise HTTPException(422, str(exc)) from exc
 
 
-def _put_object(db: Session, ws_id: str, task_id: str, user: User, data: LeaseRequest, sha256: str, raw: bytes):
+def _object_upload_store(db: Session, ws_id: str, task_id: str, user: User, data: LeaseRequest):
     _task(db, ws_id, task_id, user, write=True)
     active = service._state(db, task_id)
     if active is None:
         raise HTTPException(409, {"code": "COLLABORATION_DISABLED", "message": "Enable collaboration first"})
     try:
         service._check_driver(active, user.id, data)
-        result = content.ObjectStore(db.get(SddTask, task_id)).put(raw, sha256)
-        db.commit()
-        return {"sha256": result, "size": len(raw)}
+        return content.ObjectStore(db.get(SddTask, task_id))
     except service.CollaborationError as exc:
-        db.rollback()
         raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(422, str(exc)) from exc
 
 
 @router.put("/objects/{sha256}")
@@ -267,30 +293,35 @@ async def upload_object(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    chunks = bytearray()
-    async for chunk in request.stream():
-        if len(chunks) + len(chunk) > content.MAX_OBJECT_BYTES:
-            raise HTTPException(413, "Collaboration file exceeds 64 MiB limit")
-        chunks.extend(chunk)
     identity = LeaseRequest(client_id=client_id, instance_id=instance_id, lease_epoch=lease_epoch)
-    return await run_in_threadpool(_put_object, db, ws_id, task_id, user, identity, sha256, bytes(chunks))
+    store = await run_in_threadpool(_object_upload_store, db, ws_id, task_id, user, identity)
+    db.close()
+    try:
+        with tempfile.TemporaryFile() as source:
+            await binary.receive(request, source, content.MAX_OBJECT_BYTES)
+            return await run_in_threadpool(store.put_file, source, sha256)
+    except ValueError as exc:
+        raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
 
 
 @router.get("/objects/{sha256}")
 def download_object(
     ws_id: str, task_id: str, sha256: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    _task(db, ws_id, task_id, user)
+    task = _task(db, ws_id, task_id, user)
+    store = content.ObjectStore(task)
+    db.close()
     try:
-        raw = content.ObjectStore(db.get(SddTask, task_id)).read(sha256)
+        source = store.open_file(sha256)
     except FileNotFoundError as exc:
         raise HTTPException(404, "Collaboration object not found") from exc
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return Response(
-        raw,
+        raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
+    return StreamingResponse(
+        binary.chunks(source),
         media_type="application/octet-stream",
         headers={"ETag": '"' + sha256 + '"', "Cache-Control": "private, immutable"},
+        background=BackgroundTask(source.close),
     )
 
 
@@ -312,7 +343,7 @@ def export_review(
     except OverflowError as exc:
         raise HTTPException(413, str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
     return StreamingResponse(
         iter(lambda: archive.read(1024 * 1024), b""),
         media_type="application/zip",

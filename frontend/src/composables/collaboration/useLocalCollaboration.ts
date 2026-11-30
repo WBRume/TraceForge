@@ -60,6 +60,19 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   let transportStatus: LocalCollaborationStatus | null = null
   async function snapshot(id: string) {
     const base = local.value?.baseline?.snapshot_id ? local.value.baseline : cloud.value || input.value
+    if (!base?.snapshot_id && state.value?.capabilities?.manifest_pages === 1) {
+      const client = remote()
+      const first = await client.snapshotPage(id, 0)
+      const manifest = first.manifest
+      const repositories = new Map(manifest.repositories.map(repo => [repo.task_repository_id, repo]))
+      let offset = first.next_offset
+      while (offset !== null) {
+        const page = await client.snapshotPage(id, offset)
+        for (const repo of page.manifest.repositories) repositories.get(repo.task_repository_id)?.files.push(...repo.files)
+        offset = page.next_offset
+      }
+      return manifest
+    }
     const wire = await remote().snapshot(id, base?.snapshot_id)
     return expandManifest(base, wire)
   }
@@ -71,6 +84,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       ...(target && transportStatus?.transport?.token && local.value?.baseline?.snapshot_id ? { target: manifestDelta(local.value.baseline, target) } : {}),
       delta_transport: true, status_token: transportStatus?.transport?.token,
       manifest_delta: state.value?.capabilities?.manifest_delta === 1,
+      large_manifest: state.value?.capabilities?.manifest_pages === 1,
     } }) as any
     const result = typeof response === 'string' ? JSON.parse(response) : response
     const incoming = kind === 'capture' ? result.status : result

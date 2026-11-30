@@ -1,7 +1,10 @@
 """Real Git smoke and regression checks for managed workspace nodes."""
 
+import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,8 +23,8 @@ def commit(repo, message):
     return revision(repo, "HEAD")
 
 
-def repository(host):
-    repo = host.layout.root / "imports" / "example"
+def repository(host, name="example"):
+    repo = host.layout.root / "imports" / name
     repo.mkdir()
     git(repo, "init", "-b", "main")
     git(repo, "config", "user.email", "cow@example.test")
@@ -154,6 +157,125 @@ def test_task_cannot_use_another_tasks_git_admin_directory(host):
     assert git(two, "status", "--porcelain") == ""
 
 
+def test_multi_repository_prepare_rolls_back_lfs_failure(host):
+    first, second = repository(host), repository(host, "other")
+    (second / ".lfsconfig").write_text("[lfs]\nurl = https://example.test\n", encoding="ascii")
+    commit(second, "unsupported LFS")
+    configuration = spec(host, first)
+    configuration["repositories"].append({"relative": "other", "url": str(second), "ref": "main"})
+    with pytest.raises(GitWorktreeError, match=LFS_ERROR):
+        dispatch(host, "workspace.prepare_batch", {**configuration, "workspace_id": "workspace"})
+    assert not list((host.layout.root / "repos").iterdir())
+    assert not list((host.layout.root / "workspaces").iterdir())
+    assert not list((host.layout.root / "templates").iterdir())
+
+
+def test_multi_repository_setup_and_cold_restore_are_retryable(host, monkeypatch):
+    first, second = repository(host), repository(host, "other")
+    (second / ".gitattributes").write_bytes(b"README.md text eol=crlf\n")
+    commit(second, "repository checkout uses CRLF")
+    git(second, "tag", "v1")
+    configuration = spec(host, first)
+    configuration["repositories"].append({"relative": "other", "url": str(second), "ref": "v1", "ref_type": "TAG"})
+    task_id = "multi"
+    root = host.layout.task(task_id)
+    populate = host.storage.populate
+
+    def fail_second(base, worktree, sha, **kwargs):
+        if worktree.name == "other":
+            raise GitWorktreeError("second checkout failed")
+        populate(base, worktree, sha, **kwargs)
+
+    entries = dispatch(host, "task.register", {**configuration, "task_id": task_id})
+    with monkeypatch.context() as patch:
+        patch.setattr(host.storage, "populate", fail_second)
+        with pytest.raises(GitWorktreeError, match="second checkout failed"):
+            dispatch(host, "task.materialize", {"task_id": task_id})
+    assert not host.layout.task_state(task_id).exists()
+    assert not root.exists()
+    assert all(not os.path.exists(entry["base"]) for entry in entries)
+
+    dispatch(host, "task.register", {**configuration, "task_id": task_id})
+    dispatch(host, "task.materialize", {"task_id": task_id})
+    (root / "input.md").write_bytes(b"root input")
+    (root / "example" / "README.md").write_bytes(b"first repo\r\n")
+    (root / "other" / "README.md").write_bytes(b"second repo\n")
+    assert dispatch(host, "task.hibernate", {"task_id": task_id})
+    with monkeypatch.context() as patch:
+        patch.setattr(host.storage, "populate", fail_second)
+        with pytest.raises(GitWorktreeError, match="second checkout failed"):
+            dispatch(host, "task.activate", {"task_id": task_id})
+    assert not root.exists()
+    assert host.require_state(task_id)["cold_phase"] == "COLD"
+    dispatch(host, "task.activate", {"task_id": task_id})
+    assert (root / "example" / "README.md").read_bytes() == b"first repo\r\n"
+    assert (root / "other" / "README.md").read_bytes() == b"second repo\n"
+    assert (root / "input.md").read_bytes() == b"root input"
+
+
+def test_xfs_multi_repository_candidates_share_their_bare_repository(host):
+    if not host.pool:
+        pytest.skip("linked Reflink candidates require XFS")
+    first, second = repository(host), repository(host, "other")
+    git(second, "tag", "v1")
+    configuration = spec(host, first)
+    configuration["repositories"].append({"relative": "other", "url": str(second), "ref": "v1", "ref_type": "TAG"})
+    entries = dispatch(host, "task.register", {**configuration, "task_id": "multi"})
+    dispatch(host, "task.materialize", {"task_id": "multi"})
+    root = host.layout.task("multi")
+    operation = uuid4()
+    adaptation = f"a-{uuid4().hex}"
+    args = {"task_id": "multi", "operation_id": operation}
+    for source, entry in zip((first, second), entries, strict=True):
+        slug = entry["relative"]
+        (root / slug / "agent.txt").write_bytes(b"agent change")
+        (source / "upstream.txt").write_bytes(b"upstream change")
+        target = commit(source, "upstream")
+        if source == second:
+            git(source, "tag", "-f", "v1", target)
+        repo = {
+            "rel_path": slug,
+            "url": str(source),
+            "branch": entry["ref"],
+            "ref_type": entry["ref_type"],
+            "baseline": entry["sha"],
+        }
+        prepared = dispatch(host, "task.repository_update", {**args, "action": "prepare", "repository": repo})
+        assert prepared["target"] == target
+        assert prepared["linked_candidate"] is True
+        adapted = dispatch(
+            host,
+            "task.repository_update",
+            {**args, "action": "adapt_create", "candidate": adaptation, "repository": {**repo, **prepared}},
+        )
+        destination = host.layout.root / "snapshots" / "repository-updates" / "multi" / str(operation)
+        preview = destination / "candidate" / slug
+        assert (preview / "agent.txt").read_bytes() == b"agent change"
+        assert (preview / "upstream.txt").read_bytes() == b"upstream change"
+        adapted_repo = Path(adapted) / slug
+        assert (adapted_repo / "upstream.txt").read_bytes() == b"upstream change"
+        assert not (adapted_repo / "agent.txt").exists()
+        for worktree in (preview, adapted_repo):
+            assert (worktree / ".git").is_file()
+            assert git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir") == entry["base"]
+    dispatch(host, "task.repository_update", {**args, "action": "discard"})
+    assert not destination.exists()
+    assert all((root / entry["relative"] / "agent.txt").is_file() for entry in entries)
+
+
+def test_delayed_archive_preserves_a_recreated_workspace(host):
+    path = host.layout.root / "workspaces" / "same-name"
+    common = {"workspace_path": str(path)}
+    dispatch(host, "workspace.create", {**common, "workspace_id": "old"})
+    (path / "old.txt").touch()
+    dispatch(host, "workspace.archive", {**common, "workspace_id": "old"})
+    dispatch(host, "workspace.create", {**common, "workspace_id": "new"})
+    (path / "new.txt").touch()
+    dispatch(host, "workspace.archive", {**common, "workspace_id": "old", "legacy_owner": True})
+    assert (path / "new.txt").is_file()
+    assert (host.layout.root / "trash" / "workspace-old" / "old.txt").is_file()
+
+
 @pytest.mark.parametrize("kind", ["attributes", "pointer", "config", "submodule"])
 def test_unsupported_repository_is_refused_at_binding_and_task_creation(tmp_path, kind):
     host = WorkspaceHost(str(tmp_path / "data"), "worktree", "test-node", 2)
@@ -224,3 +346,40 @@ def test_xfs_mode_refuses_non_xfs(tmp_path):
         pytest.skip("running on the XFS test volume")
     with pytest.raises(ValueError, match="XFS"):
         WorkspaceHost(str(tmp_path / "unsupported"), "xfs_reflink", "test-node", 2)
+
+
+def test_cold_task_objects_and_journal_use_node_storage(tmp_path, monkeypatch):
+    from app.workspace_host.api import app
+
+    monkeypatch.setattr(settings, "WORKSPACE_DATA_ROOT", str(tmp_path / "node"))
+    monkeypatch.setattr(settings, "WORKSPACE_NODE_ID", "test-node")
+    monkeypatch.setattr(settings, "WORKSPACE_AGENT_TOKEN", SecretStr("test-bearer"))
+    with TestClient(app, headers={"Authorization": "Bearer test-bearer"}) as http:
+        host = app.state.host
+        tree = task(host, repository(host), "test-task")
+        assert dispatch(host, "task.hibernate", {"task_id": "test-task"})
+        raw = (b"a" * 7999 + b"\r\n") * 40
+        digest = hashlib.sha256(raw).hexdigest()
+        url = f"/v1/tasks/test-task/objects/{digest}"
+        assert http.put(url, content=raw).json() == {"sha256": digest, "size": len(raw)}
+        assert http.get(url).content == raw
+        assert http.put(url, content=b"invalid").status_code == 422
+
+        def journal(action, **extra):
+            return http.post(
+                "/v1/operations",
+                json={
+                    "operation_id": str(uuid4()),
+                    "node_id": "test-node",
+                    "name": "task.collaboration",
+                    "payload": {
+                        "task_id": "test-task",
+                        "action": action,
+                        "data": {"operation_id": "handoff-1", **extra},
+                    },
+                },
+            )
+
+        assert journal("write_journal", value={"status": "applying"}).status_code == 200
+        assert journal("read_journal").json() == {"result": {"status": "applying"}}
+        assert not tree.exists()

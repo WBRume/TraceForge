@@ -52,9 +52,13 @@ def create(db, task, actor_id, operation_id, version, instruction, *, auto_apply
         "继续当前任务会话，沿用此前的需求、讨论和决策，将任务成果适配到远端新版本。\n"
         f"本轮候选工作目录：{root}\n"
         "本轮所有文件读取、修改和验证均使用上述候选目录的绝对路径，执行命令时显式切换到候选目录。\n"
-        "会话的原工作目录仅用于保留上下文；不要修改原任务代码，不推送远端，不修改 refs/traceforge/*。\n"
-        "每个仓库中 refs/traceforge/task 保存全部旧任务产出，refs/traceforge/base 是共同基线。"
-        "结合会话历史和 git diff refs/traceforge/base refs/traceforge/task 理解原任务意图，"
+        "会话的原工作目录用于保留上下文。请保护原任务代码和 Git 引用。\n"
+        "下面的仓库引用分别保存旧任务产出和共同基线。使用 git diff 对照引用理解原任务意图。\n"
+        + "\n".join(
+            f"{repo['rel_path']} {files.git.candidate_ref(repo, 'task')} {files.git.candidate_ref(repo, 'base')}"
+            for repo in plan["repositories"]
+        )
+        + "\n"
         "再结合当前新版本重做必要修改，不要直接覆盖新架构。可用 git show 查看旧文件。\n"
         "完成后运行适当验证，解决全部冲突；最终说明改动、验证和未解决的问题。\n"
         + (

@@ -1,7 +1,9 @@
 """Route workspace operations to the configured node without local path I/O."""
 
 import re
+import time
 from functools import lru_cache
+from os.path import join
 from pathlib import PurePosixPath, PureWindowsPath
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -51,26 +53,65 @@ def _http(url: str, token: str, timeout: float) -> httpx.Client:
 
 
 def _request(method, path, payload=None):
-    http = _http(
+    http = _configured_http()
+    timeout = settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
+    deadline = time.monotonic() + timeout
+    operation_id = payload.get("operation_id") if payload is not None else None
+    for attempt in range(2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        budget = remaining * 0.95 if operation_id else remaining
+        try:
+            response = http.request(method, path, json=payload, timeout=httpx.Timeout(budget, connect=min(budget, 5)))
+            return _response(response)
+        except (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout):
+            if attempt == 0:
+                continue
+            break
+        except (httpx.TransportError, ValueError) as exc:
+            if isinstance(exc, GitWorktreeError):
+                raise
+            if operation_id:
+                result = _operation_status(http, operation_id, deadline - time.monotonic())
+                if result is not None:
+                    return result
+                raise GitWorktreeError(
+                    f"工作区操作结果待确认，请继续同一操作（{operation_id}）。", status_code=503
+                ) from exc
+            raise GitWorktreeError("工作区执行节点暂时不可用，请稍后重试。", status_code=503) from exc
+    raise GitWorktreeError("工作区执行节点暂时不可用，请稍后重试。", status_code=503)
+
+
+def _response(response: httpx.Response) -> dict:
+    data = response.json()
+    if response.is_error:
+        status = response.status_code if response.status_code != 401 else 503
+        raise GitWorktreeError(str(data.get("detail") or "工作区节点请求失败。"), status_code=status)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid workspace-host response")
+    return data
+
+
+def _operation_status(http, operation_id, remaining):
+    if remaining <= 0:
+        return None
+    try:
+        response = http.get(f"v1/operations/{operation_id}", timeout=min(2, remaining))
+        data = response.json()
+    except (httpx.TransportError, ValueError):
+        return None
+    if response.status_code == 200 and data.get("status") == "COMPLETED":
+        return {"result": data["result"]}
+    return None
+
+
+def _configured_http() -> httpx.Client:
+    return _http(
         settings.WORKSPACE_AGENT_URL,
         settings.WORKSPACE_AGENT_TOKEN.get_secret_value(),
         settings.WORKSPACE_AGENT_TIMEOUT_SECONDS,
     )
-    for attempt in range(2):
-        try:
-            response = http.request(method, path, json=payload)
-            data = response.json()
-            if response.is_error:
-                status = response.status_code if response.status_code != 401 else 503
-                raise GitWorktreeError(str(data.get("detail") or "工作区节点请求失败。"), status_code=status)
-            return data
-        except (httpx.TransportError, ValueError) as exc:
-            if isinstance(exc, GitWorktreeError):
-                raise
-            if attempt == 0:
-                continue
-            raise GitWorktreeError("工作区执行节点暂时不可用，请稍后重试。", status_code=503) from exc
-    raise RuntimeError("Unexpected workspace request retry state")
 
 
 @lru_cache(maxsize=4)
@@ -112,6 +153,12 @@ def new_path(info: dict, *parts: str) -> str:
     return path_type(info)(info["data_root"], *parts).as_posix()
 
 
+def checkpoint_child(profile: dict | None, checkpoint: str, child: str) -> str:
+    if not profile:
+        return join(checkpoint, child)
+    return path_type(profile)(checkpoint.replace("\\", "/"), child).as_posix()
+
+
 def workspace_path(info: dict, value: str | None, slug: str) -> str:
     base = path_type(info)(info["data_root"], "workspaces")
     path = path_type(info)(value) if value else base / slug[:150]
@@ -143,10 +190,20 @@ def compensation_name(value: str) -> bool:
     )
 
 
-def call(name: str, /, *, profile: dict | None = None, operation_key: str | None = None, **payload):
+def require_profile(profile: dict | None) -> dict:
     current = current_profile()
     if current is None or (profile is not None and profile != current):
         raise GitWorktreeError("工作区位于其他执行节点，请连接该工作区的节点后重试。", status_code=503)
+    return current
+
+
+def agent_http(profile: dict) -> httpx.Client:
+    require_profile(profile)
+    return _configured_http()
+
+
+def call(name: str, /, *, profile: dict | None = None, operation_key: str | None = None, **payload):
+    current = require_profile(profile)
     operation_id = uuid5(NAMESPACE_URL, f"traceforge:{name}:{operation_key}") if operation_key else uuid4()
     if settings.WORKSPACE_HOST_MODE == "remote":
         return _request(

@@ -37,7 +37,10 @@ const loadRefs = async (repo: Repository) => {
   refsLoading.value = { ...refsLoading.value, [repo.id]: true }
   try {
     const payload = await getRepositoryRefs(repo.id)
-    refsCache.value = { ...refsCache.value, [repo.id]: payload.branches || [] }
+    refsCache.value = { ...refsCache.value, [repo.id]: [
+      ...(payload.branches || []),
+      ...(payload.tags || []).map(tag => `refs/tags/${tag}`),
+    ] }
   } catch {
     // 拉取失败时不阻塞：保留默认分支 + 手动输入
     refsCache.value = { ...refsCache.value, [repo.id]: [] }

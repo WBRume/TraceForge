@@ -14,7 +14,11 @@ import CodeComparison from '@/components/collaboration/CodeComparison.vue'
 import type { LocalCollaboration } from '../useLocalCollaboration'
 
 vi.mock('@/utils/api', () => ({ default: { get:vi.fn(), post:vi.fn() } }))
-vi.mock('@/components/diff/MonacoDiffViewer.vue', () => ({ default: { props:['original','modified'], template:'<section>{{ original }} / {{ modified }}</section>' } }))
+vi.mock('@/components/diff/MonacoDiffViewer.vue', () => ({
+  __esModule: true,
+  __isTeleport: false,
+  default: { props:['original','modified'], template:'<section>{{ original }} / {{ modified }}</section>' },
+}))
 const plan = (state: UpdatePlan['state'] = 'CONFLICTS'): UpdatePlan => ({ id:'plan', version:2, state, repositories:[{
   id:'repo', name:'api', branch:'release/2.x', baseline:'oldsha', base:'basesha', target:'newsha', has_output:true, mode:'MERGE',
   files:[{ path:'shared.txt', conflict:state === 'CONFLICTS', was_conflict:true, resolved:state === 'READY' }],

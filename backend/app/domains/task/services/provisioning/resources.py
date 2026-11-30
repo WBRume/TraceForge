@@ -60,7 +60,7 @@ def _prepare_initial_workspace_checkpoint(db: Session, ws: Workspace, task: SddT
     task.task_meta_json = metadata
     # Persist ownership before the next cancellation check / terminal rollback.
     db.commit()
-    if not resource.is_local(task) and not workspace_host.task_profile(task) and task.task_type != TaskType.DIAGNOSIS:
+    if not resource.is_local(task) and task.task_type != TaskType.DIAGNOSIS:
         # The immutable remote baseline belongs to resource preparation. Building
         # its content identities here keeps the first code drawer from hashing
         # a whole repository, while ordinary chat remains independent of review.

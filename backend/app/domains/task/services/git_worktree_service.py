@@ -431,12 +431,14 @@ class RepoWorktreeBinding:
         repo_slug: str,
         branch_name: str,
         base_dir: str,
+        ref_type: str = "BRANCH",
     ):
         self.repo_url = str(repo_url or "").strip()
         self.repo_name = str(repo_name or "").strip()
         self.repo_slug = str(repo_slug or "").strip()
         self.branch_name = str(branch_name or "").strip()
         self.base_dir = str(base_dir or "").strip()
+        self.ref_type = ref_type
 
 
 def ensure_base_repository(repo_url: str, base_dir: str) -> str:
@@ -603,8 +605,8 @@ def create_task_worktrees(
             _run_git_checked(["fetch", "--all", "--prune"], cwd=abs_repo, status_code=409)
 
             branch_name = binding.branch_name
-            branch_source = f"origin/{branch_name}"
-            if not _remote_branch_exists(abs_repo, f"origin/{branch_name}"):
+            branch_source = f"refs/tags/{branch_name}" if binding.ref_type == "TAG" else f"origin/{branch_name}"
+            if binding.ref_type != "TAG" and not _remote_branch_exists(abs_repo, branch_source):
                 raise GitWorktreeError(
                     f"Branch '{branch_name}' does not exist on origin for repository '{binding.repo_name}'",
                     status_code=409,

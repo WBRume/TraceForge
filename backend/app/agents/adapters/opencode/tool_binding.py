@@ -6,7 +6,7 @@ Never configure it on a shared task working directory.
 
 import asyncio
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from urllib.parse import urlparse
 
@@ -15,14 +15,17 @@ from app.agents.tool_transports.protocol import MCP_VERSION
 
 
 @asynccontextmanager
-async def scoped_request(backend, request, binding, *, tool_names):
+async def scoped_request(backend, request, binding, *, tool_names, scoped_directory=None):
     # The MCP listener and the workspace reader run on this application host.
     # A remote host cannot reach our loopback endpoint; do not leak credentials
     # or silently configure an unusable tool in a shared remote environment.
-    if urlparse(backend.server_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+    if not scoped_directory and urlparse(backend.server_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise AgentConfigurationError("DOMAIN_TOOLS_REQUIRE_COLOCATED_OPENCODE")
     client = await backend._ensure_client()
-    with tempfile.TemporaryDirectory(prefix="traceforge-domain-") as directory:
+    scratch = (
+        nullcontext(scoped_directory) if scoped_directory else tempfile.TemporaryDirectory(prefix="traceforge-domain-")
+    )
+    with scratch as directory:
         location = {"location[directory]": directory}
         endpoint = backend.server_url + "/api/experimental/mcp/traceforge_domain"
         session_id = request.session_id
@@ -66,7 +69,7 @@ async def scoped_request(backend, request, binding, *, tool_names):
             # Restore its directory and original permissions before exposing
             # it to ordinary follow-up chat; never retain a deleted temp cwd.
             completed_session = getattr(backend, "_session_id", None) or session_id
-            if completed_session:
+            if completed_session and not scoped_directory:
                 await restore_session(backend, client, completed_session, request.project_path, permissions)
         finally:
             if configured:

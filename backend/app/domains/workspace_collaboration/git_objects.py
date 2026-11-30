@@ -8,8 +8,11 @@ import os
 import sqlite3
 import tempfile
 from contextlib import contextmanager
+from itertools import chain
 from pathlib import Path
+from typing import BinaryIO
 
+from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
 from app.domains.task.services import task_git_snapshot_store as git_store
 from app.domains.task.services import task_snapshot_store as files
 
@@ -21,6 +24,30 @@ def require_content(content: str | None) -> str:
     if content is None:
         raise ValueError("Collaboration object store is corrupt: content digest is missing")
     return content
+
+
+def file_identity(source: BinaryIO) -> tuple[str, str, int]:
+    """Calculate the raw and LF-normalized digests without retaining the file."""
+    from app.workspace_host.binary import chunks
+
+    source.seek(0)
+    prefix = source.read(identity.BINARY_PROBE)
+    binary = identity.is_binary(prefix)
+    raw_digest, text_digest = hashlib.sha256(), hashlib.sha256()
+    trailing_cr = False
+    size = 0
+    for block in chain((prefix,), chunks(source)):
+        raw_digest.update(block)
+        size += len(block)
+        if not binary:
+            if trailing_cr:
+                block = b"\r" + block
+            trailing_cr = block.endswith(b"\r")
+            text_digest.update(identity.lf_text(block[:-1] if trailing_cr else block))
+    if trailing_cr:
+        text_digest.update(b"\n")
+    source.seek(0)
+    return raw_digest.hexdigest(), (raw_digest if binary else text_digest).hexdigest(), size
 
 
 class GitObjects:
@@ -143,6 +170,48 @@ class GitObjects:
         if sha256 in self.known([sha256]):
             return
         self.import_bytes([(sha256, raw)])
+
+    def put_file(self, source: BinaryIO, expected: str) -> int:
+        from .content import MAX_OBJECT_BYTES
+
+        digest, content_digest, size = file_identity(source)
+        if digest != expected or size > MAX_OBJECT_BYTES:
+            raise ValueError("Collaboration object digest or size does not match raw bytes")
+        if digest in self.known([digest]):
+            return size
+        shared = self.shared_root()
+        directory = shared / "collaboration-transfer.git"
+        with files.store_lock(str(shared)):
+            if not (directory / "objects").is_dir():
+                directory.mkdir(exist_ok=True)
+                git_store.git(str(directory), ["init", "--bare", "."])
+        oid = (
+            git_store.shadow_git(
+                str(directory), ["-c", "core.bigFileThreshold=1m", "hash-object", "-w", "--stdin"], stdin_file=source
+            )
+            .decode()
+            .strip()
+        )
+        git_store.shadow_git(str(directory), ["update-ref", f"refs/traceforge-transfer/{digest}", oid])
+        self.register([(str(directory), oid, digest, content_digest, size)])
+        return size
+
+    def copy_to(self, sha256: str, output: BinaryIO) -> int:
+        item = self.known([sha256]).get(sha256)
+        if item is None:
+            raise FileNotFoundError(sha256)
+        directory, oid, size, _content = item
+        result = run_git(
+            ["--git-dir=.", "-c", "core.longpaths=true", "cat-file", "blob", oid],
+            cwd=directory,
+            decode_text=False,
+            unset_env=GIT_REPOSITORY_ENV_VARS,
+            stdout_file=output,
+        )
+        actual, _, length = file_identity(output)
+        if result.returncode or actual != sha256 or length != size:
+            raise ValueError("Collaboration object checksum failed")
+        return size
 
     def import_bytes(self, values) -> None:
         """Pack incoming bytes in one Git operation with bounded memory."""

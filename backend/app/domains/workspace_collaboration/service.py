@@ -162,9 +162,14 @@ def _bump(state: CollaborationState) -> None:
 
 
 def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = False) -> dict:
+    from app.workspace_host import client as workspace_host
+
     from .session import driver_connected
 
     state = _state(db, task.id, lock=False)
+    capabilities = {"manifest_delta": 1}
+    if workspace_host.task_profile(task):
+        capabilities["manifest_pages"] = 1
     configured = has_repository_bindings(db, task)
     try:
         repositories = repository_metadata(db, task) if configured else []
@@ -175,7 +180,7 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     if not state:
         return {
             "enabled": False,
-            "capabilities": {"manifest_delta": 1},
+            "capabilities": capabilities,
             "sync_phase": "OFF",
             "task_id": task.id,
             "state_version": 0,
@@ -196,7 +201,7 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     result["pending_local_changes"] = state.pending_local_changes_json or []
     result["repositories"] = repositories
     result["repository_configured"] = configured
-    result["capabilities"] = {"manifest_delta": 1}
+    result["capabilities"] = capabilities
     result["repository_error"] = repository_error
     result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z"
     result["updated_at"] = state.updated_at.isoformat() + "Z" if state.updated_at else None
@@ -765,8 +770,8 @@ def _validate_manifest(
         for path in seen:
             if any("/".join(path.split("/")[:count]) in seen for count in range(1, len(path.split("/")))):
                 _fail("PATH_CONFLICT", "File and directory input paths overlap")
-    if total > content.MAX_MANIFEST_BYTES:
-        _fail("SNAPSHOT_TOO_LARGE", "Collaboration snapshot exceeds 512 MiB limit")
+    if content.manifest_exceeds_limit(store, sum(len(repo["files"]) for repo in received), total):
+        _fail("SNAPSHOT_TOO_LARGE", "Collaboration snapshot exceeds inventory limits")
     try:
         store.validate_objects(changed_objects)
     except FileNotFoundError:
@@ -1272,6 +1277,8 @@ def recover_input(db: Session, task: SddTask, user_id: str, request: Fence, oper
     _check_fence(state, task, user_id, request)
     if state.sync_phase != "RECOVERY_REQUIRED" or state.recovery_kind != "SERVER_INPUT":
         _fail("RECOVERY_NOT_PENDING", "No server input installation is awaiting recovery")
+    if state.recovery_operation_id != operation_id:
+        _fail("RECOVERY_OPERATION_CHANGED", "Recovery must use the original handoff operation")
     _assert_no_writer(db, task.id)
     store = _ensure_store(db, task)
     journal = store.read_journal(operation_id)

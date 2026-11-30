@@ -305,6 +305,7 @@ class WorkspacePermissionFlags(BaseModel):
 class WorkspaceRepositoryCreate(BaseModel):
     repository_id: str = Field(..., min_length=1)
     branch_name: str | None = Field(default=None, min_length=1, max_length=255)
+    ref_type: Literal["BRANCH", "TAG"] = "BRANCH"
 
 
 class WorkspaceCreate(BaseModel):

@@ -81,8 +81,8 @@ export class CollaborationRuntime {
     this.index.clearPrefetch(taskId)
     if (!this.findBinding(taskId)) this.index.close(taskId)
   }
-  private async preparePreview(repositories: LocalRepository[], taskId: string, pending?: BaselinePrefetch) {
-    const budget = {remaining: 512 * 1024 * 1024}
+  private async preparePreview(repositories: LocalRepository[], taskId: string, pending?: BaselinePrefetch, large = false) {
+    const budget = {remaining: large ? Number.POSITIVE_INFINITY : 512 * 1024 * 1024}
     let cursor = 0, cut = Promise.resolve()
     // At most two repositories read concurrently. Serialize Git cuts, whose
     // private indexes share a task lock, while the other readers keep working.
@@ -119,7 +119,7 @@ export class CollaborationRuntime {
     if (prior) this.discardPrefetch(prior.taskId)
     const pending: BaselinePrefetch = { taskId: payload.task_id, context, work: Promise.resolve(), done: false, cancelled: false }
     this.prefetched = pending
-    pending.work = this.preparePreview(repositories, payload.task_id, pending).catch(() => this.discardPrefetch(payload.task_id)).finally(() => {
+    pending.work = this.preparePreview(repositories, payload.task_id, pending, payload.large_manifest === true).catch(() => this.discardPrefetch(payload.task_id)).finally(() => {
       pending.done = true
       if (pending.cancelled) {
         this.index.clearPrefetch(payload.task_id)
@@ -151,7 +151,7 @@ export class CollaborationRuntime {
           warmed = pending.taskId === payload.task_id && pending.context === prefetchContext(repositories) && !pending.cancelled
           if (!warmed) this.discardPrefetch(pending.taskId)
         }
-        if (!warmed) await this.preparePreview(repositories, payload.task_id)
+        if (!warmed) await this.preparePreview(repositories, payload.task_id, undefined, payload.large_manifest === true)
         await this.index.flush(payload.task_id)
         let candidate: SyncBinding | undefined
         const result = this.execute(kind, payload, repositories, binding => { candidate = binding })
@@ -294,8 +294,9 @@ export class CollaborationRuntime {
         && input.base_commit_sha === repo.base_commit_sha && input.rel_path === repo.rel_path && input.branch_name === repo.branch_name))) fail('COLLABORATION_BINDING_CONFLICT')
       this.requireUnoccupied(payload.task_id, previous.repositories)
       // The Git cut validates each repository before the binding is reactivated.
-      const local = this.scan(this.load(payload.task_id, true))
+      const local = this.scan({ ...this.load(payload.task_id, true), large_manifest: payload.large_manifest === true })
       previous.released = false; previous.suspended = false; previous.binding_id = payload.binding_id
+      previous.large_manifest = payload.large_manifest === true
       this.save(previous)
       return this.status(previous, local)
     }
@@ -304,7 +305,7 @@ export class CollaborationRuntime {
     if (previous && (previous.target || previous.conflicts.length || Object.keys(previous.applied).length)) fail('COLLABORATION_DELIVERY_REQUIRED')
     if (previous && !previous.released && previous.binding_id !== payload.binding_id && payload.previous_binding_id !== previous.binding_id) fail('COLLABORATION_BINDING_CONFLICT')
     const binding: SyncBinding = { task_id: payload.task_id, binding_id: payload.binding_id, directory_mode: 'MAPPED',
-      task_root: path.join(this.state, 'mapped-tasks', payload.task_id), repositories,
+      task_root: path.join(this.state, 'mapped-tasks', payload.task_id), repositories, large_manifest: payload.large_manifest === true,
       expected_repository_ids: repositories.map(repo => repo.task_repository_id), baseline: null, target: null,
       conflicts: [], conflict_set_id: null, applied: {}, errors: [],
       metadata: { protocol_version: 2, task_id: payload.task_id, snapshot_id: '', workspace_revision: payload.workspace_revision ?? 0,
@@ -369,7 +370,7 @@ export class CollaborationRuntime {
   // Git's private index reads changed contents; a full raw audit is opt-in only.
   private scan(binding: SyncBinding, verify = true, verifyRaw = false): SyncManifest {
     const repositories = binding.repositories.map(repo => structuredClone(this.index.scan(repo, this.objects, verify, verifyRaw, binding)))
-    if (repositories.reduce((total, repo) => total + repo.files.reduce((sum, file) => sum + file.size, 0), 0) > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
+    if (!binding.large_manifest && repositories.reduce((total, repo) => total + repo.files.reduce((sum, file) => sum + file.size, 0), 0) > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
     if (process.platform === 'win32') {
       const received = this.received(binding)
       for (const repo of repositories) {
@@ -471,7 +472,7 @@ export class CollaborationRuntime {
         if (files.has(key) || !['100644', '100755', '120000'].includes(file.mode)) fail('INVALID_COLLABORATION_FILE')
         files.add(key)
         totalBytes += file.size
-        if (totalBytes > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
+        if (!binding.large_manifest && totalBytes > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
       }
       for (const name of files) {
         const parts = name.split('/')

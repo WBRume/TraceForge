@@ -221,3 +221,44 @@ async def test_file_restore_failure_then_same_operation_retry_finishes(undo_db, 
     assert duplicate == result
     assert provider.await_count == 2
     assert restore.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_managed_undo_restores_before_provider_and_fences_ambiguous_revert(undo_db, monkeypatch):
+    db, task, _job, turn = undo_db
+    task.task_meta_json = {
+        "workspace_host": {"path_style": "posix", "node_id": "node", "data_root": "/data", "strategy": "worktree"}
+    }
+    turn.checkpoint_path = "/data/snapshots/workspace/task/turn-1"
+    db.commit()
+
+    @asynccontextmanager
+    async def lock(*args, **kwargs):
+        yield
+
+    monkeypatch.setattr(service, "get_lock_provider", AsyncMock(return_value=SimpleNamespace(backend_name="redis")))
+    monkeypatch.setattr(service, "lock_task", lock)
+    monkeypatch.setattr(service, "_stop_engine_and_wait", AsyncMock(return_value=True))
+    monkeypatch.setattr(service.skill_runtime_trace_service, "wait_for_pending_writes", AsyncMock())
+    node = AsyncMock(side_effect=[True, None])
+    monkeypatch.setattr(service, "run_git_job", node)
+    provider = AsyncMock(side_effect=[TimeoutError("revert acknowledgement lost"), None])
+    monkeypatch.setattr(service, "_restore_provider_for_suffix", provider)
+    monkeypatch.setattr(service.manager, "send_message_to_room", AsyncMock())
+    kwargs = {
+        "task_id": task.id,
+        "message_id": "message-1",
+        "actor_user_id": "user-1",
+        "operation_id": "hosted",
+        "defer_finalization": True,
+    }
+    with pytest.raises(service.TaskSessionUndoError, match="撤回尚未完成"):
+        await service.undo_task_message(db, **kwargs)
+    operation = db.query(TaskSessionOperation).one()
+    assert operation.phase == "REVERTING_PROVIDER"
+    assert "\\" not in operation.current_state_backup_path
+    assert [call.kwargs["action"] for call in node.await_args_list] == ["exists", "restore"]
+
+    assert (await service.undo_task_message(db, **kwargs))["status"] == "REVERTED"
+    assert node.await_count == 2
+    assert provider.await_args_list[1].kwargs["recovering"] is True

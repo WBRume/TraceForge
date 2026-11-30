@@ -76,7 +76,7 @@ def check_volume(layout: Layout) -> None:
     with tempfile.TemporaryFile(dir=layout.root / "templates") as original:
         original.write(b"TraceForge FICLONE" * 512)
         original.flush()
-        for name in ("repos", "templates", "tasks", "snapshots", "trash"):
+        for name in ("repos", "templates", "tasks", "snapshots", "assets", "previews", "trash"):
             target = layout.root / name
             if _mount(target) != (mount_id, "xfs"):
                 raise ValueError(f"xfs_reflink 目录必须在同一 XFS 挂载点：{target}")
@@ -101,7 +101,7 @@ def clone_tree(source: Path, target: Path) -> None:
         raise GitWorktreeError(f"XFS Reflink 失败：{result.stderr.strip()[-600:]}")
 
 
-def _stamp_index(source: Path, target: Path, checkout: Path, algorithm: str) -> None:
+def _stamp_index(source: Path, target: Path, checkout: Path, algorithm: str, *, skip: set[str] | None = None) -> None:
     """Install a private index with this clone's stat data, without hashing its files.
 
     The pool writes a standard v2 index. Preserve flags, modes and object IDs,
@@ -117,6 +117,10 @@ def _stamp_index(source: Path, target: Path, checkout: Path, algorithm: str) -> 
         start = offset + 40 + digest_size + 2
         end = index.index(0, start)
         name = os.fsdecode(bytes(index[start:end]))
+        following = offset + ((end - offset + 1 + 7) // 8) * 8
+        if skip and name in skip:
+            offset = following
+            continue
         path = checkout / name
         if not path.is_relative_to(checkout) or ".." in path.parts:
             raise GitWorktreeError("Reflink 模板索引路径无效。")
@@ -129,7 +133,7 @@ def _stamp_index(source: Path, target: Path, checkout: Path, algorithm: str) -> 
         )
         struct.pack_into(">6I", index, offset, *(value & 0xFFFFFFFF for value in values))
         struct.pack_into(">3I", index, offset + 28, info.st_uid, info.st_gid, info.st_size & 0xFFFFFFFF)
-        offset += ((end - offset + 1 + 7) // 8) * 8
+        offset = following
     index = index[:offset]
     index.extend(hashlib.new(algorithm, index).digest())
     lock = target.with_name(target.name + ".lock")
@@ -205,9 +209,8 @@ class TemplatePool:
             donors = self._ready(pool)
             if historical:
                 latest = max(donors, key=lambda item: (item / "meta.json").stat().st_mtime_ns, default=None)
-                if latest is None:
-                    raise GitWorktreeError("Reflink 模板池为空，请准备当前分支后再恢复历史任务。")
-                target = latest
+                if latest is not None:
+                    target = latest
             if not (target / ".ready").exists():
                 if target.exists():
                     shutil.rmtree(target)

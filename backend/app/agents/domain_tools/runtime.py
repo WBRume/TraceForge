@@ -94,6 +94,7 @@ class DomainToolRun(Generic[T]):
         self._lock = asyncio.Lock()
         self._closed = False
         self.project_path: str = ""
+        self.managed_tools: dict | None = None
         self._calls: dict[str, tuple[str, AgentToolResult]] = {}
 
     def failure_reply(self, code, category, action, call_id, *, issues=None, message=None):

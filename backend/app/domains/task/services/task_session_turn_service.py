@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -29,6 +28,7 @@ from app.domains.task.services.task_session_helpers import (
     _repo_rel_paths,
     _secret_fingerprint,
 )
+from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="task_session")
 
@@ -351,7 +351,11 @@ def _persist_chat_turn_sync(
         provider_session_id=provider_session_id,
         provider_message_ids_json=None,
         checkpoint_path=checkpoint_root,
-        worktree_snapshot_path=os.path.join(checkpoint_root, "worktree.json") if checkpoint_root else None,
+        worktree_snapshot_path=workspace_host.checkpoint_child(
+            workspace_host.task_profile(task), checkpoint_root, "worktree.json"
+        )
+        if checkpoint_root
+        else None,
         status=TaskSessionTurnStatus.ACTIVE,
     )
     db.add(turn)

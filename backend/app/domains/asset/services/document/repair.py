@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 from sqlalchemy.orm import Session
 
 from app.domains.asset.models.asset import SddAsset, SddAssetVersion
@@ -44,11 +42,13 @@ def repair_docx_version_if_needed(db: Session, asset: SddAsset, version: SddAsse
     )
 
     original_path = (version.original_path or "").strip()
-    if not original_path or not os.path.isfile(original_path):
+    if not original_path:
         return False
 
+    from . import storage
+
     try:
-        with open(original_path, "rb") as f:
+        with storage.open_original(original_path) as f:
             raw = f.read()
     except Exception:
         return False
@@ -60,7 +60,7 @@ def repair_docx_version_if_needed(db: Session, asset: SddAsset, version: SddAsse
 
     if not original_docx_valid:
         rebuilt = build_docx_bytes(blocks, markdown)
-        if rebuilt:
+        if rebuilt and not original_path.startswith(storage.MANAGED_PREFIX):
             try:
                 with open(original_path, "wb") as f:
                     f.write(rebuilt)

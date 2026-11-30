@@ -211,6 +211,7 @@ def prepare(db, task, actor_id):
                 "id": row.id,
                 "name": row.repo_slug,
                 "branch": row.branch_name,
+                "ref_type": getattr(row, "ref_type", None) or "BRANCH",
                 "url": row.repo_url,
                 "rel_path": row.rel_path,
                 "baseline": storage.baseline(task, row),

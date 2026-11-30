@@ -91,6 +91,7 @@ def _begin(db, ws_id, task_id, actor_id, operation_id, request, identity=None):
                 "rel_path": row.rel_path,
                 "url": row.repo_url,
                 "branch": row.branch_name,
+                "ref_type": getattr(row, "ref_type", None) or "BRANCH",
             }
             for row in rows
         ],

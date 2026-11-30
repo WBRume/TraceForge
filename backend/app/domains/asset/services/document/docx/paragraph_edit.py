@@ -16,6 +16,7 @@ from lxml import etree
 from app.domains.asset.services.document.docx.paragraphs import PARAGRAPH_RUN_CONTAINERS
 from app.domains.asset.services.document.docx.runs import run_child_text
 from app.domains.asset.services.document.docx.xml_utils import DOCX_NS_MAP, local_name, xml_attr
+from app.domains.asset.services.document.storage import local_original
 
 DOCUMENT_PART = "word/document.xml"
 STYLES_PART = "word/styles.xml"
@@ -263,7 +264,7 @@ def edit_docx_ranges(
 ) -> tuple[bytes, list[int]]:
     output = io.BytesIO()
     try:
-        with zipfile.ZipFile(original_path) as source:
+        with local_original(original_path) as path, zipfile.ZipFile(path) as source:
             parser = etree.XMLParser(resolve_entities=False, no_network=True)
             root = etree.fromstring(source.read(DOCUMENT_PART), parser=parser)
             body = root.find("w:body", DOCX_NS_MAP)

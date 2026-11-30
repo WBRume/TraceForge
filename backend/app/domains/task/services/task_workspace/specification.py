@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.domains.asset.services import asset_discussion_service
 from app.domains.asset.services.document import versioning as document_versioning
+from app.domains.asset.services.document.storage import MANAGED_PREFIX
 from app.domains.task.models.task import SddTask
 
 SUPPORTED_SPEC_EXTS = {".docx", ".md", ".txt"}
@@ -48,7 +49,8 @@ def upload_task_spec(
         safe_name = os.path.basename(version.original_path)
         task.spec_doc_path = materialize_file(task, f".sdd/spec/{version.id}/{safe_name}", file_content)
     else:
-        task.spec_doc_path = os.path.abspath(version.original_path)
+        path = version.original_path
+        task.spec_doc_path = path if path.startswith(MANAGED_PREFIX) else os.path.abspath(path)
     asset_discussion_service.sync_docx_comments_to_threads(
         db,
         asset=asset,

@@ -55,6 +55,7 @@ class SddTaskRepository(Base):
     repo_name = Column(String(200), nullable=False)
     repo_slug = Column(String(120), nullable=False)
     branch_name = Column(String(255), nullable=False)
+    ref_type = Column(String(20), nullable=True)
     base_commit_sha = Column(String(64), nullable=True)
     rel_path = Column(String(200), nullable=False)
     state = Column(

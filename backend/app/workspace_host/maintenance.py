@@ -3,15 +3,24 @@
 import asyncio
 from datetime import datetime, timedelta
 
+from sqlalchemy import and_, or_
+from sqlalchemy.orm import selectinload
+
 from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn, run_file_job
 from app.domains.ai.models.ai_job import SddAiJob
 from app.domains.ai.services.jobs.store import blocking_attempt_predicate
+from app.domains.asset.models.asset import SddAssetVersion
 from app.domains.auth.models.user import Workspace
 from app.domains.task.models.chat_submission import TaskChatSubmission
-from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessionOperationStatus
+from app.domains.task.models.session_turn import (
+    TaskSessionOperation,
+    TaskSessionOperationStatus,
+    TaskSessionTurn,
+    TaskSessionTurnStatus,
+)
 from app.domains.task.models.task import SddTask, TaskStatus
 from app.domains.task.services.repository_updates.storage import BLOCKED
 from app.domains.workspace_collaboration.models import CollaborationState
@@ -68,16 +77,35 @@ def _eligible(db, task_id: str):
         return None
     if db.query(TaskChatSubmission.id).filter_by(active_task_id=task_id).first():
         return None
-    if (
-        db.query(TaskSessionOperation.id)
-        .filter_by(task_id=task_id, status=TaskSessionOperationStatus.REVERTING)
-        .first()
-    ):
+    operations = db.query(TaskSessionOperation).filter_by(task_id=task_id)
+    if operations.filter(
+        TaskSessionOperation.status.in_([TaskSessionOperationStatus.REVERTING, TaskSessionOperationStatus.FAILED])
+    ).first():
         return None
     keep = [metadata.get(key) for key in ("initial_workspace_checkpoint", "workspace_snapshot_checkpoint")]
     keep.extend(item["checkpoint"] for item in metadata.get("repository_update_history", []) if item.get("checkpoint"))
+    keep.extend(_undo_checkpoints(db, task, metadata, operations))
     update_id = (metadata.get("repository_update") or {}).get("id")
     return profile, task.workspace_id, finished, [path for path in keep if path], update_id
+
+
+def _undo_checkpoints(db, task, metadata, operations) -> list[str]:
+    finalizing = operations.filter(TaskSessionOperation.finalize_after.isnot(None))
+    turns = db.query(TaskSessionTurn.checkpoint_path).filter(
+        TaskSessionTurn.task_id == task.id,
+        TaskSessionTurn.checkpoint_path.isnot(None),
+        or_(
+            and_(
+                TaskSessionTurn.status == TaskSessionTurnStatus.ACTIVE,
+                TaskSessionTurn.session_generation == task.session_generation,
+                TaskSessionTurn.session_revision > int(metadata.get("repository_update_revision", -1)),
+            ),
+            TaskSessionTurn.status == TaskSessionTurnStatus.REVERTING,
+            TaskSessionTurn.operation_id.in_(finalizing.with_entities(TaskSessionOperation.operation_id)),
+        ),
+    )
+    backups = finalizing.with_entities(TaskSessionOperation.current_state_backup_path)
+    return [path for (path,) in turns.union_all(backups) if path]
 
 
 async def _maintain(task_id: str) -> None:
@@ -114,13 +142,39 @@ async def _maintain(task_id: str) -> None:
 
 async def run_worker() -> None:
     cursor = ""
+    next_references = datetime.min
     while True:
         try:
             task_ids = await run_db_txn(lambda db, after=cursor: _batch(db, after))
             for task_id in task_ids:
                 await _maintain(task_id)
             cursor = task_ids[-1] if len(task_ids) == 20 else ""
-            await run_file_job(client.call, "node.collect")
+            if next_references <= datetime.utcnow():
+                urls, assets = await run_db_txn(_node_references)
+                await run_file_job(client.call, "node.collect", bound_urls=urls, asset_refs=assets)
+                next_references = datetime.utcnow() + timedelta(hours=1)
+            else:
+                await run_file_job(client.call, "node.collect")
         except Exception:
             logger.exception("Workspace maintenance scan failed")
         await asyncio.sleep(settings.WORKSPACE_MAINTENANCE_INTERVAL_SECONDS)
+
+
+def _node_references(db) -> tuple[list[str], list[str]]:
+    workspaces = (
+        db.query(Workspace)
+        .options(selectinload(Workspace.repositories))
+        .filter(
+            Workspace.workspace_host["node_id"].as_string() == settings.WORKSPACE_NODE_ID,
+            Workspace.workspace_host["strategy"].as_string() == settings.WORKSPACE_STORAGE_STRATEGY,
+        )
+    )
+    urls = {
+        url
+        for workspace in workspaces
+        for url in [workspace.git_repo_url, *(row.repo_url for row in workspace.repositories)]
+        if url
+    }
+    prefix = f"workspace-asset://{settings.WORKSPACE_NODE_ID}/"
+    assets = db.query(SddAssetVersion.original_path).filter(SddAssetVersion.original_path.startswith(prefix))
+    return sorted(urls), [path for (path,) in assets]

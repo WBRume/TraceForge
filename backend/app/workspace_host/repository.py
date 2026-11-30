@@ -4,12 +4,15 @@ import hashlib
 import os
 import posixpath
 import re
+from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from app.config import settings
+from app.core.filesystem import remove_owned_directory
 from app.core.subprocess_runner import ProcessTimeoutError, run_git
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
@@ -17,6 +20,8 @@ from .layout import Layout
 
 LFS_ERROR = "当前创建工作区暂不支持包含 Git LFS 的仓库，请移除 LFS 依赖或改用非 LFS 仓库"
 SUBMODULE_ERROR = "当前创建工作区暂不支持包含 Git 子模块的仓库，请移除子模块或改用不含子模块的仓库"
+_blob_flags: OrderedDict[bytes, tuple[bool, bool]] = OrderedDict()
+_blob_flags_lock = Lock()
 
 
 def git_result(root: Path | str, *args: str, data: bytes | None = None, env=None):
@@ -82,7 +87,19 @@ def validate_commit(root: str, sha: str, *, guard_links: bool = False) -> None:
         if basename == b".gitattributes" or (size.isdigit() and int(size) <= 1024):
             candidates[oid] = candidates.get(oid, False) or basename == b".gitattributes"
 
-    objects = list(candidates)
+    _validate_blobs(root, candidates)
+
+
+def _validate_blobs(root: str, candidates: dict[bytes, bool]) -> None:
+    pending = []
+    with _blob_flags_lock:
+        for oid, attributes in candidates.items():
+            if oid not in _blob_flags:
+                pending.append(oid)
+            else:
+                _reject_blob(_blob_flags[oid], attributes)
+                _blob_flags.move_to_end(oid)
+    objects = pending
     for offset in range(0, len(objects), 256):
         query = b"\n".join(objects[offset : offset + 256]) + b"\n"
         output = git_bytes(root, "cat-file", "--batch", data=query)
@@ -95,15 +112,27 @@ def validate_commit(root: str, sha: str, *, guard_links: bool = False) -> None:
             next_start = end + 1 + int(size)
             content = output[end + 1 : next_start]
             start = next_start + 1
-            if content.startswith(
-                (b"version https://git-lfs.github.com/spec/v1", b"version https://hawser.github.com/spec/v1")
-            ):
-                raise GitWorktreeError(LFS_ERROR, status_code=422)
-            if candidates[oid] and any(
-                not line.lstrip().startswith(b"#") and b"filter=lfs" in line.split()[1:]
-                for line in content.splitlines()
-            ):
-                raise GitWorktreeError(LFS_ERROR, status_code=422)
+            flags = (
+                content.startswith(
+                    (b"version https://git-lfs.github.com/spec/v1", b"version https://hawser.github.com/spec/v1")
+                ),
+                any(
+                    not line.lstrip().startswith(b"#") and b"filter=lfs" in line.split()[1:]
+                    for line in content.splitlines()
+                ),
+            )
+            with _blob_flags_lock:
+                _blob_flags[oid] = flags
+                _blob_flags.move_to_end(oid)
+                if len(_blob_flags) > 65536:
+                    _blob_flags.popitem(last=False)
+            _reject_blob(flags, candidates[oid])
+
+
+def _reject_blob(flags: tuple[bool, bool], attributes: bool) -> None:
+    pointer, filter_lfs = flags
+    if pointer or (attributes and filter_lfs):
+        raise GitWorktreeError(LFS_ERROR, status_code=422)
 
 
 def allowed_url(layout: Layout, value: str) -> str:
@@ -150,9 +179,7 @@ def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
             temporary.rename(path)
         finally:
             if temporary.exists():
-                import shutil
-
-                shutil.rmtree(temporary)
+                remove_owned_directory(temporary)
     origin = git(path, "config", "--local", "--get", "remote.origin.url")
     if repo_key(origin) != repo_key(url):
         raise GitWorktreeError("工作区仓库的远端地址与绑定不一致。")

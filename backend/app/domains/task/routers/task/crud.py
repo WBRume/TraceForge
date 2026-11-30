@@ -281,13 +281,17 @@ def get_task_repositories(
     task_id: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    include_checkout: bool = True,
 ):
     verify_workspace_access(ws_id, current_user.id, db)
     task = get_task_or_404(db, task_id, ws_id)
     repos = task_task_workspace_repositories.get_task_repositories(db, task.id)
     return {
         "task_id": task.id,
-        "primary_cli_dir": task_task_workspace_repositories.resolve_task_cli_dir(db, task),
+        "primary_cli_dir": task_task_workspace_repositories.resolve_task_cli_dir(db, task)
+        if include_checkout
+        else None,
+        "execution_location": getattr(task, "execution_location", "SERVER"),
         "items": [task_task_workspace_repositories.serialize_task_repository(repo) for repo in repos],
         "total": len(repos),
     }

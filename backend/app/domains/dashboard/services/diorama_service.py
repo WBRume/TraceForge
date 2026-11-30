@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from app.domains.dashboard.schemas.diorama import (
     DioramaTimelineDay,
 )
 from app.domains.dashboard.services.diorama_repository import (
+    GitRevision,
     ParsedCommit,
     RepositorySnapshot,
     ScannedFile,
@@ -48,6 +49,7 @@ from app.domains.workflow.models.task_change import (
 )
 from app.domains.workspace.models.workspace_repository import SddWorkspaceRepository
 from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
+from app.workspace_host import client as workspace_host
 
 _REPO_COLORS = ("#0284c7", "#0ea5e9", "#6366f1", "#0d9488", "#2563eb", "#0891b2")
 _MEMBER_COLORS = ("#0284c7", "#059669", "#d97706", "#7c3aed", "#0891b2", "#e11d48")
@@ -69,6 +71,8 @@ class _RepoDescriptor:
     base_dir: str | None
     repo_url: str
     color: str
+    ref_type: str = "BRANCH"
+    pinned: str | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +221,8 @@ def _discover_workspace_repos(db: Session, workspace: Workspace) -> tuple[list[_
                     base_dir=row.base_dir,
                     repo_url=row.repo_url or "",
                     color=_REPO_COLORS[idx % len(_REPO_COLORS)],
+                    ref_type=row.ref_type or "BRANCH",
+                    pinned=row.base_commit_sha,
                 )
                 for idx, row in enumerate(rows)
             ],
@@ -226,7 +232,8 @@ def _discover_workspace_repos(db: Session, workspace: Workspace) -> tuple[list[_
     raw_path = str(workspace.project_path or "").strip()
     git_url = str(workspace.git_repo_url or "").strip()
     if raw_path:
-        p = Path(raw_path)
+        profile = workspace.workspace_host
+        p = workspace_host.path_type(profile)(raw_path) if profile else Path(raw_path)
         name = p.name or workspace.name
         return (
             [
@@ -236,7 +243,7 @@ def _discover_workspace_repos(db: Session, workspace: Workspace) -> tuple[list[_
                     name=name,
                     slug=name.lower().replace(" ", "-"),
                     branch="",
-                    state="READY" if p.is_dir() else "PENDING",
+                    state="READY" if profile or p.is_dir() else "PENDING",
                     base_dir=raw_path,
                     repo_url=git_url,
                     color=_REPO_COLORS[0],
@@ -611,6 +618,44 @@ def _build_period(
     )
 
 
+def _hosted_repository_scans(workspace, descriptors, since, refresh):
+    scans, updated = {}, []
+    since -= since % 3600
+    for descriptor in descriptors:
+        if not descriptor.repo_url:
+            updated.append(descriptor)
+            continue
+        try:
+            result = workspace_host.call(
+                "workspace.scan_repository",
+                profile=workspace.workspace_host,
+                workspace_path=workspace.project_path,
+                repository={
+                    "relative": "." if descriptor.id.startswith("ws-legacy-") else descriptor.slug,
+                    "url": descriptor.repo_url,
+                    "ref": descriptor.branch,
+                    "ref_type": descriptor.ref_type,
+                },
+                since=since,
+                pinned=descriptor.pinned if not refresh else None,
+            )
+        except ValueError:
+            updated.append(replace(descriptor, state="FAILED"))
+            continue
+        history = result.get("commits")
+        scans[descriptor.id] = RepositorySnapshot(
+            GitRevision(result["commit"]),
+            [ScannedFile(**item) for item in result["files"]],
+            True,
+            [ParsedCommit(**item) for item in history] if history is not None else None,
+            since,
+            time.monotonic(),
+            time.monotonic(),
+        )
+        updated.append(replace(descriptor, state="READY"))
+    return updated, scans
+
+
 def get_repo_diorama(
     db: Session,
     workspace_id: str,
@@ -626,14 +671,18 @@ def get_repo_diorama(
         return DashboardDioramaResponse(workspace_id=workspace_id, workspace_name="", days=days, generated_at=now)
 
     descriptors, has_bound_repos = _discover_workspace_repos(db, workspace)
-    repo_paths = {desc.id: Path(desc.base_dir) for desc in descriptors if desc.base_dir}
-    scans = read_repositories(
-        workspace_id,
-        [path for path in repo_paths.values() if path.is_dir()],
-        since=int((now - timedelta(days=max(days, _DASHBOARD_WINDOWS[-1]))).timestamp()),
-        refresh_started_at=refresh_started_at,
-    )
-    snapshots = {repo_id: scans[path] for repo_id, path in repo_paths.items() if path in scans}
+    since = int((now - timedelta(days=max(days, _DASHBOARD_WINDOWS[-1]))).timestamp())
+    if workspace.workspace_host:
+        descriptors, snapshots = _hosted_repository_scans(workspace, descriptors, since, refresh)
+    else:
+        repo_paths = {desc.id: Path(desc.base_dir) for desc in descriptors if desc.base_dir}
+        scans = read_repositories(
+            workspace_id,
+            [path for path in repo_paths.values() if path.is_dir()],
+            since=since,
+            refresh_started_at=refresh_started_at,
+        )
+        snapshots = {repo_id: scans[path] for repo_id, path in repo_paths.items() if path in scans}
     has_legacy_code = any(snapshot.files for snapshot in snapshots.values())
     has_repositories = has_bound_repos or has_legacy_code
     if not has_repositories:

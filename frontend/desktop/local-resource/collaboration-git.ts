@@ -76,7 +76,7 @@ export function captureAllowlist(repo: LocalRepository, paths?: string[], known?
   return { names: existing, modes: listed.modes, stats }
 }
 
-export function captureCollaborationGit(repo: LocalRepository, objects: SyncObjects, task: { task_id: string; task_root: string }, verifyRaw = false,
+export function captureCollaborationGit(repo: LocalRepository, objects: SyncObjects, task: { task_id: string; task_root: string; large_manifest?: boolean }, verifyRaw = false,
   changedPaths?: ReadonlySet<string>, previous?: { snapshot: SyncRepository; part: Part }, prepared?: PreparedCapture) {
   const mapped = repo.directory_mode === 'MAPPED'
   const started = performance.now(), owner = snapshotOwner(objects.state, task.task_id + (mapped ? '-mapped' : ''), task.task_root)
@@ -102,7 +102,7 @@ export function captureCollaborationGit(repo: LocalRepository, objects: SyncObje
       { modes: first.modes, stats: first.stats, prepared: prepared?.stream, rejectLinks: true, forceContent: forced, changedPaths,
         onBlobs: blobs => { imported = objects.git.rememberCaptured(blobs) } })
     const entries = treeEntries(part.git_dir, part.tree, scope)
-    if (entries.length > 100_000 || entries.reduce((total, entry) => total + entry.size, 0) > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
+    if (entries.length > 100_000 || !task.large_manifest && entries.reduce((total, entry) => total + entry.size, 0) > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
     shadowGit(part.git_dir, ['update-ref', '--stdin'], Buffer.from(
       `update ${part.ref} ${part.tree}\nupdate refs/traceforge/collaboration/trees/${part.tree} ${part.tree}\n`))
     objects.git.preferStore(part.git_dir)
@@ -114,7 +114,7 @@ export function captureCollaborationGit(repo: LocalRepository, objects: SyncObje
     for (const file of registered.files as SyncFile[]) files.set(file.path, file)
     const folded = new Set<string>()
     for (const name of files.keys()) { const key = name.toLowerCase(); if (folded.has(key)) fail('COLLABORATION_CASE_COLLISION'); folded.add(key) }
-    if (files.size > 100_000 || [...files.values()].reduce((sum, file) => sum + file.size, 0) > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
+    if (files.size > 100_000 || !task.large_manifest && [...files.values()].reduce((sum, file) => sum + file.size, 0) > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
     const snapshot: SyncRepository = { task_repository_id, repository_id, repo_url, repo_slug, rel_path, branch_name, base_commit_sha, files: [...files.values()] }
     const metrics: GitScanMetrics = { kind: previous ? 'git-delta' : forced ? 'git-forced' : 'git', paths_checked: first.names.length, full_inventory: !previous, files_read: registered.new_blobs, bytes_read: registered.new_blob_bytes,
       files_reused: entries.length - registered.new_blobs, cas_bytes_read: 0, new_blobs: registered.new_blobs,

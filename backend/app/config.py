@@ -264,6 +264,7 @@ class Settings(BaseSettings):
     WORKSPACE_AGENT_URL: str = ""
     WORKSPACE_AGENT_TOKEN: SecretStr = SecretStr("")
     WORKSPACE_AGENT_TIMEOUT_SECONDS: float = Field(default=300, gt=0)
+    WORKSPACE_AGENT_TOOL_URL: str = ""
     WORKSPACE_AGENT_RECEIPT_TTL_HOURS: float = Field(default=168, gt=0)
     WORKSPACE_TEMPLATE_LIMIT: int = Field(default=6, ge=1, le=32)
     WORKSPACE_HIBERNATE_ENABLED: bool = False
@@ -271,6 +272,8 @@ class Settings(BaseSettings):
     WORKSPACE_MAINTENANCE_INTERVAL_SECONDS: float = Field(default=60, gt=0)
     WORKSPACE_TRASH_TTL_HOURS: float = Field(default=168, gt=0)
     WORKSPACE_UNDO_TTL_HOURS: float = Field(default=168, gt=0)
+    WORKSPACE_UPDATE_CANDIDATE_TTL_HOURS: float = Field(default=24, gt=0)
+    WORKSPACE_UNUSED_REPO_TTL_HOURS: float = Field(default=168, gt=0)
 
     # ── Task document scanning ──
     # 任务执行时注入上下文的项目规则/文档路径，逗号分隔；目录会递归扫描 .md/.markdown

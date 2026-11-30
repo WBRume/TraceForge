@@ -9,6 +9,7 @@ import EvidenceMountDialog from './EvidenceMountDialog.vue'
 import EvidenceDetailDialog from './EvidenceDetailDialog.vue'
 import { useTaskDetailAssets } from '@/composables/useTaskDetailAssets'
 import type { EvidenceLight, EvidenceMutationPayload } from '@/types/workspaceAssets'
+import api from '@/utils/api'
 
 const props = defineProps<{
   evidence: EvidenceLight[]
@@ -29,20 +30,32 @@ const { t } = useI18n()
 const taskAssets = useTaskDetailAssets()
 
 const mountDialogVisible = ref(false)
+const repositoryOptions = ref<Array<{ value: string; label: string }>>([])
 const detailVisible = ref(false)
 const detailEvidenceId = ref<string | null>(null)
 
-const isRunning = computed(() => {
-  const s = (props.taskStatus || '').toUpperCase()
-  return Boolean(s && s !== 'DONE' && s !== 'FAILED')
-})
-
-const isDone = computed(() => (props.taskStatus || '').toUpperCase() === 'DONE')
-const isFailed = computed(() => (props.taskStatus || '').toUpperCase() === 'FAILED')
+const phase = computed(() => (props.taskStatus || '').toUpperCase())
+const isDone = computed(() => ['DONE', 'COMPLETED'].includes(phase.value))
+const isFailed = computed(() => phase.value === 'FAILED')
+const isRunning = computed(() => Boolean(phase.value && !isDone.value && !isFailed.value))
 
 const canMount = computed(() => isDone.value || isFailed.value)
 
-function openMountDialog() {
+async function openMountDialog() {
+  repositoryOptions.value = []
+  if (isDone.value) {
+    try {
+      const { data } = await api.get<{
+        execution_location: string
+        items: Array<{ repo_slug: string; repo_name: string }>
+      }>(`/workspaces/${props.workspaceId}/tasks/${props.taskId}/repositories`, { params: { include_checkout: false } })
+      if (data.execution_location !== 'LOCAL') {
+        repositoryOptions.value = data.items.map(repo => ({ value: repo.repo_slug, label: repo.repo_name || repo.repo_slug }))
+      }
+    } catch {
+      return
+    }
+  }
   mountDialogVisible.value = true
 }
 
@@ -113,6 +126,7 @@ function handleSizeChange(newSize: number) {
       :show="mountDialogVisible"
       :task-status="taskStatus || ''"
       :saving="taskAssets.saving.value"
+      :repositories="repositoryOptions"
       @close="mountDialogVisible = false"
       @submit="handleMountSubmit"
     />

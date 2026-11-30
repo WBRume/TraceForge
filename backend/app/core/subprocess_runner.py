@@ -123,6 +123,7 @@ def run_process(
     decode_text: bool = True,
     input_data: str | bytes | None = None,
     stdin_file: BinaryIO | None = None,
+    stdout_file: BinaryIO | None = None,
 ) -> subprocess.CompletedProcess:
     """执行子进程（独立进程组 + 硬超时 + 超时整组回收）。
 
@@ -136,7 +137,7 @@ def run_process(
 
     popen_kwargs: dict = {
         "cwd": cwd,
-        "stdout": subprocess.PIPE,
+        "stdout": stdout_file if stdout_file is not None else subprocess.PIPE,
         "stderr": subprocess.PIPE,
     }
     if input_data is not None:
@@ -181,6 +182,7 @@ def run_git(
     decode_text: bool = True,
     input_data: str | bytes | None = None,
     stdin_file: BinaryIO | None = None,
+    stdout_file: BinaryIO | None = None,
 ) -> subprocess.CompletedProcess:
     """执行 git 命令：防挂 env + 独立进程组 + 硬超时（详见 run_process）。"""
     command = ["git", *args]
@@ -192,6 +194,7 @@ def run_git(
         decode_text=decode_text,
         input_data=input_data,
         stdin_file=stdin_file,
+        stdout_file=stdout_file,
     )
 
 

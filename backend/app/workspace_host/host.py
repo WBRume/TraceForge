@@ -1,19 +1,23 @@
 """In-process workspace host used by both deployment transports."""
 
+import hashlib
 import os
+import re
 import shutil
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from app.config import settings
+from app.core.filesystem import remove_owned_directory
 from app.domains.task.services.git_worktree_service import GitWorktreeError, task_branch_name
 
 from . import cold
 from .layout import Layout, inside, read_json, segment, write_json
-from .repository import allowed_url, ensure_repo, fetch_ref, git, git_result, revision, validate_commit
+from .repository import allowed_url, ensure_repo, fetch_ref, git, git_result, repo_key, revision, validate_commit
 from .storage import STRATEGIES
 
 
@@ -53,33 +57,124 @@ class WorkspaceHost:
         return workspace
 
     def _prepare(self, workspace: Path, spec: RepositorySpec, *, checkout: bool) -> dict:
-        url = allowed_url(self.layout, spec.url)
-        rel = "." if spec.relative == "." else segment(spec.relative)
-        base = self.storage.base(workspace, rel, url)
-        with self.layout.lock("repo", str(base)):
-            created = ensure_repo(url, base, bare=self.storage.bare)
-            ref, sha = fetch_ref(base, spec.ref, spec.ref_type)
-            validate_commit(str(base), sha, guard_links=True)
-            self.storage.prepare(base, sha, checkout=checkout, created=created)
-        return {"base": str(base), "relative": rel, "ref": ref, "sha": sha, "ref_type": spec.ref_type}
+        with self._prepare_group(workspace, [spec], checkout=checkout) as entries:
+            return entries[0]
+
+    @contextmanager
+    def _prepare_group(
+        self, workspace: Path, specs: list[RepositorySpec], *, checkout: bool, pins: dict[str, str] | None = None
+    ):
+        locations = []
+        for item in specs:
+            url = allowed_url(self.layout, item.url)
+            rel = "." if item.relative == "." else segment(item.relative)
+            locations.append((item, url, rel, self.storage.base(workspace, rel, url)))
+        bases = {base for _, _, _, base in locations}
+        relatives = {os.path.normcase(rel) for _, _, rel, _ in locations}
+        if len(bases) != len(specs):
+            raise GitWorktreeError("同一任务不能重复绑定同一个 Git 底库。", status_code=400)
+        if len(relatives) != len(specs) or ("." in relatives and len(relatives) > 1):
+            raise GitWorktreeError("任务仓库目录重叠。", status_code=400)
+        entries, owned = [], []
+        with ExitStack() as locks:
+            for base in sorted(bases):
+                locks.enter_context(self.layout.lock("repo", str(base)))
+            try:
+                for item, url, rel, base in locations:
+                    created = ensure_repo(url, base, bare=self.storage.bare)
+                    if created:
+                        owned.append(base)
+                    pinned = (pins or {}).get(rel)
+                    if (
+                        pinned
+                        and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", pinned)
+                        and git_result(base, "cat-file", "-e", pinned + "^{commit}").returncode == 0
+                    ):
+                        ref, sha = item.ref, revision(base, pinned)
+                    else:
+                        ref, sha = fetch_ref(base, item.ref, item.ref_type)
+                        if pinned:
+                            if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", pinned):
+                                raise GitWorktreeError("仓库固定提交无效。", status_code=422)
+                            sha = revision(base, pinned)
+                    validate_commit(str(base), sha, guard_links=True)
+                    self.storage.prepare(base, sha, checkout=checkout, created=created)
+                    entries.append(
+                        {
+                            "base": str(base),
+                            "relative": rel,
+                            "ref": ref,
+                            "sha": sha,
+                            "ref_type": item.ref_type,
+                            "created": created,
+                        }
+                    )
+                yield entries
+            except BaseException:
+                for base in reversed(owned):
+                    if base.exists():
+                        remove_owned_directory(self.layout.scoped(self.storage.repository_namespace, base))
+                raise
 
     def prepare_repository(self, workspace_path: str, repository: RepositorySpec) -> str:
         workspace = self.workspace(workspace_path)
         return self._prepare(workspace, repository, checkout=True)["sha"]
 
-    def create_workspace(self, workspace_path: str, url: str | None = None) -> None:
+    def _workspace_record(self, workspace: Path) -> Path:
+        root = inside(self.layout.root / "state", self.layout.root / "state" / "workspaces")
+        root.mkdir(exist_ok=True)
+        key = hashlib.sha256(os.fsencode(os.path.normcase(str(workspace)))).hexdigest()
+        return inside(root, root / f"{key}.json")
+
+    def prepare_workspace(
+        self, workspace_path: str, workspace_id: str, repositories: list[RepositorySpec]
+    ) -> list[dict]:
+        workspace = self.workspace(workspace_path)
+        record = self._workspace_record(workspace)
+        owner = segment(workspace_id)
+        requested = [item.model_dump() for item in repositories]
+        with self.layout.lock("workspace-path", os.path.normcase(str(workspace))):
+            previous = read_json(record)
+            if previous and previous["workspace_id"] != owner:
+                raise GitWorktreeError("工作区目录仍属于其他工作区。", status_code=409)
+            if previous and previous["sources"] == requested and workspace.is_dir():
+                return previous["entries"]
+            had_directory = workspace.exists()
+            try:
+                with self._prepare_group(workspace, repositories, checkout=True) as entries:
+                    workspace.mkdir(parents=True, exist_ok=True)
+                    write_json(record, {"workspace_id": owner, "sources": requested, "entries": entries})
+                    return entries
+            except BaseException:
+                if not had_directory and workspace.is_dir() and not any(workspace.iterdir()):
+                    workspace.rmdir()
+                raise
+
+    def create_workspace(self, workspace_path: str, url: str | None = None, workspace_id: str | None = None) -> None:
+        if workspace_id:
+            self.prepare_workspace(workspace_path, workspace_id, [RepositorySpec(url=url)] if url else [])
+            return
         workspace = self.workspace(workspace_path)
         if url:
             self._prepare(workspace, RepositorySpec(url=url), checkout=True)
         workspace.mkdir(parents=True, exist_ok=True)
 
-    def archive_workspace(self, workspace_path: str, workspace_id: str, *, restore: bool = False) -> None:
+    def archive_workspace(
+        self, workspace_path: str, workspace_id: str, *, restore: bool = False, legacy_owner: bool = False
+    ) -> None:
         workspace = self.workspace(workspace_path)
         trash = self.layout.scoped("trash", self.layout.root / "trash" / ("workspace-" + segment(workspace_id)))
-        source, destination = (trash, workspace) if restore else (workspace, trash)
-        if source.exists():
-            source.rename(destination)
-            os.utime(destination, None)
+        record = self._workspace_record(workspace)
+        with self.layout.lock("workspace-path", os.path.normcase(str(workspace))):
+            previous = read_json(record)
+            if (previous and previous["workspace_id"] != workspace_id) or (not previous and not legacy_owner):
+                return
+            source, destination = (trash, workspace) if restore else (workspace, trash)
+            if source.exists() and not destination.exists():
+                source.rename(destination)
+                os.utime(destination, None)
+            if not restore and not workspace.exists():
+                record.unlink(missing_ok=True)
 
     def _entries(self, task_id: str, state: dict):
         root = self.layout.task(task_id)
@@ -125,16 +220,19 @@ class WorkspaceHost:
         sources = [spec.model_dump() for spec in repositories]
         state = read_json(path)
         if state is None:
-            entries = [self._prepare(workspace, spec, checkout=False) for spec in repositories]
-            if len({entry["base"] for entry in entries}) != len(entries):
-                raise GitWorktreeError("同一任务不能重复绑定同一个 Git 底库。", status_code=400)
-            relatives = {entry["relative"] for entry in entries}
-            if len(relatives) != len(entries) or ("." in relatives and len(relatives) > 1):
-                raise GitWorktreeError("任务仓库目录重叠。", status_code=400)
-            state = {"workspace": str(workspace), "sources": sources, "entries": entries, "ready": False}
-            write_json(path, state)
+            with self._prepare_group(workspace, repositories, checkout=False) as entries:
+                state = {"workspace": str(workspace), "sources": sources, "entries": entries, "ready": False}
+                write_json(path, state)
+                try:
+                    return self._register_worktrees(task_id, state)
+                except BaseException:
+                    self._rollback_task_setup(task_id, state)
+                    raise
         if (state["workspace"], state["sources"]) != (str(workspace), sources):
             raise GitWorktreeError("任务已注册到不同的工作区仓库。")
+        return self._register_worktrees(task_id, state)
+
+    def _register_worktrees(self, task_id: str, state: dict) -> list[dict]:
         result = []
         from app.domains.task.services.task_repository_details import read_commit_info
 
@@ -149,6 +247,17 @@ class WorkspaceHost:
         state = self.require_state(task_id)
         if state["ready"]:
             return
+        try:
+            self._populate_task(task_id, state)
+            write_json(path, {**state, "ready": True, "raw_since_ns": time.time_ns()})
+        except BaseException:
+            self._rollback_task_setup(task_id, state)
+            for entry in state["entries"]:
+                if entry.get("created"):
+                    self._remove_unused_repo(Path(entry["base"]))
+            raise
+
+    def _populate_task(self, task_id: str, state: dict) -> None:
         self.layout.task(task_id).mkdir(exist_ok=True)
         for base, worktree, entry in self._entries(task_id, state):
             self._verify_control(base, worktree)
@@ -163,7 +272,40 @@ class WorkspaceHost:
                     else:
                         shutil.rmtree(child)
             self.storage.populate(base, worktree, entry["sha"])
-        write_json(path, {**state, "ready": True})
+
+    def _rollback_task_setup(self, task_id: str, state: dict) -> None:
+        for base, worktree, _ in self._entries(task_id, state):
+            if (worktree / ".git").is_file():
+                self._remove_worktree(base, worktree)
+            git(base, "update-ref", "-d", f"refs/heads/{task_branch_name(task_id)}")
+        root = self.layout.task(task_id)
+        if root.is_dir():
+            shutil.rmtree(root)
+        self.layout.task_state(task_id).unlink(missing_ok=True)
+
+    def _repo_referenced(self, base: Path) -> bool:
+        state = self.layout.root / "state"
+        records = [*state.glob("*.json"), *(state / "workspaces").glob("*.json"), *(state / "previews").glob("*.json")]
+        for path in records:
+            record = read_json(path, {})
+            if any(Path(entry["base"]) == base for entry in record.get("entries", [])):
+                return True
+        return any(
+            line.startswith("worktree ") for line in git(base, "worktree", "list", "--porcelain").splitlines()[1:]
+        )
+
+    def _remove_unused_repo(self, base: Path, *, cutoff: float | None = None) -> None:
+        scoped = self.layout.scoped(self.storage.repository_namespace, base)
+        with self.layout.lock("repo", str(scoped)):
+            if not scoped.is_dir() or (cutoff is not None and scoped.stat().st_mtime >= cutoff):
+                return
+            if not self._repo_referenced(scoped):
+                if self.pool:
+                    templates = inside(self.layout.root / "templates", self.layout.root / "templates" / scoped.stem)
+                    with self.layout.lock("template-pool", scoped.name):
+                        if templates.is_dir():
+                            shutil.rmtree(templates)
+                remove_owned_directory(scoped)
 
     def require_state(self, task_id: str) -> dict:
         state = read_json(self.layout.task_state(task_id))
@@ -177,10 +319,13 @@ class WorkspaceHost:
             git(base, "worktree", "remove", "--force", "--", str(worktree))
 
     def release(self, task_id: str) -> None:
+        from . import asset_files, candidates
+
         path = self.layout.task_state(task_id)
         state = read_json(path)
         if state is None:
             return
+        candidates.discard_task(self, task_id)
         for base, worktree, _ in self._entries(task_id, state):
             self._remove_worktree(base, worktree)
             git(base, "update-ref", "-d", f"refs/heads/{task_branch_name(task_id)}")
@@ -191,9 +336,27 @@ class WorkspaceHost:
             root.rename(trash)
             os.utime(trash, None)
         cold.extra_path(self.layout, task_id).unlink(missing_ok=True)
+        asset_files.archive(self, task_id)
         path.unlink(missing_ok=True)
 
     def hibernate(self, task_id: str, idle_seconds: float = 0) -> bool:
+        root = self.layout.root / "state" / "hibernate-retries"
+        root.mkdir(exist_ok=True)
+        retry = inside(root, root / f"{segment(task_id)}.json")
+        previous = read_json(retry, {})
+        if previous.get("at", 0) > time.time():
+            return False
+        try:
+            result = self._hibernate(task_id, idle_seconds)
+        except (GitWorktreeError, OSError):
+            count = min(6, previous.get("count", 0) + 1)
+            write_json(retry, {"count": count, "at": time.time() + 60 * 2**count})
+            raise
+        if result:
+            retry.unlink(missing_ok=True)
+        return result
+
+    def _hibernate(self, task_id: str, idle_seconds: float) -> bool:
         manifest = self.layout.task_state(task_id)
         state = self.require_state(task_id)
         if not state["ready"] or not state["entries"]:
@@ -206,20 +369,30 @@ class WorkspaceHost:
                 return False
             for base, worktree, _ in entries:
                 self._verify_control(base, worktree)
+                cold.preflight(worktree)
             checkpoints = {}
             for base, worktree, entry in entries:
                 ref = git_result(worktree, "symbolic-ref", "--quiet", "HEAD")
+                commit, exact_paths = cold.capture(
+                    self.layout,
+                    base,
+                    worktree,
+                    state.get("raw_since_ns", 0),
+                    state.get("raw_overlays", {}).get(entry["relative"], []),
+                )
                 checkpoints[entry["relative"]] = {
-                    "commit": cold.capture(self.layout, task_id, base, worktree),
+                    "commit": commit,
+                    "exact_paths": exact_paths,
                     "ref": ref.stdout.decode().strip() if ref.returncode == 0 else None,
                 }
             cold.capture_extras(self.layout, task_id, self.layout.task(task_id), list(checkpoints))
-            write_json(manifest, {**state, "cold": checkpoints})
-        for base, worktree, _ in entries:
-            self._remove_worktree(base, worktree)
-        root = self.layout.task(task_id)
-        if root.exists():
-            shutil.rmtree(root)
+            for base, _, entry in entries:
+                git(base, "update-ref", cold.cold_ref(task_id), checkpoints[entry["relative"]]["commit"])
+            state = {**state, "cold": checkpoints, "cold_phase": "COOLING"}
+            write_json(manifest, state)
+        self._clear_checkout(self.layout.task(task_id), entries)
+        if state.get("cold_phase") != "COLD":
+            write_json(manifest, {**state, "cold_phase": "COLD"})
         return True
 
     def activate(self, task_id: str) -> str:
@@ -230,28 +403,25 @@ class WorkspaceHost:
         root = self.layout.task(task_id)
         entries = list(self._entries(task_id, state))
         if checkpoints := state.get("cold"):
-            for base, worktree, _ in entries:
-                self._remove_worktree(base, worktree)
-            if root.exists():
-                shutil.rmtree(root)
-            root.mkdir()
-            for base, worktree, entry in entries:
-                saved = checkpoints[entry["relative"]]
-                branch = f"refs/heads/{task_branch_name(task_id)}"
-                # Older activation journals only stored the commit ID.
-                checkpoint, ref = (saved, branch) if isinstance(saved, str) else (saved["commit"], saved["ref"])
-                head = revision(base, checkpoint + "^1")
-                if ref == branch:
-                    self._add_worktree(task_id, base, worktree, head)
-                else:
-                    worktree.parent.mkdir(parents=True, exist_ok=True)
-                    git(base, "worktree", "add", "--no-checkout", "--detach", str(worktree), head)
-                    # Non-task branches may have moved while this directory
-                    # was cold. Keep the saved commit without moving that ref.
-                self.storage.populate(base, worktree, head, historical=True)
-                cold.restore(self.layout, base, worktree, checkpoint)
-            cold.restore_extras(self.layout, task_id, root)
-            write_json(path, {**state, "cold": None, "woke_at": time.time()})
+            write_json(path, {**state, "cold_phase": "WAKING"})
+            self._clear_checkout(root, entries)
+            try:
+                overlays = self._restore_checkout(task_id, root, entries, checkpoints)
+            except Exception:
+                self._clear_checkout(root, entries)
+                write_json(path, {**state, "cold_phase": "COLD"})
+                raise
+            write_json(
+                path,
+                {
+                    **state,
+                    "cold": None,
+                    "cold_phase": "HOT",
+                    "woke_at": time.time(),
+                    "raw_since_ns": time.time_ns(),
+                    "raw_overlays": overlays,
+                },
+            )
         if not root.is_dir():
             raise GitWorktreeError("任务工作目录不存在。", status_code=404)
         for base, worktree, _ in entries:
@@ -259,11 +429,55 @@ class WorkspaceHost:
         os.utime(path, None)
         return str(root)
 
-    def collect(self) -> None:
+    def _clear_checkout(self, root: Path, entries: list) -> None:
+        for base, worktree, _ in entries:
+            self._remove_worktree(base, worktree)
+        if root.exists():
+            shutil.rmtree(root)
+
+    def _restore_checkout(self, task_id: str, root: Path, entries: list, checkpoints: dict) -> dict:
+        root.mkdir()
+        overlays = {}
+        branch = f"refs/heads/{task_branch_name(task_id)}"
+        for base, worktree, entry in entries:
+            saved = checkpoints[entry["relative"]]
+            # Older activation journals only stored the commit ID.
+            checkpoint, ref = (saved, branch) if isinstance(saved, str) else (saved["commit"], saved["ref"])
+            head = revision(base, checkpoint + "^1")
+            if ref == branch:
+                self._add_worktree(task_id, base, worktree, head)
+            else:
+                worktree.parent.mkdir(parents=True, exist_ok=True)
+                # A non-task branch may have moved while its checkout was cold.
+                git(base, "worktree", "add", "--no-checkout", "--detach", str(worktree), head)
+            self.storage.populate(base, worktree, head, historical=True)
+            overlays[entry["relative"]] = cold.restore(
+                self.layout,
+                base,
+                worktree,
+                checkpoint,
+                exact_paths=[] if isinstance(saved, str) else saved.get("exact_paths", []),
+                cache_stats=self.pool is not None,
+            )
+        cold.restore_extras(self.layout, task_id, root)
+        return overlays
+
+    def collect(self, bound_urls: list[str] | None = None, asset_refs: list[str] | None = None) -> None:
+        from . import asset_files, preview
+
+        preview.collect(self)
+        if asset_refs is not None:
+            asset_files.collect(self, asset_refs)
+        if self.pool and bound_urls is not None:
+            bound = {repo_key(url) for url in bound_urls}
+            stale = time.time() - settings.WORKSPACE_UNUSED_REPO_TTL_HOURS * 3600
+            for base in (self.layout.root / "repos").glob("*.git"):
+                if re.fullmatch(r"[a-f0-9]{64}", base.stem) and base.stem not in bound and not base.is_symlink():
+                    self._remove_unused_repo(base, cutoff=stale)
         cutoff = time.time() - settings.WORKSPACE_TRASH_TTL_HOURS * 3600
         for path in (self.layout.root / "trash").iterdir():
             if not path.is_symlink() and path.is_dir() and path.stat().st_mtime < cutoff:
-                shutil.rmtree(self.layout.scoped("trash", path))
+                remove_owned_directory(self.layout.scoped("trash", path))
         receipt_cutoff = time.time() - settings.WORKSPACE_AGENT_RECEIPT_TTL_HOURS * 3600
         for path in (self.layout.root / "receipts").glob("*.json"):
             if path.is_symlink() or path.stat().st_mtime >= receipt_cutoff:
@@ -274,3 +488,40 @@ class WorkspaceHost:
                         path.unlink()
             except GitWorktreeError:
                 continue
+
+    def prepare_preview(
+        self,
+        workspace_path: str,
+        preview_id: str,
+        repositories: list[RepositorySpec],
+        pins: dict[str, str],
+        remote_tools: bool = False,
+        split: bool = False,
+    ) -> dict:
+        from . import preview
+
+        return preview.prepare(
+            self, workspace_path, preview_id, repositories, pins, remote_tools=remote_tools, split=split
+        )
+
+    def preview_result(self, preview_id: str) -> dict:
+        from . import preview
+
+        return preview.result(self, preview_id)
+
+    def release_preview(self, preview_id: str) -> None:
+        from . import preview
+
+        preview.release(self, preview_id)
+
+    def scan_repository(
+        self, workspace_path: str, repository: RepositorySpec, since: int, pinned: str | None = None
+    ) -> dict:
+        from app.domains.dashboard.services.diorama_repository import scan_committed_tree
+
+        workspace = self.workspace(workspace_path)
+        with self._prepare_group(
+            workspace, [repository], checkout=False, pins={repository.relative: pinned} if pinned else None
+        ) as entries:
+            entry = entries[0]
+            return scan_committed_tree(entry["base"], entry["sha"], since)

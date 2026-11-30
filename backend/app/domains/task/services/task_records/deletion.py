@@ -4,8 +4,6 @@ import asyncio
 import errno
 import os
 import re
-import shutil
-import stat
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.distributed_lock import LockAcquireTimeout, lock_task
+from app.core.filesystem import remove_owned_directory
 from app.core.logging import get_logger
 from app.core.offload import run_db_txn, run_db_txn_with_bind, run_file_job
 from app.domains.ai.models.ai_job import AiJobChannel, SddAiJob
@@ -99,27 +98,6 @@ def _rmdir_if_empty(path: Path) -> None:
             raise
 
 
-def _remove_owned_directory(path: Path) -> None:
-    if path.is_symlink() or path.resolve() != path:
-        raise ValueError(f"Cleanup path resolves outside its expected location: {path}")
-
-    def remove_readonly_file(remove, filename, exc_info):
-        error = exc_info[1]
-        if os.name != "nt" or not isinstance(error, PermissionError) or remove != os.unlink:
-            raise error
-        info = os.stat(filename, follow_symlinks=False)
-        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise error
-        os.chmod(filename, info.st_mode | stat.S_IWRITE)
-        os.unlink(filename)
-
-    try:
-        shutil.rmtree(path, onerror=remove_readonly_file)
-    except FileNotFoundError:
-        if path.exists():
-            raise
-
-
 def record_trash_expiry(target: str) -> None:
     from app.workspace_host.layout import write_json
 
@@ -132,7 +110,12 @@ def record_trash_expiry(target: str) -> None:
 
 
 def _legacy_workspace_roots(db: Session) -> list[str]:
-    return [row[0] for row in db.query(Workspace.project_path).filter(Workspace.project_path.isnot(None))]
+    return [
+        row[0]
+        for row in db.query(Workspace.project_path).filter(
+            Workspace.project_path.isnot(None), Workspace.workspace_host.is_(None)
+        )
+    ]
 
 
 def _expire_trash(roots: list[str]) -> None:
@@ -152,7 +135,7 @@ def _expire_trash(roots: list[str]) -> None:
                 continue
             saved = read_json(record)
             if saved is not None and saved["saved_at"] < cutoff:
-                _remove_owned_directory(trash / record.stem)
+                remove_owned_directory(trash / record.stem)
                 record.unlink(missing_ok=True)
 
 
@@ -164,18 +147,18 @@ def _cleanup_files(workspace_id: str, task_id: str) -> None:
         raise ValueError("CLI workspace directory resolves outside the CLI state root")
     _safe_rmtree(str(cli))
     _rmdir_if_empty(cli.parent)
-    _remove_owned_directory(Path(settings.TASK_EVIDENCE_ATTACHMENT_ROOT).resolve() / task_id)
+    remove_owned_directory(Path(settings.TASK_EVIDENCE_ATTACHMENT_ROOT).resolve() / task_id)
 
     snapshots = Path(settings.TASK_SESSION_SNAPSHOT_ROOT).resolve()
     collaboration = Path(settings.COLLABORATION_SNAPSHOT_ROOT or snapshots / "collaboration").resolve()
-    _remove_owned_directory(collaboration / task_id)
+    remove_owned_directory(collaboration / task_id)
     # Names can change. The ID prefix identifies the task's snapshot stores.
     for workspace_dir in snapshots.iterdir() if snapshots.is_dir() else ():
         if not workspace_dir.name.startswith(f"{workspace_id}_") or workspace_dir.resolve() != workspace_dir:
             continue
         for task_dir in workspace_dir.iterdir():
             if task_dir.name.startswith(f"{task_id}_"):
-                _remove_owned_directory(task_dir)
+                remove_owned_directory(task_dir)
         _rmdir_if_empty(workspace_dir)
 
 
@@ -202,7 +185,9 @@ def _load(db: Session, task_id: str) -> tuple[str, dict | None] | None:
         if pending_children:
             row.retry_at = datetime.utcnow() + timedelta(seconds=10)
             return None
-    return (row.workspace_id, row.resource_profile) if row and row.retry_at <= datetime.utcnow() else None
+        active = db.query(Workspace.id).filter(Workspace.project_path == profile["workspace_path"]).first()
+        profile = {**profile, "legacy_owner": active is None}
+    return (row.workspace_id, profile) if row and row.retry_at <= datetime.utcnow() else None
 
 
 def _finish(db: Session, task_id: str, *, retry: bool) -> None:
@@ -221,7 +206,13 @@ def _release_desktop(task_id: str, profile: dict) -> None:
 def _release_host(task_id: str, workspace_id: str, profile: dict) -> None:
     host = profile["workspace_host"]
     if path := profile.get("workspace_path"):
-        workspace_host.call("workspace.archive", profile=host, workspace_id=workspace_id, workspace_path=path)
+        workspace_host.call(
+            "workspace.archive",
+            profile=host,
+            workspace_id=workspace_id,
+            workspace_path=path,
+            legacy_owner=profile.get("legacy_owner", False),
+        )
         return
     workspace_host.call("task.release", profile=host, task_id=task_id, operation_key=task_id)
     workspace_host.call("task.archive_snapshots", profile=host, task_id=task_id, workspace_id=workspace_id)

@@ -1,6 +1,7 @@
 """Run existing collaboration content operations with a node-owned object store."""
 
 import base64
+import tempfile
 from types import SimpleNamespace
 
 from app.domains.task.services.git_worktree_service import GitWorktreeError
@@ -8,11 +9,52 @@ from app.domains.workspace_collaboration import content, review, workspace_revie
 
 from .layout import inside, segment
 
+STORE_ACTIONS = frozenset(
+    {
+        "put",
+        "read",
+        "has",
+        "describe",
+        "validate",
+        "read_journal",
+        "write_journal",
+        "input_journals",
+        "attach",
+        "record",
+        "bind",
+    }
+)
+
+
+def object_store(host, task_id: str) -> content.ObjectStore:
+    host.require_state(task_id)
+    snapshots = host.layout.root / "snapshots"
+    return content.ObjectStore(
+        task_id, root=str(inside(snapshots, snapshots / "collaboration" / segment(task_id))), managed=True
+    )
+
+
+def put_file(host, task_id: str, sha256: str, source) -> dict:
+    with host.layout.lock("collaboration-store", segment(task_id), shared=True):
+        store = object_store(host, task_id)
+        return {"sha256": sha256, "size": store.git_objects.put_file(source, sha256)}
+
+
+def open_file(host, task_id: str, sha256: str):
+    output = tempfile.TemporaryFile()  # noqa: SIM115 - the response owns the file
+    try:
+        with host.layout.lock("collaboration-store", segment(task_id), shared=True):
+            object_store(host, task_id).git_objects.copy_to(sha256, output)
+        return output
+    except BaseException:
+        output.close()
+        raise
+
 
 def execute(disk, task_id: str, action: str, data: dict):
     task_root = disk.layout.task(task_id)
     snapshots = disk.layout.root / "snapshots"
-    store = content.ObjectStore(task_id, root=str(inside(snapshots, snapshots / "collaboration" / task_id)))
+    store = object_store(disk.host, task_id)
     repositories = data.get("repositories", [])
     for entry in repositories:
         disk.repository(task_id, entry["rel_path"])
@@ -66,6 +108,8 @@ def _objects(store, action, data):
         return store.put(base64.b64decode(data["body"], validate=True), data.get("sha256"))
     if action == "has":
         return sorted(store.has_many(data["hashes"]))
+    if action == "describe":
+        return store.object_sizes(data["hashes"])
     if action == "validate":
         try:
             store.validate_objects(data["entries"])
@@ -74,4 +118,8 @@ def _objects(store, action, data):
         return True
     if action == "input_journals":
         return store.input_journals(data["submission_id"])
+    if action == "read_journal":
+        return store.read_journal(data["operation_id"])
+    if action == "write_journal":
+        return store.journal(data["operation_id"], data["value"])
     raise GitWorktreeError("未知协同存储操作。", status_code=422)

@@ -30,6 +30,7 @@ from app.domains.asset.services.document import transactions
 from app.domains.asset.services.document import versioning as document_versioning
 from app.domains.asset.services.document.docx import apply_blocks_to_docx_inplace
 from app.domains.asset.services.document.docx.paragraph_edit import docx_edit_regions
+from app.domains.asset.services.document.storage import MANAGED_PREFIX
 from app.domains.asset.services.document.text_source import SOURCE_BLOCK_ID, decode_source, read_original
 from app.domains.asset.services.review import native_revision, proposal_sources
 from app.domains.task.models.task import SddTask
@@ -965,7 +966,8 @@ def _refresh_task_spec_pointer_and_bootstrap(
 ) -> None:
     task = db.query(SddTask).filter(SddTask.id == task_id).first()
     if task and version.original_path:
-        task.spec_doc_path = os.path.abspath(version.original_path)
+        path = version.original_path
+        task.spec_doc_path = path if path.startswith(MANAGED_PREFIX) else os.path.abspath(path)
 
     task_cli_state_service.upsert_bootstrap_for_upload(
         db,

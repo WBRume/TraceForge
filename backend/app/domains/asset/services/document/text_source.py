@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_BE, BOM_UTF32_LE
-from pathlib import Path
 
 from app.domains.asset.models.asset import SddAssetVersion
+from app.domains.asset.services.document import storage
 
 TEXT_EXTENSIONS = {".md", ".markdown", ".txt"}
 SOURCE_BLOCK_ID = "source-text"
@@ -32,7 +32,8 @@ def decode_source(raw: bytes) -> tuple[str, str, bytes]:
 def read_original(version: SddAssetVersion) -> bytes:
     if not version.original_path:
         raise FileNotFoundError("The original document is unavailable")
-    return Path(version.original_path).read_bytes()
+    with storage.open_original(version.original_path) as source:
+        return source.read()
 
 
 def review_source(version: SddAssetVersion) -> str | None:

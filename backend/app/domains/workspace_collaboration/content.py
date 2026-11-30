@@ -105,14 +105,19 @@ def validate_export_type(root: Path, relative: str, mode: str, tracked: dict, pl
         )
 
 
+def manifest_exceeds_limit(store, files: int, size: int) -> bool:
+    return files > 100_000 or (not getattr(store, "large_manifests", False) and size > MAX_MANIFEST_BYTES)
+
+
 class ObjectStore:
-    def __init__(self, task_id, *, root: str | None = None):
+    def __init__(self, task_id, *, root: str | None = None, managed: bool = False):
         from app.workspace_host import client as workspace_host
 
         from .git_objects import GitObjects
 
         metadata = {} if isinstance(task_id, str) else task_id.task_meta_json or {}
         self.host = workspace_host.task_profile(task_id) if root is None else None
+        self.large_manifests = managed or bool(self.host)
         task_id = task_id if isinstance(task_id, str) else task_id.id
         if not SAFE_ID.fullmatch(task_id):
             raise ValueError("Invalid task identity")
@@ -135,8 +140,16 @@ class ObjectStore:
     def execute(self, action, **data):
         from app.workspace_host import client as workspace_host
 
+        operation_key = None
+        if action == "apply":
+            operation_key = f"{self.task_id}:{data['operation_id']}:{data['recover']}"
         return workspace_host.call(
-            "task.collaboration", profile=self.host, task_id=self.task_id, action=action, data=data
+            "task.collaboration",
+            profile=self.host,
+            operation_key=operation_key,
+            task_id=self.task_id,
+            action=action,
+            data=data,
         )
 
     def bind(self, initial_checkpoint: str, task_root: str, *, snapshot_root: str | None = None) -> None:
@@ -155,20 +168,48 @@ class ObjectStore:
         if expected is not None and sha256 != expected:
             raise ValueError("Object digest does not match raw bytes")
         if self.host:
-            import base64
-
-            return self.execute("put", body=base64.b64encode(raw).decode(), sha256=sha256)
+            with tempfile.TemporaryFile() as source:
+                source.write(raw)
+                self.put_file(source, sha256)
+            return sha256
         self.git_objects.put(raw, sha256)
         return sha256
 
+    def put_file(self, source, sha256: str) -> dict:
+        from app.workspace_host import binary, client, collaboration
+
+        if not HASH.fullmatch(sha256):
+            raise ValueError("Invalid SHA256 object identity")
+        source.seek(0)
+        if self.host and settings.WORKSPACE_HOST_MODE == "remote":
+            return binary.send(self.host, f"v1/tasks/{self.task_id}/objects/{sha256}", source)
+        if self.host:
+            client.require_profile(self.host)
+            return collaboration.put_file(client.local_host(), self.task_id, sha256, source)
+        return {"sha256": sha256, "size": self.git_objects.put_file(source, sha256)}
+
+    def open_file(self, sha256: str):
+        from app.workspace_host import binary, client, collaboration
+
+        if not HASH.fullmatch(sha256):
+            raise ValueError("Invalid SHA256 object identity")
+        if self.host and settings.WORKSPACE_HOST_MODE == "remote":
+            return binary.fetch(self.host, f"v1/tasks/{self.task_id}/objects/{sha256}", MAX_OBJECT_BYTES)
+        if self.host:
+            client.require_profile(self.host)
+            return collaboration.open_file(client.local_host(), self.task_id, sha256)
+        output = tempfile.TemporaryFile()  # noqa: SIM115 - the download owns this handle
+        try:
+            self.git_objects.copy_to(sha256, output)
+            return output
+        except BaseException:
+            output.close()
+            raise
+
     def read(self, sha256: str) -> bytes:
         if self.host:
-            import base64
-
-            body = self.execute("read", sha256=sha256)
-            if body is None:
-                raise FileNotFoundError(sha256)
-            return base64.b64decode(body, validate=True)
+            with self.open_file(sha256) as source:
+                return source.read()
         if sha256 in self._verified_input:
             return self._verified_input[sha256]
         return self.git_objects.read(sha256)
@@ -181,6 +222,13 @@ class ObjectStore:
 
     def has(self, sha256: str) -> bool:
         return sha256 in self.has_many([sha256])
+
+    def object_sizes(self, hashes: list[str]) -> dict[str, int]:
+        if any(not HASH.fullmatch(value) for value in hashes):
+            raise ValueError("Invalid SHA256 object identity")
+        if self.host:
+            return self.execute("describe", hashes=hashes)
+        return {value: item[2] for value, item in self.git_objects.known(hashes).items()}
 
     def validate_objects(self, entries: list[dict]) -> None:
         if self.host:
@@ -204,15 +252,23 @@ class ObjectStore:
             self.git_objects.verify(hashes)
 
     def journal(self, operation_id: str, value: dict) -> None:
+        if self.host:
+            self.execute("write_journal", operation_id=operation_id, value=value)
+            return
         from app.domains.task.services import task_snapshot_store
 
         key = hashlib.sha256(operation_id.encode()).hexdigest()
         task_snapshot_store.write_json(str(self.root / "operations" / (key + ".json")), value)
 
     def read_journal(self, operation_id: str) -> dict | None:
+        if self.host:
+            return self.execute("read_journal", operation_id=operation_id)
         key = hashlib.sha256(operation_id.encode()).hexdigest()
         path = self.root / "operations" / (key + ".json")
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
 
     def input_journals(self, submission_id: str) -> list[dict]:
         if self.host:
@@ -398,7 +454,7 @@ def capture_task(task_root: Path, store: ObjectStore, repositories: list[dict], 
                 scoped.append((relative, item))
                 public_entries.append(item)
             exported.append((repo, scoped))
-        if total > MAX_MANIFEST_BYTES or len(public_entries) > 100000:
+        if manifest_exceeds_limit(store, len(public_entries), total):
             raise ValueError("Collaboration snapshot exceeds snapshot limits")
         mapped, metrics = store.git_objects.export(public_entries)
         result = [

@@ -9,6 +9,7 @@ import re
 import secrets
 from types import SimpleNamespace
 from typing import Any, Optional
+from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -514,7 +515,7 @@ def _create_custom_repository_workspace(
                 repo_name=repo_row.name,
                 repo_slug=candidate,
                 branch_name=branch_name,
-                ref_type="BRANCH",
+                ref_type=str(item.get("ref_type") or "BRANCH").strip().upper(),
                 base_dir=base_dir,
                 state=WorkspaceRepositoryState.PENDING,
             )
@@ -591,13 +592,14 @@ def _create_project_workspace(
     return workspace
 
 
-def _prepare_unbound_workspace(profile, directory, url, job_id):
+def _prepare_unbound_workspace(profile, directory, url, job_id, workspace_id=None):
     if profile:
         workspace_host.call(
             "workspace.create",
             profile=profile,
-            operation_key=job_id,
+            operation_key=job_id or workspace_id,
             workspace_path=directory,
+            workspace_id=workspace_id,
             url=url,
         )
         return
@@ -618,7 +620,9 @@ def _record_workspace_storage(workspace, profile):
         workspace.workspace_host = profile
         path = workspace_host.path_type(profile)(workspace.project_path)
         for repository in workspace.repositories:
-            repository.base_dir = (path / repository.repo_slug).as_posix()
+            repository.base_dir = (
+                (path / repository.repo_slug).as_posix() if profile["strategy"] == "worktree" else None
+            )
 
 
 def create_workspace(
@@ -681,7 +685,8 @@ def create_workspace(
                 status_code=400,
             )
 
-        _prepare_unbound_workspace(host_profile, normalized_project_path, normalized_git_repo_url, provision_job_id)
+        if not host_profile:
+            _prepare_unbound_workspace(None, normalized_project_path, normalized_git_repo_url, provision_job_id)
 
         workspace = Workspace(
             name=name,
@@ -692,8 +697,14 @@ def create_workspace(
             custom_product_name=normalized_product_name,
             owner_id=user.id,
         )
+        if host_profile and provision_job_id:
+            workspace.id = str(uuid5(NAMESPACE_URL, f"workspace:{provision_job_id}"))
         db.add(workspace)
         db.flush()
+        if host_profile:
+            _prepare_unbound_workspace(
+                host_profile, normalized_project_path, normalized_git_repo_url, provision_job_id, workspace.id
+            )
 
     _record_workspace_storage(workspace, host_profile)
 

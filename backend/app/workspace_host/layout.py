@@ -78,6 +78,8 @@ class Layout:
         "templates",
         "tasks",
         "snapshots",
+        "assets",
+        "previews",
         "imports",
         "state",
         "locks",

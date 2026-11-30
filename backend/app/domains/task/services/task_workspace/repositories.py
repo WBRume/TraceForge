@@ -64,6 +64,7 @@ def snapshot_workspace_repositories_into_task(
             repo_name=ws_repo.repo_name,
             repo_slug=ws_repo.repo_slug,
             branch_name=override or ws_repo.branch_name,
+            ref_type="BRANCH" if override else (getattr(ws_repo, "ref_type", None) or "BRANCH"),
             rel_path=ws_repo.repo_slug,
             state=TaskRepositoryState.PENDING,
         )
@@ -97,6 +98,9 @@ def build_task_worktree_bindings(
                 repo_slug=repo.repo_slug,
                 branch_name=repo.branch_name,
                 base_dir=base_dir,
+                ref_type=getattr(repo, "ref_type", None)
+                or (getattr(ws_repo, "ref_type", None) if ws_repo and ws_repo.branch_name == repo.branch_name else None)
+                or "BRANCH",
             )
         )
     return bindings

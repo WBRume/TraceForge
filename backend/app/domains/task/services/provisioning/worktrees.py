@@ -40,11 +40,14 @@ def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
                 "relative": repo.rel_path,
                 "url": repo.repo_url,
                 "ref": repo.branch_name,
-                "ref_type": "TAG"
-                if repo.repo_slug in existing
-                and existing[repo.repo_slug].ref_type == "TAG"
-                and existing[repo.repo_slug].branch_name == repo.branch_name
-                else "BRANCH",
+                "ref_type": repo.ref_type
+                or (
+                    "TAG"
+                    if repo.repo_slug in existing
+                    and existing[repo.repo_slug].ref_type == "TAG"
+                    and existing[repo.repo_slug].branch_name == repo.branch_name
+                    else "BRANCH"
+                ),
             }
             for repo in task_repos
         ]
@@ -61,6 +64,7 @@ def register_worktrees(db: Session, *, workspace_id: str, task_id: str) -> None:
         for repo in task_repos:
             entry = by_path[repo.rel_path]
             repo.base_commit_sha = entry["sha"]
+            repo.ref_type = entry["ref_type"]
             entry["repository_id"] = repo.id
             save_commit_snapshot(task, repo.id, entry["commit"])
         if not task_repos and entries:

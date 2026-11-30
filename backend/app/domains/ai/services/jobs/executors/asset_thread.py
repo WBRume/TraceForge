@@ -22,8 +22,9 @@ from app.agents import current_agent_attempt
 from app.agents.domain_tools import DomainTool, DomainToolError
 from app.agents.domain_tools.contracts import DocumentRewrite
 from app.agents.domain_tools.runtime import DomainToolLookup
+from app.core.distributed_lock import lock_task
 from app.core.logging import bind_ai_context, bind_task_context, get_logger
-from app.core.offload import run_db_txn
+from app.core.offload import run_db_txn, run_file_job
 from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
 from app.domains.ai.schemas.job_result import JobArtifact
 from app.domains.ai.services.jobs import provider_turn, state
@@ -81,6 +82,7 @@ from app.domains.task.services.ai_context_service import (
     build_resolution_rewrite_prompt,
 )
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
+from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="ai_session")
 
@@ -138,6 +140,7 @@ def _prepare_asset_thread_context_sync(
         "workspace_id": thread.workspace_id,
         "task_name": str(task.name or ""),
         "task_project_path": str(task.project_path or ""),
+        "workspace_host": workspace_host.task_profile(task),
         "document_name": thread.asset.name if thread.asset else "",
         "bootstrap_status": as_status(bootstrap.status),
         "bootstrap_version_id": bootstrap.spec_version_id,
@@ -814,6 +817,9 @@ async def execute_asset_thread_job(job_id: str) -> bool | None:
             )
             # 线程专属会话：首次使用时从 baseline fork（各讨论上下文独立），
             # 之后一直用线程自己的会话；绝不直接 resume baseline 会话。
+            if profile := base.get("workspace_host"):
+                async with lock_task(base["task_id"]):
+                    await run_file_job(workspace_host.call, "task.activate", profile=profile, task_id=base["task_id"])
             session_plan = await task_cli_state_service.ensure_thread_session(
                 base["thread_id"],
                 require_ready=True,

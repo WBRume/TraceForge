@@ -21,6 +21,7 @@ const props = defineProps<{
   show: boolean
   taskStatus: string
   saving?: boolean
+  repositories?: { value: string; label: string }[]
 }>()
 
 const emit = defineEmits<{
@@ -31,6 +32,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const selectedType = ref('')
+const repoSlug = ref('')
 const form = ref({
   title: '',
   summary: '',
@@ -42,9 +44,10 @@ const form = ref({
 const errors = ref({
   title: false,
   source: false,
+  repository: false,
 })
 
-const isDone = computed(() => (props.taskStatus || '').toUpperCase() === 'DONE')
+const isDone = computed(() => ['DONE', 'COMPLETED'].includes(props.taskStatus.toUpperCase()))
 const isFailed = computed(() => (props.taskStatus || '').toUpperCase() === 'FAILED')
 
 const evidenceTypeOptions = computed<EvidenceTypeOption[]>(() => {
@@ -97,6 +100,19 @@ const evidenceTypeOptions = computed<EvidenceTypeOption[]>(() => {
         needsSummary: true,
       },
     )
+    if (props.repositories?.length) {
+      baseOptions.splice(2, 0, {
+        value: 'file',
+        label: t('workspace_assets.task_detail.workbench.evidence_mount.type_file'),
+        icon: FileCheck,
+        evidenceType: 'CODE',
+        sourceType: 'FILE_PATH',
+        needsRef: true,
+        needsUri: false,
+        needsPath: false,
+        needsSummary: true,
+      })
+    }
   }
 
   if (isFailed.value) {
@@ -154,6 +170,7 @@ const evidenceTypeOptions = computed<EvidenceTypeOption[]>(() => {
 const selectedConfig = computed(() => {
   return evidenceTypeOptions.value.find(opt => opt.value === selectedType.value)
 })
+const needsRepository = computed(() => selectedConfig.value?.evidenceType === 'CODE' && (props.repositories?.length ?? 0) > 1)
 
 const typeSelectOptions = computed(() =>
   evidenceTypeOptions.value.map(opt => ({
@@ -166,7 +183,8 @@ watch(() => props.show, (val) => {
   if (val) {
     selectedType.value = evidenceTypeOptions.value[0]?.value || ''
     form.value = { title: '', summary: '', source_ref: '', source_uri: '', source_path: '' }
-    errors.value = { title: false, source: false }
+    repoSlug.value = ''
+    errors.value = { title: false, source: false, repository: false }
   }
 })
 
@@ -185,8 +203,9 @@ function submitForm() {
   else if (config.needsUri) sourceValid = !!form.value.source_uri.trim()
   else if (config.needsPath) sourceValid = !!form.value.source_path.trim()
   errors.value.source = !sourceValid
+  errors.value.repository = needsRepository.value && !repoSlug.value
 
-  if (errors.value.title || errors.value.source) return
+  if (errors.value.title || errors.value.source || errors.value.repository) return
 
   emit('submit', {
     title: form.value.title.trim(),
@@ -196,6 +215,7 @@ function submitForm() {
     source_ref: form.value.source_ref.trim() || null,
     source_uri: form.value.source_uri.trim() || null,
     source_path: form.value.source_path.trim() || null,
+    ...(needsRepository.value ? { source_metadata: { repo_slug: repoSlug.value } } : {}),
     confirmed: selectedType.value === 'confirm',
   })
 }
@@ -252,13 +272,23 @@ function submitForm() {
                 />
               </div>
 
-              <div v-if="selectedConfig?.needsRef" class="form-field" :class="{ invalid: errors.source }">
-                <label class="required">{{ t('workspace_assets.task_detail.workbench.evidence_dialog.field_commit_sha') }}</label>
+              <div v-if="needsRepository" class="form-field" :class="{ invalid: errors.repository }">
+                <label class="required">{{ t('workspace_assets.task_detail.workbench.evidence_mount.repository') }}</label>
+                <BaseSelect v-model="repoSlug" :options="repositories || []" :disabled="saving"
+                  :aria-label="t('workspace_assets.task_detail.workbench.evidence_mount.repository')" />
+              </div>
+
+              <div v-if="selectedConfig?.needsRef || (selectedConfig?.sourceType === 'MR' && repositories?.length)" class="form-field" :class="{ invalid: errors.source }">
+                <label :class="{ required: selectedConfig.needsRef }">
+                  {{ selectedConfig.sourceType === 'FILE_PATH'
+                    ? t('workspace_assets.task_detail.workbench.evidence_mount.repository_paths')
+                    : t('workspace_assets.task_detail.workbench.evidence_dialog.field_commit_sha') }}
+                </label>
                 <input
                   v-model="form.source_ref"
                   type="text"
                   :disabled="saving"
-                  placeholder="abc1234"
+                  :placeholder="selectedConfig.sourceType === 'FILE_PATH' ? 'src/main.py, README.md' : 'abc1234'"
                   @input="errors.source = false"
                 />
               </div>

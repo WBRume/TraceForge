@@ -204,6 +204,6 @@ def _project(root: Path, repositories: list[dict], groups: dict, changed_entries
             raise ValueError("Case-colliding collaboration path")
         result.append({**repo, "files": sorted(current.values(), key=lambda file: file["path"])})
     all_files = [file for repo in result for file in repo["files"]]
-    if len(all_files) > 100000 or sum(file["size"] for file in all_files) > content.MAX_MANIFEST_BYTES:
+    if content.manifest_exceeds_limit(store, len(all_files), sum(file["size"] for file in all_files)):
         raise ValueError("Collaboration snapshot exceeds snapshot limits")
     return result, metrics

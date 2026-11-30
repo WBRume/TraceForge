@@ -296,35 +296,31 @@ def compare_patches(
         task.project_path,
     )
 
-    # Mark as comparing
+    was_ready = delta.status == HumanDeltaStatus.READY
     delta.status = HumanDeltaStatus.COMPARING
     db.flush()
 
-    # 1. Read AI patch text
-    log.info("compare_patches delta=%s: step 1 - reading AI patch", delta.id)
-    ai_patch_text = _read_ai_patch(db, proposal)
-    log.info("compare_patches delta=%s: AI patch read OK (%d chars)", delta.id, len(ai_patch_text))
+    from app.workspace_host import client as workspace_host
 
-    # 2. Get final patch text
-    log.info("compare_patches delta=%s: step 2 - getting final patch", delta.id)
-    final_patch_text = _get_final_patch(task, proposal, evidence)
-    log.info("compare_patches delta=%s: final patch read OK (%d chars)", delta.id, len(final_patch_text))
+    managed = bool(workspace_host.task_profile(task))
+    scoped = (evidence.source_metadata_json or {}).keys() & {"repositories", "repository_id", "repo_slug"}
+    sections = (
+        _repository_patches(db, task, proposal, evidence, managed=managed)
+        if managed or (scoped and getattr(task, "execution_location", "SERVER") != "LOCAL")
+        else [("", _read_ai_patch(db, proposal), _get_final_patch(task, proposal, evidence))]
+    )
 
     # 2.5. Check hash-based cache
-    ai_hash = hashlib.sha256(ai_patch_text.encode("utf-8")).hexdigest()[:16]
-    human_hash = hashlib.sha256(final_patch_text.encode("utf-8")).hexdigest()[:16]
-    if (
-        delta.ai_patch_hash == ai_hash
-        and delta.human_patch_hash == human_hash
-        and delta.status == HumanDeltaStatus.READY
-        and delta.diff_asset_id
-    ):
+    ai_hash = hashlib.sha256("\0".join(scope + ai for scope, ai, _ in sections).encode()).hexdigest()[:16]
+    human_hash = hashlib.sha256("\0".join(scope + final for scope, _, final in sections).encode()).hexdigest()[:16]
+    if delta.ai_patch_hash == ai_hash and delta.human_patch_hash == human_hash and was_ready and delta.diff_asset_id:
         log.info("compare_patches delta=%s: cache hit, skipping recomputation", delta.id)
+        delta.status = HumanDeltaStatus.READY
         return
 
     # 3. Compute diff
     log.info("compare_patches delta=%s: step 3 - computing diff", delta.id)
-    diff_text, file_diffs = _compute_delta_diff(ai_patch_text, final_patch_text)
+    diff_text, file_diffs = _compare_sections(sections)
     log.info(
         "compare_patches delta=%s: diff computed OK (%d chars, %d files)", delta.id, len(diff_text), len(file_diffs)
     )
@@ -434,6 +430,11 @@ def _read_ai_patch(db: Session, proposal: SddTaskChangeProposal) -> str:
 
     # 1. Try disk file
     path = str(version.original_path or "").strip()
+    from app.domains.asset.services.document import storage as asset_files
+
+    if path.startswith(asset_files.MANAGED_PREFIX):
+        with asset_files.open_original(path) as source:
+            return source.read(500_000).decode("utf-8", errors="replace")
     if path and os.path.isfile(path):
         log.info("_read_ai_patch: reading from disk: %s", path)
         return _read_file_text(path)
@@ -457,6 +458,87 @@ def _read_ai_patch(db: Session, proposal: SddTaskChangeProposal) -> str:
         f"Patch artifact has no readable content (version_id={version_id}, "
         f"original_path={path!r}, normalized_markdown={'yes' if md else 'no'}, asset_found={asset is not None})"
     )
+
+
+def _repository_patches(db, task, proposal, evidence, *, managed: bool) -> list[tuple[str, str, str]]:
+    from app.workspace_host import client as workspace_host
+
+    patches = list(proposal.repo_patches)
+    metadata = evidence.source_metadata_json or {}
+    sources = metadata.get("repositories") or [metadata]
+    source_type = evidence.source_type.value if hasattr(evidence.source_type, "value") else str(evidence.source_type)
+    sections = []
+    for source in sources:
+        patch = _match_evidence_repo(patches, source, proposal)
+        repo_slug = getattr(patch, "repo_slug", None)
+        ref = str(source.get("source_ref") or source.get("commit_sha") or evidence.source_ref or "").strip()
+        paths = source.get("paths") or [value.strip() for value in ref.split(",") if value.strip()]
+        if not managed:
+            repo_path = os.path.join(task.project_path or "", repo_slug) if repo_slug else None
+            final = _get_final_patch(task, patch, evidence, repo_path=repo_path, source_ref=ref, paths=paths)
+        elif source_type == "DIFF":
+            final = _managed_diff_document(task, evidence, source)
+        elif source_type in {"FILE_PATH", "COMMIT", "MR"}:
+            try:
+                final = workspace_host.task_call(
+                    task,
+                    "task.human_delta",
+                    repository=repo_slug or ".",
+                    source_type=source_type,
+                    baseline=patch.base_commit_sha,
+                    source_ref=ref,
+                    paths=paths,
+                )
+            except ValueError as exc:
+                raise HumanDeltaError(str(exc), status_code=getattr(exc, "status_code", 422)) from exc
+        else:
+            raise HumanDeltaError(f"Unsupported evidence source_type: {source_type}")
+        sections.append((repo_slug if len(patches) > 1 else "", _read_ai_patch(db, patch), final))
+    if len({section[0] for section in sections}) != len(sections):
+        raise HumanDeltaError("证据重复引用了同一个任务仓库。", status_code=422)
+    return sections
+
+
+def _match_evidence_repo(patches, source, proposal):
+    selected = source.get("repository_id") or source.get("repo_slug")
+    if not patches:
+        return proposal
+    if selected:
+        matches = [patch for patch in patches if selected in (patch.repository_id, patch.repo_slug)]
+    else:
+        matches = patches
+    if len(matches) != 1:
+        raise HumanDeltaError("请选择证据所属的任务仓库，再进行人工变更对比。", status_code=422)
+    return matches[0]
+
+
+def _managed_diff_document(task, evidence, source) -> str:
+    from app.domains.asset.services.document import storage as asset_files
+
+    path = str(source.get("source_path") or evidence.source_path or evidence.source_uri or evidence.source_ref or "")
+    if path.startswith(asset_files.MANAGED_PREFIX):
+        elements = path.removeprefix(asset_files.MANAGED_PREFIX).split("/")
+        if len(elements) != 5 or elements[1] != task.id:
+            raise HumanDeltaError("差异文件不属于当前任务。", status_code=422)
+        with asset_files.open_original(path) as stream:
+            return stream.read(500_000).decode("utf-8", errors="replace")
+    if path and os.path.isfile(path):
+        return _read_file_text(path)
+    raise HumanDeltaError("找不到可读取的差异文件。", status_code=404)
+
+
+def _compare_sections(sections):
+    diffs, files = [], []
+    for scope, ai, final in sections:
+        diff, items = _compute_delta_diff(ai, final)
+        diffs.append(f"# {scope}\n{diff}" if scope else diff)
+        if scope:
+            for item in items:
+                for key in ("file_path", "old_path", "new_path"):
+                    if item.get(key) and item[key] != "/dev/null":
+                        item[key] = f"{scope}/{item[key]}"
+        files.extend(items)
+    return "\n".join(diffs), files
 
 
 def _ensure_commits_local(repo_path: str, sha_list: list[str]) -> None:
@@ -484,16 +566,24 @@ def _ensure_commits_local(repo_path: str, sha_list: list[str]) -> None:
     log.info("_ensure_commits_local: fetch succeeded, all SHAs now present")
 
 
-def _get_final_patch(task: SddTask, proposal: SddTaskChangeProposal, evidence: SddEvidence) -> str:
+def _get_final_patch(
+    task: SddTask,
+    proposal: SddTaskChangeProposal,
+    evidence: SddEvidence,
+    *,
+    repo_path: str | None = None,
+    source_ref: str | None = None,
+    paths: list[str] | None = None,
+) -> str:
     """Get the final patch text from git using the evidence commit SHA."""
-    repo_path = str(task.project_path or "").strip()
+    repo_path = repo_path or str(task.project_path or "").strip()
     if not repo_path or not os.path.isdir(repo_path):
         raise HumanDeltaError(f"Task project path is not a valid directory: {repo_path!r}")
 
     source_type = evidence.source_type.value if hasattr(evidence.source_type, "value") else str(evidence.source_type)
 
     if source_type == "COMMIT":
-        commit_sha = str(evidence.source_ref or "").strip()
+        commit_sha = (source_ref or evidence.source_ref or "").strip()
         if not commit_sha:
             raise HumanDeltaError("COMMIT evidence has no source_ref (commit SHA)")
         base_sha = str(proposal.base_commit_sha or "").strip()
@@ -508,7 +598,7 @@ def _get_final_patch(task: SddTask, proposal: SddTaskChangeProposal, evidence: S
 
     if source_type == "MR":
         # For MR evidence, try to get commit SHA from source_ref
-        commit_sha = str(evidence.source_ref or "").strip()
+        commit_sha = (source_ref or evidence.source_ref or "").strip()
         if commit_sha:
             base_sha = str(proposal.base_commit_sha or "").strip()
             if base_sha:
@@ -538,7 +628,7 @@ def _get_final_patch(task: SddTask, proposal: SddTaskChangeProposal, evidence: S
         if not base_sha:
             raise HumanDeltaError("Proposal has no base_commit_sha for FILE_PATH comparison")
         _ensure_commits_local(repo_path, [base_sha])
-        file_paths = [p.strip() for p in str(evidence.source_ref or "").split(",") if p.strip()]
+        file_paths = paths or [p.strip() for p in str(evidence.source_ref or "").split(",") if p.strip()]
         if not file_paths:
             raise HumanDeltaError("FILE_PATH evidence has no file paths in source_ref")
         return _run_git(repo_path, ["diff", base_sha, "--binary", "--find-renames", "--", *file_paths])

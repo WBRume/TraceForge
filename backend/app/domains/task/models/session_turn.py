@@ -77,6 +77,7 @@ class TaskSessionOperation(Base):
         index=True,
     )
     current_state_backup_path = Column(String(1000), nullable=True)
+    phase = Column(String(32), nullable=True)
     finalize_after = Column(DateTime, nullable=True)
     error_code = Column(String(80), nullable=True)
     error_message = Column(Text, nullable=True)

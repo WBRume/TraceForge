@@ -178,8 +178,9 @@ def publish_draft(
     task_cli_state_service.invalidate_bootstrap(db, workspace_id=ws_id, task_id=task.id, spec_version_id=version.id)
     db.delete(draft)
     db.flush()
-    path = Path(version.original_path).resolve()
-    task.spec_doc_path = (
-        materialize_file(task, f".sdd/spec/{version.id}/{path.name}", source) if is_local(task) else str(path)
-    )
+    if is_local(task):
+        path = Path(version.original_path).resolve()
+        task.spec_doc_path = materialize_file(task, f".sdd/spec/{version.id}/{path.name}", source)
+    else:
+        task.spec_doc_path = version.original_path
     return version, task.id

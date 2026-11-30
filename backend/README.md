@@ -153,13 +153,15 @@ python -m uvicorn app.workspace_host.api:app --host 0.0.0.0 --port 8097
 
 独立代理复用后端的设置模型。可以为其设置仅供本进程校验的 `DB_PASSWORD` 和随机 `JWT_SECRET_KEY`。节点操作只建立本地 Git、文件和锁资源，业务数据库和 Redis 由 API 进程访问。将代理置于 API 可达的内部网络，跨信任边界的连接使用 HTTPS。远程 API 设置 `WORKSPACE_HOST_MODE=remote`、`WORKSPACE_AGENT_URL` 及与代理一致的策略、节点 ID 和令牌。OpenCode 的地址指向执行节点的 OpenCode Server。
 
+远程模式的需求导入预览需要在执行节点配置 `WORKSPACE_AGENT_TOOL_URL`，例如 `http://127.0.0.1:8097`。该地址必须能由 OpenCode 访问。预览从各仓库的绑定提交建立独立源码视图，工具地址使用本次作业的临时凭证。托管任务的资产原件保存在数据根的 `assets` 目录，备份时应同时保存该目录及业务数据库。
+
 代理以 Bearer 验证 `GET /v1/health` 和 `POST /v1/operations`。健康检查返回节点归属、路径类型和磁盘真实容量。同个操作 UUID 和输入可重投，使用不同输入重用 UUID 会产生冲突。生产切换传输时保留执行节点数据根、节点 ID 和策略。已存在的默认兼容工作区仍由原路径所在 API 实例处理。
 
 XFS 启动时验证重要目录位于同一个挂载点并逐个执行 FICLONE。每个裸库共享有限数量的模板，默认上限为 6。借用模板时保留文件 mtime，并用新文件的纳秒级 stat 数据填充私有 Git 索引。启动自检同时验证 Git 能识别同一秒内大小和 mtime 保持不变的编辑。若执行节点的发行版 Git 缺少此能力，可在应用目录安装以 `USE_NSEC=YesPlease` 构建的 Git，并在进程内 API、workspace-agent 和 OpenCode 的 `PATH` 中使用同一 Git。 [Git 构建选项](https://github.com/git/git/blob/v2.56.1/Makefile#L200-L208)
 
 节点使用独立目录和请求路径校验，OpenCode 使用会话工作目录与工具级访问规则。若向互不信任的用户开放 Shell，部署侧需为可执行代码提供相应隔离。
 
-托管工作区可通过 `WORKSPACE_HIBERNATE_ENABLED=true` 启用休眠。默认保留 7 天的已删除目录、Undo 检查点和操作回执。初始快照以及被更新恢复流程引用的快照随任务保存。Git LFS 和 Git 子模块在仓库准备与任务固定提交前返回明确错误。个人桌面 `LOCAL` 配置继续使用原有 local-resource。
+托管工作区可通过 `WORKSPACE_HIBERNATE_ENABLED=true` 启用休眠。默认保留 7 天的已删除目录和操作回执。可撤回轮次引用的检查点、初始快照及被更新恢复流程引用的快照随任务保存。脱离更新流程的候选目录单独按 `WORKSPACE_UPDATE_CANDIDATE_TTL_HOURS` 回收。Git LFS 和 Git 子模块在仓库准备与任务固定提交前返回明确错误。个人桌面 `LOCAL` 配置继续使用原有 local-resource。
 
 在 CentOS XFS 上从 `backend` 运行实盘验证。默认创建 52 个逻辑大小为 2560 MiB 的任务副本，使用 2 个并发并打印真实容量变化与共享 extent。
 

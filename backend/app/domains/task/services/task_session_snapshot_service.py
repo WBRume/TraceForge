@@ -398,7 +398,12 @@ def _restore_provider_backup_sync(checkpoint_root: str) -> None:
 
 
 def _restore_worktree_sync(
-    checkpoint_root: str, task_root: str, current_backup_path: str, *, managed_git_dirs: dict[str, str] | None = None
+    checkpoint_root: str,
+    task_root: str,
+    current_backup_path: str,
+    *,
+    managed_git_dirs: dict[str, str] | None = None,
+    preserve_backup: bool = False,
 ) -> None:
     task_root = _task_root(task_root)
     with open(os.path.join(checkpoint_root, "worktree.json"), encoding="utf-8") as handle:
@@ -407,7 +412,11 @@ def _restore_worktree_sync(
         from app.domains.task.services import task_git_snapshot_store
 
         task_git_snapshot_store.restore(
-            checkpoint_root, task_root, current_backup_path, managed_git_dirs=managed_git_dirs
+            checkpoint_root,
+            task_root,
+            current_backup_path,
+            managed_git_dirs=managed_git_dirs,
+            preserve_backup=preserve_backup,
         )
         return
     if metadata.get("version") != 2:

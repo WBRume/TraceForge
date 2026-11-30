@@ -93,7 +93,7 @@ export class CollaborationIndex {
   clearPrefetch(taskId: string) {
     for (const index of this.indexes.values()) if (index.taskId === taskId) { index.prepared?.dispose(); index.prepared = undefined }
   }
-  scan(repo: LocalRepository, objects: SyncObjects, verify: boolean, verifyRaw: boolean, task: { task_id: string; task_root: string }): SyncRepository {
+  scan(repo: LocalRepository, objects: SyncObjects, verify: boolean, verifyRaw: boolean, task: { task_id: string; task_root: string; large_manifest?: boolean }): SyncRepository {
     const { key, index } = this.observe(repo, task.task_id), resuming = index.suspended
     const currentStamp = stamp(index.indexPath)
     if (currentStamp !== index.indexStamp) index.gap = true

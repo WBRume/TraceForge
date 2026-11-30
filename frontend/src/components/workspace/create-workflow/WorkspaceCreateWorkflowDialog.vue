@@ -110,7 +110,7 @@ const productsValid = computed(() => {
 const reposValid = computed(() => {
   if (standalone.value) {
     // 独立模式允许不选择仓库，创建仅包含根目录的工作区；已选仓库仍必须填写分支。
-    return selectedRepoIds.value.every((id) => Boolean((standaloneBranches.value[id] || '').trim()))
+    return selectedRepoIds.value.every(id => Boolean(standaloneRef(id).branch_name))
   }
   return repos.value.length === 0 || selectedRepoIds.value.length > 0
 })
@@ -305,6 +305,14 @@ const resetState = () => {
   pendingCreatePayload = null
 }
 
+function standaloneRef(repositoryId: string) {
+  const ref = (standaloneBranches.value[repositoryId] || '').trim()
+  const tagPrefix = 'refs/tags/'
+  return ref.startsWith(tagPrefix)
+    ? { repository_id: repositoryId, branch_name: ref.slice(tagPrefix.length), ref_type: 'TAG' }
+    : { repository_id: repositoryId, branch_name: ref }
+}
+
 const buildCreatePayload = (): Record<string, unknown> => {
   const payload: Record<string, unknown> = {
     name: basicInfo.value.name.trim(),
@@ -315,10 +323,7 @@ const buildCreatePayload = (): Record<string, unknown> => {
     // 独立模式：手动填写项目/产品名称（不与项目管理/产品管理数据绑定），逐仓指定分支
     payload.project_name = (basicInfo.value.project_name || '').trim()
     payload.product_name = (basicInfo.value.product_name || '').trim()
-    payload.repositories = selectedRepoIds.value.map((id) => ({
-      repository_id: id,
-      branch_name: (standaloneBranches.value[id] || '').trim(),
-    }))
+    payload.repositories = selectedRepoIds.value.map(standaloneRef)
   } else if (selectedProjectId.value) {
     payload.project_id = selectedProjectId.value
     payload.product_ids = selectedProductId.value ? [selectedProductId.value] : []

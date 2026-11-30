@@ -123,10 +123,7 @@ async def create_workspace(
                 "product_ids": list(data.product_ids or []),
                 "project_name": data.project_name,
                 "product_name": data.product_name,
-                "repositories": [
-                    {"repository_id": item.repository_id, "branch_name": item.branch_name}
-                    for item in (data.repositories or [])
-                ],
+                "repositories": [item.model_dump() for item in (data.repositories or [])],
             },
             stage="QUEUED",
             message="Workspace provisioning queued",

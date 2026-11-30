@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path, PurePosixPath
 
@@ -72,8 +73,14 @@ def safe_file(root: Path, relative: str) -> Path:
 def tree(root: Path) -> str:
     """Include committed, staged, unstaged and untracked, non-ignored output."""
     with tempfile.TemporaryDirectory(prefix="traceforge-update-index-") as directory:
-        env = {"GIT_INDEX_FILE": str(Path(directory) / "index")}
-        git(root, "read-tree", "HEAD", env=env)
+        temporary = Path(directory) / "index"
+        live = Path(git(root, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+        env = {"GIT_INDEX_FILE": str(temporary)}
+        if live.is_file() and not git(root, "ls-files", "-u"):
+            shutil.copyfile(live, temporary)
+            git(root, "update-index", "--no-split-index", env=env)
+        else:
+            git(root, "read-tree", "HEAD", env=env)
         git(root, "add", "-A", "--", ".", env=env)
         return git(root, "write-tree", env=env)
 
@@ -102,38 +109,62 @@ def conflicts(root: Path) -> dict[str, dict]:
     return result
 
 
-def fetch_target(root: Path, url: str, branch: str) -> str:
+def candidate_ref(repo: dict, name: str) -> str:
+    return ("refs/worktree/traceforge/" if repo.get("linked_candidate") else "refs/traceforge/") + name
+
+
+def fetch_target(
+    root: Path, url: str, branch: str, *, ref_type: str = "BRANCH", ref: str = "refs/traceforge/remote"
+) -> str:
     if not url or url.startswith("-") or not branch or branch.startswith("-"):
         raise UpdateError("任务未配置有效的远端仓库和分支")
-    ref = branch if branch.startswith("refs/heads/") else f"refs/heads/{branch}"
-    git(root, "check-ref-format", ref)
-    git(root, "fetch", "--no-tags", "--no-recurse-submodules", "--", url, f"+{ref}:refs/traceforge/remote")
-    return git(root, "rev-parse", "refs/traceforge/remote^{commit}")
+    namespace = "refs/tags/" if ref_type == "TAG" else "refs/heads/"
+    upstream = branch if branch.startswith(namespace) else namespace + branch
+    git(root, "check-ref-format", upstream)
+    git(root, "fetch", "--no-tags", "--no-recurse-submodules", "--", url, f"+{upstream}:{ref}")
+    return git(root, "rev-parse", ref + "^{commit}")
 
 
-def prepare(source: Path, destination: Path, *, url: str, branch: str, baseline: str) -> dict:
+def prepare(
+    source: Path,
+    destination: Path,
+    *,
+    url: str,
+    branch: str,
+    baseline: str,
+    ref_type: str = "BRANCH",
+    register=None,
+    populate=None,
+) -> dict:
     head, source_tree = git(source, "rev-parse", "HEAD"), tree(source)
     # A synthetic child of the actual HEAD retains the full task history for
     # merge-base selection, including commits made by the Agent.
     commit = git(source, "commit-tree", source_tree, "-p", head, data=b"TraceForge task output\n")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    git(source, "clone", "--no-hardlinks", "--no-checkout", "--", str(source), str(destination))
-    git(destination, "config", "core.longpaths", "true")
-    git(destination, "fetch", "--no-tags", str(source), commit)
-    target = fetch_target(destination, url, branch)
+    config = {"linked_candidate": register is not None}
+    if register is not None:
+        register(destination, head)
+    else:
+        git(source, "clone", "--no-hardlinks", "--no-checkout", "--", str(source), str(destination))
+        git(destination, "config", "core.longpaths", "true")
+        git(destination, "fetch", "--no-tags", str(source), commit)
+    target = fetch_target(destination, url, branch, ref_type=ref_type, ref=candidate_ref(config, "remote"))
     from app.domains.task.services.git_worktree_service import GitWorktreeError
     from app.workspace_host.repository import validate_commit
 
     try:
-        validate_commit(str(destination), commit)
-        validate_commit(str(destination), target)
+        validate_commit(str(destination), commit, guard_links=bool(register))
+        validate_commit(str(destination), target, guard_links=bool(register))
     except GitWorktreeError as exc:
         raise UpdateError(str(exc), "UNSUPPORTED_REPOSITORY") from exc
     base_result = command(destination, "merge-base", commit, target, allowed=(0, 1))
     if not base_result.stdout.strip():
         raise UpdateError("远端与任务没有共同 Git 基线，请检查任务绑定的分支和仓库。", "NO_COMMON_BASE")
     base = base_result.stdout.decode().strip()
-    git(destination, "checkout", "--detach", target)
+    if populate is not None:
+        populate(destination, target)
+    else:
+        git(destination, "checkout", "--detach", target)
     result = command(destination, "merge", "--no-commit", "--no-ff", commit, allowed=(0, 1))
     unresolved = conflicts(destination)
     if result.returncode and not unresolved:
@@ -143,9 +174,10 @@ def prepare(source: Path, destination: Path, *, url: str, branch: str, baseline:
         destination,
         "update-ref",
         "--stdin",
-        data=f"update refs/traceforge/task {commit}\nupdate refs/traceforge/base {base}\n".encode(),
+        data=f"update {candidate_ref(config, 'task')} {commit}\nupdate {candidate_ref(config, 'base')} {base}\n".encode(),
     )
     return {
+        **config,
         "source_head": head,
         "source_tree": source_tree,
         "task_commit": commit,
@@ -293,14 +325,15 @@ def finish_candidate(root: Path, repo: dict) -> str:
         raise UpdateError("请先处理全部仓库的冲突。", "CONFLICTS_REMAIN")
     result_tree = git(root, "write-tree")
     commit = git(root, "commit-tree", result_tree, "-p", repo["target"], data=b"TraceForge reviewed candidate\n")
-    git(root, "update-ref", "refs/traceforge/result", commit)
+    git(root, "update-ref", candidate_ref(repo, "result"), commit)
     return commit
 
 
 def install(source: Path, staging: Path, repo: dict, candidate: str):
     # Preflight verified the complete input tree before any repo is changed.
     # A checkpoint covers compensation; hidden refs retain committed history.
-    git(source, "fetch", "--no-tags", str(staging), candidate)
+    if not repo.get("linked_candidate"):
+        git(source, "fetch", "--no-tags", str(staging), candidate)
     git(
         source,
         "update-ref",

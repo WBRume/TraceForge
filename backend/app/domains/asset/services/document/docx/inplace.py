@@ -8,7 +8,6 @@
 
 import copy
 import io
-import os
 from typing import Any
 
 try:
@@ -119,14 +118,17 @@ def apply_blocks_to_docx_inplace(
     """在原 docx 上按 final_blocks 做原位编辑;成功返回新字节,失败返回 None。"""
     if DocxDocument is None:
         return None
-    if not original_path or not os.path.isfile(original_path):
+    if not original_path:
         return None
     base_list = [b for b in (base_blocks or []) if isinstance(b, dict)]
     final_list = [b for b in (final_blocks or []) if isinstance(b, dict)]
     if not base_list or not final_list:
         return None
     try:
-        doc = DocxDocument(original_path)
+        from app.domains.asset.services.document.storage import open_original
+
+        with open_original(original_path) as source:
+            doc = DocxDocument(source)
     except Exception:
         return None
 

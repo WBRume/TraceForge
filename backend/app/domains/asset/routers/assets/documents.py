@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from app.dependencies import get_current_user, get_db
 from app.domains.asset.routers.assets.transport import ReviewRoute
@@ -17,10 +18,12 @@ from app.domains.asset.schemas.asset import (
 )
 from app.domains.asset.services import asset_service
 from app.domains.asset.services.document import repository as document_repository
+from app.domains.asset.services.document import storage as document_storage
 from app.domains.asset.services.review import documents as asset_review_documents
 from app.domains.asset.services.review import policy as asset_review_policy
 from app.domains.asset.services.review import serialization as asset_review_serialization
 from app.domains.auth.models.user import User
+from app.workspace_host.binary import chunks
 
 router = APIRouter(route_class=ReviewRoute)
 
@@ -47,6 +50,20 @@ def get_asset_original_file(
         version = asset_review_documents.ensure_active_version(db, asset)
     if not version or not str(version.original_path or "").strip():
         raise HTTPException(status_code=404, detail="Version file not found")
+    if version.original_path.startswith(document_storage.MANAGED_PREFIX):
+        try:
+            source = document_storage.open_original(version.original_path)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Version file missing on execution node") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=getattr(exc, "status_code", 409), detail=str(exc)) from exc
+        name = version.original_path.rsplit("/", 1)[-1]
+        return StreamingResponse(
+            chunks(source),
+            media_type=version.original_mime or "application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+            background=BackgroundTask(source.close),
+        )
     path = os.path.abspath(version.original_path)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="Version file missing on disk")

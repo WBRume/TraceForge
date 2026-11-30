@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import re
 import shutil
 import tempfile
 import time
@@ -19,7 +20,7 @@ from app.domains.task.services.git_worktree_service import GitWorktreeError
 
 from .host import WorkspaceHost
 from .layout import inside, relative, segment
-from .repository import allowed_url, git, validate_commit
+from .repository import allowed_url, git, git_result, validate_commit
 
 
 class DiskOperations:
@@ -111,6 +112,7 @@ class DiskOperations:
         provider: Literal["opencode", "none", "claude", "dsh"] = "none",
         session_id: str | None = None,
         backup: str | None = None,
+        preserve_backup: bool = False,
     ):
         from app.domains.task.services import task_session_snapshot_service as snapshots
 
@@ -137,6 +139,7 @@ class DiskOperations:
                 str(self.layout.task(task_id)),
                 str(current),
                 managed_git_dirs=admins,
+                preserve_backup=preserve_backup,
             )
         if session_id:
             segment(session_id)
@@ -337,10 +340,56 @@ class DiskOperations:
         if collaboration.is_dir():
             shutil.rmtree(collaboration)
 
+    def remove_asset(self, task_id: str, asset_id: str, version_id: str, name: str) -> None:
+        from .asset_files import remove
+
+        remove(self.host, task_id, asset_id, version_id, name)
+
+    def spec_materialize(self, task_id: str, asset_id: str, version_id: str, name: str) -> str:
+        from .asset_files import materialize_spec
+
+        return materialize_spec(self.host, task_id, asset_id, version_id, name)
+
+    def claude_catalog(self, task_id: str) -> dict:
+        from app.agents.adapters.claude_code.models import model_catalog
+
+        return model_catalog(str(self.layout.task(task_id)))
+
+    def human_delta(
+        self,
+        task_id: str,
+        repository: str,
+        source_type: Literal["COMMIT", "MR", "FILE_PATH"],
+        baseline: str,
+        source_ref: str = "",
+        paths: list[str] | None = None,
+    ) -> str:
+        worktree = self.repository(task_id, repository)
+        base = next(
+            base for base, path, _ in self.host._entries(task_id, self.host.require_state(task_id)) if path == worktree
+        )
+        refs = [baseline] if source_type == "FILE_PATH" else [baseline, source_ref]
+        if any(not re.fullmatch(r"[a-fA-F0-9]{4,64}", sha) for sha in refs):
+            raise GitWorktreeError("证据中缺少有效的 Git 提交标识。", status_code=422)
+        with self.layout.lock("repo", str(base)):
+            if any(git_result(base, "cat-file", "-e", sha + "^{commit}").returncode for sha in refs):
+                git(base, "fetch", "--no-tags", "--no-recurse-submodules", "origin")
+            for sha in refs:
+                git(base, "rev-parse", "--verify", sha + "^{commit}")
+        if source_type == "FILE_PATH":
+            selected = [relative(path) for path in paths or []]
+            if not selected:
+                raise GitWorktreeError("文件证据缺少仓库相对路径。", status_code=422)
+            return git(worktree, "--literal-pathspecs", "diff", "--binary", "--find-renames", baseline, "--", *selected)
+        return git(base, "diff", "--binary", "--find-renames", f"{baseline}..{source_ref}", "--")
+
     def prune(self, task_id: str, workspace_id: str, keep: list[str], update_id: str | None = None) -> None:
         from app.domains.task.services.task_session_snapshot_service import _cleanup_checkpoint_sync
 
-        protected = {self.checkpoint(task_id, path) for path in keep}
+        protected = set()
+        for item in keep:
+            path = self.checkpoint(task_id, item.replace("\\", "/"))
+            protected.add(path if path.name.startswith("turn-") else path.parent)
         root = self.layout.root / "snapshots"
         cutoff = time.time() - settings.WORKSPACE_UNDO_TTL_HOURS * 3600
         for workspace in root.glob(segment(workspace_id) + "_*"):
@@ -349,10 +398,18 @@ class DiskOperations:
                     path = self.checkpoint(task_id, str(checkpoint))
                     if path not in protected and path.is_dir() and path.stat().st_mtime < cutoff:
                         _cleanup_checkpoint_sync(str(path))
+        from . import candidates
+
         updates = inside(root, root / "repository-updates" / task_id)
         for path in updates.iterdir() if updates.is_dir() else ():
-            if path.name != update_id and path.is_dir() and not path.is_symlink() and path.stat().st_mtime < cutoff:
-                shutil.rmtree(inside(updates, path))
+            candidate_cutoff = time.time() - settings.WORKSPACE_UPDATE_CANDIDATE_TTL_HOURS * 3600
+            if (
+                path.name != update_id
+                and path.is_dir()
+                and not path.is_symlink()
+                and path.stat().st_mtime < candidate_cutoff
+            ):
+                candidates.discard(self.host, task_id, inside(updates, path), keep_journal=True)
 
     def repository_update(
         self,
@@ -378,13 +435,12 @@ class DiskOperations:
     ):
         from app.domains.task.services.repository_updates import files
 
+        from . import candidates
+
         updates = self.layout.root / "snapshots" / "repository-updates" / task_id
         directory = inside(self.layout.root / "snapshots", updates / str(operation_id))
         if action == "discard":
-            if (options or {}).get("keep_journal"):
-                directory = inside(directory, directory / "candidate")
-            if directory.is_dir():
-                shutil.rmtree(directory)
+            candidates.discard(self.host, task_id, directory, keep_journal=bool((options or {}).get("keep_journal")))
             return None
         if candidate != "candidate" and not (candidate.startswith("a-") and UUID(candidate[2:]).hex == candidate[2:]):
             raise GitWorktreeError("代码更新候选目录无效。", status_code=422)
@@ -395,7 +451,15 @@ class DiskOperations:
             return str(candidate_root)
         original = self.repository(task_id, repository["rel_path"])
         staging = inside(candidate_root, candidate_root / repository["rel_path"])
+        base = next(
+            base
+            for base, worktree, _ in self.host._entries(task_id, self.host.require_state(task_id))
+            if worktree == original
+        )
         if action == "adapt_create":
+            if self.host.pool and repository.get("linked_candidate"):
+                candidates.adapt(self.host, base, staging, repository)
+                return str(candidate_root)
             preview = inside(directory, directory / "candidate" / repository["rel_path"])
             if staging.is_dir():
                 shutil.rmtree(staging)
@@ -406,13 +470,20 @@ class DiskOperations:
             return None
         if action == "prepare":
             allowed_url(self.layout, repository["url"])
+            if self.host.pool:
+                return candidates.prepare(self.host, base, original, staging, repository)
         return files.execute(action, original, staging, repository, {**(options or {}), "retry": True})
 
 
 HOST_OPERATIONS = {
     "workspace.create": "create_workspace",
     "workspace.prepare": "prepare_repository",
+    "workspace.prepare_batch": "prepare_workspace",
     "workspace.archive": "archive_workspace",
+    "workspace.preview_prepare": "prepare_preview",
+    "workspace.preview_result": "preview_result",
+    "workspace.preview_release": "release_preview",
+    "workspace.scan_repository": "scan_repository",
     "task.register": "register",
     "task.materialize": "materialize",
     "task.activate": "activate",
@@ -432,6 +503,10 @@ DISK_OPERATIONS = {
     "task.skill_file": "skill_file",
     "task.rules": "rules",
     "task.archive_snapshots": "archive_snapshots",
+    "task.asset_remove": "remove_asset",
+    "task.spec_materialize": "spec_materialize",
+    "task.human_delta": "human_delta",
+    "task.claude_catalog": "claude_catalog",
     "task.prune": "prune",
     "task.repository_update": "repository_update",
     "task.collaboration": "collaboration",
@@ -444,6 +519,8 @@ def _validated(owner: type, key: str):
 
 
 def dispatch(host: WorkspaceHost, name: str, payload: dict):
+    from .collaboration import STORE_ACTIONS
+
     if name in HOST_OPERATIONS:
         instance, method = host, HOST_OPERATIONS[name]
     elif name in DISK_OPERATIONS:
@@ -456,7 +533,14 @@ def dispatch(host: WorkspaceHost, name: str, payload: dict):
             task_id = payload.get("task_id")
             if not isinstance(task_id, str):
                 raise GitWorktreeError("任务标识缺失。", status_code=400)
-            with host.layout.lock("task", segment(task_id)):
+            task_id = segment(task_id)
+            if name == "task.collaboration" and payload.get("action") in STORE_ACTIONS:
+                with host.layout.lock("collaboration-store", task_id, shared=True):
+                    return function(instance, **payload)
+            with host.layout.lock("task", task_id):
+                if name in {"task.archive_snapshots", "task.prune"}:
+                    with host.layout.lock("collaboration-store", task_id):
+                        return function(instance, **payload)
                 if name in DISK_OPERATIONS and _requires_live_tree(name, payload):
                     host.activate(task_id)
                 return function(instance, **payload)
@@ -466,10 +550,12 @@ def dispatch(host: WorkspaceHost, name: str, payload: dict):
 
 
 def _requires_live_tree(name: str, payload: dict) -> bool:
-    if name in {"task.archive_snapshots", "task.prune"}:
+    if name in {"task.archive_snapshots", "task.prune", "task.asset_remove"}:
         return False
     if name == "task.snapshot":
         return payload.get("action") not in {"cleanup", "exists"}
     if name == "task.repository_update":
         return payload.get("action") != "discard"
+    if name == "task.human_delta":
+        return payload.get("source_type") == "FILE_PATH"
     return True

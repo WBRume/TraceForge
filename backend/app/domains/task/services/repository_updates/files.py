@@ -54,7 +54,7 @@ def create_adaptation(source: Path, destination: Path, target: str) -> None:
 
 
 def validate_adaptation(candidate: Path, repo: dict) -> None:
-    if git.git(candidate, "rev-parse", "refs/traceforge/task") != repo["task_commit"]:
+    if git.git(candidate, "rev-parse", git.candidate_ref(repo, "task")) != repo["task_commit"]:
         raise UpdateError("适配过程修改了原成果引用，请重新检查。")
     if git.conflicts(candidate):
         raise UpdateError("Agent 适配仍有未解决的 Git 冲突。")
@@ -77,7 +77,14 @@ def execute(action: str, original: Path, root: Path, repo: dict, options: dict):
     if action == "prepare":
         if root.exists() and options.get("retry"):
             shutil.rmtree(root)
-        return git.prepare(original, root, url=repo["url"], branch=repo["branch"], baseline=repo["baseline"])
+        return git.prepare(
+            original,
+            root,
+            url=repo["url"],
+            branch=repo["branch"],
+            baseline=repo["baseline"],
+            ref_type=repo.get("ref_type") or "BRANCH",
+        )
     if action == "compare":
         return (
             git.git(original, "rev-parse", "HEAD") == repo["source_head"] and git.tree(original) == repo["source_tree"]

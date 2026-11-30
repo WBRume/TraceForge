@@ -17,6 +17,7 @@ import tempfile
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import BinaryIO
 
@@ -61,9 +62,22 @@ def read_blobs(directory: str, objects: list[tuple[str, int]], *, max_blob_size:
             total += size
 
 
-def git(root: str, args: list[str], data: bytes | None = None, *, stdin_file: BinaryIO | None = None) -> bytes:
+def git(
+    root: str,
+    args: list[str],
+    data: bytes | None = None,
+    *,
+    stdin_file: BinaryIO | None = None,
+    stdout_file: BinaryIO | None = None,
+) -> bytes:
     result = run_git(
-        args, cwd=root, decode_text=False, input_data=data, stdin_file=stdin_file, unset_env=GIT_REPOSITORY_ENV_VARS
+        args,
+        cwd=root,
+        decode_text=False,
+        input_data=data,
+        stdin_file=stdin_file,
+        stdout_file=stdout_file,
+        unset_env=GIT_REPOSITORY_ENV_VARS,
     )
     if result.returncode:
         raise ValueError(f"Snapshot Git {args[0]} failed: {result.stderr.decode('utf-8', 'replace')[-500:]}")
@@ -71,10 +85,21 @@ def git(root: str, args: list[str], data: bytes | None = None, *, stdin_file: Bi
 
 
 def shadow_git(
-    directory: str, args: list[str], data: bytes | None = None, *, stdin_file: BinaryIO | None = None
+    directory: str,
+    args: list[str],
+    data: bytes | None = None,
+    *,
+    stdin_file: BinaryIO | None = None,
+    stdout_file: BinaryIO | None = None,
 ) -> bytes:
     """Keep GIT_DIR short; Git checks its UTF-8 length even with longpaths enabled."""
-    return git(directory, ["--git-dir=.", "-c", "core.longpaths=true", *args], data, stdin_file=stdin_file)
+    return git(
+        directory,
+        ["--git-dir=.", "-c", "core.longpaths=true", *args],
+        data,
+        stdin_file=stdin_file,
+        stdout_file=stdout_file,
+    )
 
 
 def nul(paths) -> bytes:
@@ -638,18 +663,20 @@ def retain_checkpoint(payload: dict, task_root: str, object_store: str, checkpoi
     return result
 
 
-def validate(payload: dict) -> dict:
+def validate(payload: dict, *, rehash: bool = True) -> dict:
     result = entries(payload)
     objects = defaultdict(set)
-    for item in result.values():
-        objects[item["git_dir"]].add((item["oid"], item["size"]))
+    if rehash:
+        for item in result.values():
+            objects[item["git_dir"]].add((item["oid"], item["size"]))
     for part in payload["partitions"]:
         directory = part["git_dir"]
         # Validate connectivity, then hash the blobs reachable from this cut.
         # Full fsck also decompresses objects from unrelated history and turns.
         shadow_git(directory, ["fsck", "--connectivity-only", "--no-reflogs", "--no-dangling", part["tree"]])
-        for _ in read_blobs(directory, sorted(objects[directory]), max_blob_size=None):
-            pass
+        if rehash:
+            for _ in read_blobs(directory, sorted(objects[directory]), max_blob_size=None):
+                pass
     return result
 
 
@@ -701,14 +728,14 @@ def _restore_worktree_files(root, current, saved, before, desired, changed):
         if os.path.isdir(path):
             os.rmdir(path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        data = shadow_git(item["git_dir"], ["cat-file", "blob", item["oid"]])
         if item["mode"] == "120000" and rel not in saved.get("link_placeholders", []):
+            data = next(read_blobs(item["git_dir"], [(item["oid"], item["size"])]))[1]
             os.symlink(os.fsdecode(data), path, target_is_directory=rel in saved.get("directory_links", []))
         else:
             fd, temporary = tempfile.mkstemp(prefix=".restore-", dir=os.path.dirname(path))
             try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
+                with os.fdopen(fd, "w+b") as handle:
+                    _write_verified_blob(item, handle)
                 os.chmod(temporary, saved["modes"][rel])
                 os.replace(temporary, path)
             finally:
@@ -716,7 +743,32 @@ def _restore_worktree_files(root, current, saved, before, desired, changed):
                     os.remove(temporary)
 
 
-def restore(checkpoint: str, root: str, backup: str, *, managed_git_dirs: dict[str, str] | None = None) -> None:
+def _write_verified_blob(item: dict, handle: BinaryIO) -> None:
+    shadow_git(item["git_dir"], ["cat-file", "blob", item["oid"]], stdout_file=handle)
+    if handle.tell() != item["size"]:
+        raise ValueError("Snapshot blob is incomplete")
+    handle.seek(0)
+    algorithm = "sha1" if len(item["oid"]) == 40 else "sha256"
+    checksum = hashlib.new(algorithm, f"blob {item['size']}\0".encode(), usedforsecurity=False)
+    for block in iter(lambda: handle.read(256 * 1024), b""):
+        checksum.update(block)
+    if checksum.hexdigest() != item["oid"]:
+        raise ValueError("Snapshot blob checksum differs")
+
+
+def _drop_capture_refs(payload: dict) -> None:
+    for part in payload["partitions"]:
+        shadow_git(part["git_dir"], ["update-ref", "-d", part["ref"]])
+
+
+def restore(
+    checkpoint: str,
+    root: str,
+    backup: str,
+    *,
+    managed_git_dirs: dict[str, str] | None = None,
+    preserve_backup: bool = False,
+) -> None:
     from app.domains.task.services import task_session_snapshot_service as service
 
     started = time.perf_counter()
@@ -724,8 +776,8 @@ def restore(checkpoint: str, root: str, backup: str, *, managed_git_dirs: dict[s
         saved = json.load(handle)
     if saved["version"] != VERSION or os.path.normcase(saved["task_root"]) != os.path.normcase(os.path.abspath(root)):
         raise ValueError("Snapshot worktree identity differs")
-    with files.store_lock(saved["object_store"]):
-        desired = validate(saved)
+    with files.store_lock(saved["object_store"]), ExitStack() as captures:
+        desired = validate(saved, rehash=managed_git_dirs is None)
         validated_at = time.perf_counter()
         logger.info(
             "Snapshot restore validated: root={} files={} elapsed_ms={:.1f}",
@@ -735,6 +787,9 @@ def restore(checkpoint: str, root: str, backup: str, *, managed_git_dirs: dict[s
         )
         _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs)
 
+        replay = preserve_backup and os.path.isfile(os.path.join(backup, "worktree.json"))
+        if replay:
+            backup = captures.enter_context(tempfile.TemporaryDirectory(prefix=".undo-replay-", dir=backup))
         current = capture(
             root,
             [r["repo_rel_path"] for r in saved["repositories"]],
@@ -743,6 +798,8 @@ def restore(checkpoint: str, root: str, backup: str, *, managed_git_dirs: dict[s
             saved["policy"],
             set(saved["tracked"]),
         )
+        if replay:
+            captures.callback(_drop_capture_refs, current)
         before = entries(current)
         backed_up_at = time.perf_counter()
         wanted_repos = {r["repo_rel_path"] for r in saved["repositories"]}
@@ -777,6 +834,8 @@ def restore(checkpoint: str, root: str, backup: str, *, managed_git_dirs: dict[s
             set(saved["tracked"]),
             capture_controls=False,
         )
+        if replay:
+            captures.callback(_drop_capture_refs, verified)
         actual = entries(verified)
         if {p: (e["oid"], e["mode"]) for p, e in actual.items()} != {
             p: (e["oid"], e["mode"]) for p, e in desired.items()

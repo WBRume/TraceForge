@@ -1,6 +1,7 @@
 """Package selected immutable task files using their original relative paths."""
 
 import re
+import shutil
 from tempfile import SpooledTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -33,30 +34,39 @@ def archive(store: content.ObjectStore, files: list[ExportFile]):
         directories.update("/".join(parts[:n]) for n in range(1, len(parts)))
     if paths & directories:
         raise ValueError("ZIP member names collide with directories")
-    known = store.git_objects.known(list({file.sha256 for file in files}))
-    if any(file.sha256 not in known for file in files):
+    sizes = store.object_sizes(list({file.sha256 for file in files}))
+    if any(file.sha256 not in sizes for file in files):
         raise FileNotFoundError("A selected task file is unavailable")
-    if sum(known[file.sha256][2] for file in files) > content.MAX_MANIFEST_BYTES:
+    if sum(sizes[file.sha256] for file in files) > content.MAX_MANIFEST_BYTES:
         raise OverflowError("Selected task files exceed the 512 MiB export limit")
 
     output = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")  # noqa: SIM115 - closed by the response
     try:
         with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
-            batch = {}
-            size = 0
-            for file in files:
-                item = known[file.sha256]
-                batch.setdefault(file.sha256, []).append(file.path)
-                size += item[2]
-                if size >= 8 * 1024 * 1024 or len(batch) >= 250:
-                    _write_batch(archive, store, known, batch)
-                    batch, size = {}, 0
-            _write_batch(archive, store, known, batch)
+            if store.host:
+                for file in files:
+                    with store.open_file(file.sha256) as source, archive.open(file.path, "w") as target:
+                        shutil.copyfileobj(source, target, length=256 * 1024)
+            else:
+                _write_local(archive, store, files, sizes)
         output.seek(0)
     except BaseException:
         output.close()
         raise
     return output
+
+
+def _write_local(archive, store, files, sizes):
+    known = store.git_objects.known(list(sizes))
+    batch = {}
+    size = 0
+    for file in files:
+        batch.setdefault(file.sha256, []).append(file.path)
+        size += sizes[file.sha256]
+        if size >= 8 * 1024 * 1024 or len(batch) >= 250:
+            _write_batch(archive, store, known, batch)
+            batch, size = {}, 0
+    _write_batch(archive, store, known, batch)
 
 
 def _write_batch(archive, store, known, paths) -> None:

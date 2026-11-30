@@ -48,6 +48,8 @@ from app.domains.workspace_asset.services.requirements.preview.prompt import (
 from app.domains.workspace_asset.services.requirements.queries import get_requirement
 from app.domains.workspace_asset.services.requirements.segmentation import document_metadata
 
+from . import hosted
+
 logger = get_logger(__name__, category="workspace_asset")
 
 
@@ -294,6 +296,8 @@ def prepare_requirement_import_sync(
         "workspace_id": str(job.workspace_id),
         "creator_id": str(job.creator_id),
         "project_path": project_path,
+        "workspace_preview": (job.context_json or {}).get("workspace_preview")
+        or hosted.specification(db, job.workspace_id),
         "prompt": prompt,
         "backend_name": backend_name,
     }
@@ -415,6 +419,7 @@ def prepare_requirement_split_sync(
         "creator_id": str(job.creator_id),
         "content": content,
         "project_path": project_path,
+        "workspace_preview": context.get("workspace_preview") or hosted.specification(db, job.workspace_id),
         "prompt": prompt,
         "backend_name": backend_name,
     }
@@ -523,6 +528,26 @@ def _attempt_boot_id(attempt) -> str:
     return str(attempt.worker_boot_id) if attempt else WORKER_BOOT_ID
 
 
+async def _run_preview_turn(prepared: dict, job_id: str, run_token: str | None, *, split: bool = False):
+    def validate_split(value):
+        if len(value.items) < 2:
+            raise DomainToolError("需求拆分至少需要两个独立条目")
+
+    async with hosted.checkout(prepared, job_id, run_token, split=split) as (directory, tools):
+        return await run_domain_turn(
+            prepared["prompt"],
+            directory,
+            tool=DomainTool(
+                "submit_requirements", "正在生成需求草案", RequirementSubmission, validate_split if split else None
+            ),
+            permission_mode="read-only",
+            should_cancel=lambda: ai_job_runtime.is_cancel_requested(job_id),
+            backend_name=prepared["backend_name"],
+            **({"run_token": run_token} if run_token else {}),
+            **({"managed_tools": tools} if tools else {}),
+        )
+
+
 async def run_requirement_import_preview_job(job_id: str, run_token: str | None = None) -> bool:
     """三段式：准备段（DB 线程）→ CLI（零 session）→ 收尾段（DB 线程）。
 
@@ -562,15 +587,7 @@ async def run_requirement_import_preview_job(job_id: str, run_token: str | None 
             return False
         # CLI 调用期间不持有任何 DB session；should_cancel 走统一取消信号
         # （ai-jobs cancel 通道），各 backend 由 bridge.cancel() 收敛
-        ai_result = await run_domain_turn(
-            prepared["prompt"],
-            prepared["project_path"],
-            tool=DomainTool("submit_requirements", "正在生成需求草案", RequirementSubmission),
-            permission_mode="read-only",
-            should_cancel=lambda: ai_job_runtime.is_cancel_requested(job_id),
-            backend_name=prepared["backend_name"],
-            **({"run_token": run_token} if run_token else {}),
-        )
+        ai_result = await _run_preview_turn(prepared, job_id, run_token)
         # 证据必须在事件循环线程解析：DB executor 线程读取不到 attempt
         # ContextVar。provider 的终局结果对象必须在此处进入
         # evidence：远程会话已建立且 provider 正常返回时，
@@ -680,19 +697,7 @@ async def run_requirement_split_preview_job(job_id: str, run_token: str | None =
 
         # CLI 调用期间不持有任何 DB session；should_cancel 走统一取消信号
         # （ai-jobs cancel 通道），各 backend 由 bridge.cancel() 收敛
-        def validate_split(value):
-            if len(value.items) < 2:
-                raise DomainToolError("需求拆分至少需要两个独立条目")
-
-        ai_result = await run_domain_turn(
-            prepared["prompt"],
-            prepared["project_path"],
-            tool=DomainTool("submit_requirements", "正在生成需求草案", RequirementSubmission, validate_split),
-            permission_mode="read-only",
-            should_cancel=lambda: ai_job_runtime.is_cancel_requested(job_id),
-            backend_name=backend_name,
-            **({"run_token": run_token} if run_token else {}),
-        )
+        ai_result = await _run_preview_turn(prepared, job_id, run_token, split=True)
         # 证据必须在事件循环线程解析。provider 的终局结果对象
         # 必须在此处进入 evidence：远程会话已建立且
         # provider 正常返回时，收敛必须看到 provider_outcome_seen=True，

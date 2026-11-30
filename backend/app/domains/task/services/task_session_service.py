@@ -8,14 +8,14 @@ from datetime import datetime
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy.orm import Session
 
 from app.core.distributed_lock import get_lock_provider, lock_task
 from app.core.feature_settings import feature_settings as settings
 from app.core.logging import get_logger
-from app.core.offload import run_db, run_db_txn_with_bind
+from app.core.offload import run_db, run_db_txn_with_bind, run_git_job
 from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
 from app.domains.ai.schemas.websocket import WSMessage
 from app.domains.ai.services.jobs import registry as ai_job_registry
@@ -47,8 +47,14 @@ from app.domains.task.services.task_session_turn_service import (
 from app.domains.websocket.ws.manager import manager
 from app.domains.workspace_asset.models.workspace_asset import SddAiOutput, SddDecision, SddEvidence
 from app.engine.session import get_engine
+from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="task_session_undo")
+
+_RESTORING_WORKTREE = "RESTORING_WORKTREE"
+_WORKTREE_RESTORED = "WORKTREE_RESTORED"
+_REVERTING_PROVIDER = "REVERTING_PROVIDER"
+_PROVIDER_REVERTED = "PROVIDER_REVERTED"
 
 
 __all__ = [
@@ -491,6 +497,15 @@ def _prepare_undo_sync(
     )
     operation.status = TaskSessionOperationStatus.REVERTING
     operation.error_code = operation.error_message = operation.finished_at = None
+    host = workspace_host.task_profile(task)
+    managed = bool(host and target.provider == "opencode")
+    backup_name = "current-worktree" if not recovering else f"recovery-worktree-{uuid4().hex}"
+    if managed:
+        backup_name = "recovery-worktree-" + uuid5(NAMESPACE_URL, f"undo:{task.id}:{operation_id}").hex
+        operation.phase = operation.phase or _RESTORING_WORKTREE
+    backup = workspace_host.checkpoint_child(host, str(target.checkpoint_path), backup_name)
+    if managed:
+        operation.current_state_backup_path = backup
     db.add(operation)
     task.session_revision = int(getattr(task, "session_revision", 0) or 0) + 1
     for turn in suffix:
@@ -525,9 +540,10 @@ def _prepare_undo_sync(
         "restored_content": str(target_message.content),
         "operation_id": operation_id,
         "recovering": recovering,
-        "current_backup": os.path.join(
-            str(target.checkpoint_path), "current-worktree" if not recovering else f"recovery-worktree-{uuid4().hex}"
-        ),
+        "current_backup": backup,
+        "managed_undo": managed,
+        "workspace_host": host,
+        "undo_phase": operation.phase,
     }
 
 
@@ -661,9 +677,8 @@ async def _compensate_undo_state(
             await task_session_snapshot_service.restore_worktree(
                 context["current_backup"],
                 context["project_path"],
-                os.path.join(
-                    str(target.checkpoint_path),
-                    "current-recovery-worktree",
+                workspace_host.checkpoint_child(
+                    context.get("workspace_host"), str(target.checkpoint_path), "current-recovery-worktree"
                 ),
             )
         except Exception as worktree_exc:
@@ -693,12 +708,155 @@ async def _notify_undo(task_id: str, operation_id: str, result: dict[str, Any]) 
     except Exception:
         logger.exception("Task session undo broadcast failed: task={}, operation={}", task_id, operation_id)
 
+
+def _managed_undo_target(db, task_id: str, message_id: str, operation_id: str) -> tuple[dict, str] | None:
+    task = db.get(SddTask, task_id)
+    host = workspace_host.task_profile(task) if task else None
+    if not host or db.query(TaskSessionOperation.id).filter_by(task_id=task_id, operation_id=operation_id).first():
+        return None
+    turn, _ = _load_turn_target(db, task, message_id)
+    return (host, turn.checkpoint_path) if turn.provider == "opencode" else None
+
+
+def _set_undo_phase(db, context: dict, phase: str) -> None:
+    operation = (
+        db.query(TaskSessionOperation)
+        .filter_by(
+            task_id=context["task_id"],
+            operation_id=context["operation_id"],
+            status=TaskSessionOperationStatus.REVERTING,
+        )
+        .one()
+    )
+    operation.phase = phase
+
+
+async def _run_managed_undo(run_txn, context: dict, task_snapshot, actor_user_id: str) -> dict:
+    task_id, operation_id = context["task_id"], context["operation_id"]
+    target = context["target"]
+    phase = context["undo_phase"]
+    try:
+        await _stop_engine_and_wait(task_id)
+        await skill_runtime_trace_service.wait_for_pending_writes(
+            float(getattr(settings, "TASK_SESSION_REVERT_WAIT_SECONDS", 30.0) or 30.0)
+        )
+        if phase == _RESTORING_WORKTREE:
+            await run_git_job(
+                workspace_host.call,
+                "task.snapshot",
+                profile=context["workspace_host"],
+                operation_key=f"undo:{task_id}:{operation_id}:worktree",
+                task_id=task_id,
+                action="restore",
+                checkpoint=target.checkpoint_path.replace("\\", "/"),
+                backup=context["current_backup"],
+                preserve_backup=True,
+            )
+            await run_txn(lambda db: _set_undo_phase(db, context, _WORKTREE_RESTORED))
+        if phase != _PROVIDER_REVERTED:
+            await run_txn(lambda db: _set_undo_phase(db, context, _REVERTING_PROVIDER))
+            await _restore_provider_for_suffix(
+                task_snapshot, target, context["suffix"], recovering=context["recovering"]
+            )
+            await run_txn(lambda db: _set_undo_phase(db, context, _PROVIDER_REVERTED))
+        return await run_txn(
+            lambda db: _complete_undo_sync(db, context=context, actor_user_id=actor_user_id, forked_dsh_session_id=None)
+        )
+    except Exception as exc:
+        result = await run_txn(
+            lambda db: _read_committed_undo(db, task_id, operation_id, context["target_message_id"], actor_user_id)
+        )
+        if result is not None:
+            return result
+        await run_txn(lambda db: _fail_undo_sync(db, task_id=task_id, operation_id=operation_id))
+        if isinstance(exc, TaskSessionUndoError):
+            raise
+        raise TaskSessionUndoError("撤回尚未完成，请重试同一操作。恢复快照已保留。", code="UNDO_FAILED") from exc
+
     try:
         from app.domains.websocket.ws.public_share_manager import notify_task_shares_history_changed
 
         await notify_task_shares_history_changed(task_id)
     except Exception:
         logger.exception("Task session undo share nudge failed: task={}", task_id)
+
+
+async def _run_legacy_undo(run_txn, context: dict, task_snapshot, actor_user_id: str) -> dict:
+    resolved_task_id, operation_id = context["task_id"], context["operation_id"]
+    provider_name, target, suffix = context["provider_name"], context["target"], context["suffix"]
+    message_id = context["target_message_id"]
+    provider_backup_ready = False
+    forked_dsh_session_id: str | None = None
+    commit_started = False
+
+    try:
+        engine_was_stopped = await _stop_engine_and_wait(resolved_task_id)
+        if provider_name in {"dsh", "dsh-webhost", "webhost"} and not engine_was_stopped:
+            await _cancel_dsh_without_engine(context["provider_session_id"], resolved_task_id)
+        await skill_runtime_trace_service.wait_for_pending_writes(
+            float(getattr(settings, "TASK_SESSION_REVERT_WAIT_SECONDS", 30.0) or 30.0)
+        )
+        await run_txn(
+            lambda session: _record_undo_backup_path_sync(
+                session,
+                task_id=resolved_task_id,
+                operation_id=operation_id,
+                path=context["current_backup"],
+            ),
+        )
+        await task_session_snapshot_service.backup_current_provider(
+            str(target.checkpoint_path),
+            str(target.provider or ""),
+            context["project_path"],
+            context["provider_session_id"],
+        )
+        provider_backup_ready = True
+        forked_dsh_session_id = await _restore_provider_for_suffix(
+            task_snapshot,
+            target,
+            suffix,
+            recovering=context["recovering"],
+        )
+        await task_session_snapshot_service.restore_worktree(
+            str(target.checkpoint_path),
+            context["project_path"],
+            context["current_backup"],
+        )
+        commit_started = True
+        result = await run_txn(
+            lambda session: _complete_undo_sync(
+                session,
+                context=context,
+                actor_user_id=actor_user_id,
+                forked_dsh_session_id=forked_dsh_session_id,
+            ),
+        )
+    except Exception as exc:
+        result = None
+        if commit_started:
+            # A lost commit acknowledgement can leave a durable receipt.
+            result = await run_txn(
+                lambda session: _read_committed_undo(
+                    session, resolved_task_id, operation_id, str(message_id), actor_user_id
+                )
+            )
+        if result is None:
+            await _compensate_undo_state(
+                forked_dsh_session_id=forked_dsh_session_id,
+                provider_name=provider_name,
+                target=target,
+                resolved_task_id=resolved_task_id,
+                operation_id=operation_id,
+                provider_backup_ready=provider_backup_ready,
+                context=context,
+            )
+            await run_txn(lambda session: _fail_undo_sync(session, task_id=resolved_task_id, operation_id=operation_id))
+            if isinstance(exc, TaskSessionUndoError):
+                raise
+            logger.exception("Task session undo failed: task={}, operation={}", resolved_task_id, operation_id)
+            raise TaskSessionUndoError("Undo failed; recovery checkpoint retained", code="UNDO_FAILED") from exc
+
+    return result
 
 
 async def undo_task_message(
@@ -739,6 +897,21 @@ async def undo_task_message(
         resolved_task_id,
         ttl=max(120, int(getattr(settings, "TASK_LOCK_TTL_SECONDS", 120) or 120)),
     ):
+        preflight = await run_txn(
+            lambda session: _managed_undo_target(session, resolved_task_id, str(message_id), operation_id)
+        )
+        if preflight is not None:
+            profile, checkpoint = preflight
+            exists = await run_git_job(
+                workspace_host.call,
+                "task.snapshot",
+                profile=profile,
+                task_id=resolved_task_id,
+                action="exists",
+                checkpoint=checkpoint.replace("\\", "/"),
+            )
+            if not exists:
+                raise TaskSessionUndoError("撤回所需的代码快照已缺失。", code="UNDO_NO_CHECKPOINT")
         context = await run_txn(
             lambda session: _prepare_undo_sync(
                 session,
@@ -752,87 +925,13 @@ async def undo_task_message(
             if not defer_finalization:
                 await finalize_undo(resolved_task_id, operation_id, run_txn)
             return context["duplicate_result"]
-        provider_name = context["provider_name"]
-        target = context["target"]
-        suffix = context["suffix"]
         task_snapshot = SimpleNamespace(
             id=context["task_id"],
             project_path=context["project_path"],
             session_id=context["task_session_id"],
         )
-        provider_backup_ready = False
-        forked_dsh_session_id: str | None = None
-        commit_started = False
-
-        try:
-            engine_was_stopped = await _stop_engine_and_wait(resolved_task_id)
-            if provider_name in {"dsh", "dsh-webhost", "webhost"} and not engine_was_stopped:
-                await _cancel_dsh_without_engine(context["provider_session_id"], resolved_task_id)
-            await skill_runtime_trace_service.wait_for_pending_writes(
-                float(getattr(settings, "TASK_SESSION_REVERT_WAIT_SECONDS", 30.0) or 30.0)
-            )
-            await run_txn(
-                lambda session: _record_undo_backup_path_sync(
-                    session,
-                    task_id=resolved_task_id,
-                    operation_id=operation_id,
-                    path=context["current_backup"],
-                ),
-            )
-            await task_session_snapshot_service.backup_current_provider(
-                str(target.checkpoint_path),
-                str(target.provider or ""),
-                context["project_path"],
-                context["provider_session_id"],
-            )
-            provider_backup_ready = True
-            forked_dsh_session_id = await _restore_provider_for_suffix(
-                task_snapshot,
-                target,
-                suffix,
-                recovering=context["recovering"],
-            )
-            await task_session_snapshot_service.restore_worktree(
-                str(target.checkpoint_path),
-                context["project_path"],
-                context["current_backup"],
-            )
-            commit_started = True
-            result = await run_txn(
-                lambda session: _complete_undo_sync(
-                    session,
-                    context=context,
-                    actor_user_id=actor_user_id,
-                    forked_dsh_session_id=forked_dsh_session_id,
-                ),
-            )
-        except Exception as exc:
-            result = None
-            if commit_started:
-                # A lost commit acknowledgement can leave a durable receipt.
-                result = await run_txn(
-                    lambda session: _read_committed_undo(
-                        session, resolved_task_id, operation_id, str(message_id), actor_user_id
-                    )
-                )
-            if result is None:
-                await _compensate_undo_state(
-                    forked_dsh_session_id=forked_dsh_session_id,
-                    provider_name=provider_name,
-                    target=target,
-                    resolved_task_id=resolved_task_id,
-                    operation_id=operation_id,
-                    provider_backup_ready=provider_backup_ready,
-                    context=context,
-                )
-                await run_txn(
-                    lambda session: _fail_undo_sync(session, task_id=resolved_task_id, operation_id=operation_id)
-                )
-                if isinstance(exc, TaskSessionUndoError):
-                    raise
-                logger.exception("Task session undo failed: task={}, operation={}", resolved_task_id, operation_id)
-                raise TaskSessionUndoError("Undo failed; recovery checkpoint retained", code="UNDO_FAILED") from exc
-
+        execute = _run_managed_undo if context["managed_undo"] else _run_legacy_undo
+        result = await execute(run_txn, context, task_snapshot, actor_user_id)
         if not defer_finalization:
             await finalize_undo(resolved_task_id, operation_id, run_txn)
         await _notify_undo(resolved_task_id, operation_id, result)

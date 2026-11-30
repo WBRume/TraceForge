@@ -29,7 +29,8 @@ def repository_root(task_root, relative):
 def fetch(task_root, repo):
     root = repository_root(task_root, repo["rel_path"])
     started = time.monotonic()
-    branch = "refs/heads/" + repo["branch"].removeprefix("refs/heads/")
+    namespace = "refs/tags/" if repo.get("ref_type") == "TAG" else "refs/heads/"
+    branch = namespace + repo["branch"].removeprefix(namespace)
     git.git(root, "check-ref-format", branch)
     ref = "refs/traceforge/initialize/" + sha256(str(root).encode()).hexdigest()
     git.git(root, "fetch", "--no-tags", "--no-recurse-submodules", "--", repo["url"], f"+{branch}:{ref}")

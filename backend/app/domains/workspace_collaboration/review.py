@@ -107,7 +107,7 @@ def committed_inventory(task_root, repositories, store):
             public.append(item)
         crlf_paths = _crlf_checkout_paths(root, repo["base_commit_sha"], [name for name, _ in scoped])
         exported.append((repo, scoped, crlf_paths))
-    if len(public) > 100000 or sum(item["size"] for item in public) > content.MAX_MANIFEST_BYTES:
+    if content.manifest_exceeds_limit(store, len(public), sum(item["size"] for item in public)):
         raise ValueError("Review snapshot exceeds limits")
     mapped, _ = store.git_objects.export(public)
     return [
@@ -185,7 +185,7 @@ def _checkpoint_inventory(path, task, repositories, store):
             scoped.append((name, item))
             public.append(item)
         exported.append((repo, scoped))
-    if len(public) > 100000 or sum(item["size"] for item in public) > content.MAX_MANIFEST_BYTES:
+    if content.manifest_exceeds_limit(store, len(public), sum(item["size"] for item in public)):
         raise ValueError("Review snapshot exceeds limits")
     mapped, _ = store.git_objects.export(public)
     return [

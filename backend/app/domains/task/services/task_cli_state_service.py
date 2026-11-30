@@ -64,6 +64,7 @@ from app.domains.task.services.task_cli_paths import (
 )
 from app.domains.task.services.task_workspace import repositories as task_task_workspace_repositories
 from app.domains.websocket.ws.manager import manager as task_ws_manager
+from app.workspace_host import client as workspace_host
 
 logger = get_logger(__name__, category="task_execution")
 
@@ -430,6 +431,7 @@ def _load_bootstrap_run_context_sync(task_id: str) -> dict[str, Any] | None:
         refresh_mode = str(record.refresh_mode or "FULL").strip().upper()
         return {
             "execution_location": getattr(task, "execution_location", "SERVER"),
+            "managed_workspace": bool(workspace_host.task_profile(task)),
             "task_spec_doc_path": str(task.spec_doc_path or "").strip(),
             "version_original_path": str((version.original_path if version else "") or "").strip(),
             "baseline_dir": record.baseline_dir or _baseline_dir_for(record.workspace_id, record.task_id),
@@ -666,6 +668,11 @@ async def _prepare_bootstrap_spec(
         error_message=None,
     )
     await run_db(_refresh_task_skill_context, task_id)
+    from app.domains.asset.services.document.storage import MANAGED_PREFIX, materialize_spec
+
+    if version_original_path.startswith(MANAGED_PREFIX):
+        async with lock_task(task_id):
+            return await run_file_job(materialize_spec, version_original_path)
     return (
         task_spec_doc_path
         if context.get("execution_location") == "LOCAL"
@@ -843,12 +850,12 @@ async def _run_bootstrap(
 
                             await bridge.start_session(
                                 prompt=_build_bootstrap_prompt(
-                                    os.path.abspath(spec_path),
+                                    spec_path if context.get("managed_workspace") else os.path.abspath(spec_path),
                                     mode=refresh_mode,
                                     refresh_context=refresh_context,
                                 ),
                                 project_path=baseline_dir
-                                if context.get("execution_location") == "LOCAL"
+                                if context.get("execution_location") == "LOCAL" or context.get("managed_workspace")
                                 else os.path.abspath(baseline_dir),
                                 event_callback=on_event,
                                 session_id=resume_session_id,

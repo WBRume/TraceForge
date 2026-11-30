@@ -37,7 +37,7 @@ export type CollaborationReviewDiff = {
   running: boolean
 }
 export type CollaborationState = {
-  capabilities?: { manifest_delta?: number }
+  capabilities?: { manifest_delta?: number; manifest_pages?: number }
   repository_configured?: boolean
   input_mode?: 'LOCAL' | 'CLOUD'
   enabled: boolean; sync_phase: string; state_version: number; workspace_revision: number

@@ -11,7 +11,7 @@ from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
 from .layout import Layout, inside
-from .repository import git, git_result, validate_commit
+from .repository import git, git_bytes, git_result, validate_commit
 
 
 def cold_ref(task_id: str) -> str:
@@ -59,34 +59,124 @@ def _commit(base: Path, tree: str, parents: list[str], message: str) -> str:
     )
 
 
-def capture(layout: Layout, task_id: str, base: Path, worktree: Path) -> str:
+def preflight(worktree: Path) -> None:
     for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"):
         if Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", name)).exists():
             raise GitWorktreeError("任务仓库正在进行 Git 操作，暂不能休眠。")
+    if git(worktree, "ls-files", "-u"):
+        raise GitWorktreeError("任务仓库存在未合并的索引项，暂不能休眠。")
+
+
+def _raw_overlay(worktree: Path, canonical: str, env: dict, since: int, inherited: list[str]) -> tuple[str, list[str]]:
+    from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
+
+    inherited_paths = set(inherited)
+    updates = bytearray()
+    exact_paths = []
+    for row in git_bytes(worktree, "ls-tree", "-r", "-z", canonical).split(b"\0"):
+        if not row:
+            continue
+        header, name = row.split(b"\t", 1)
+        mode, kind, oid = header.split()
+        if kind != b"blob":
+            continue
+        relative = os.fsdecode(name)
+        path = worktree / relative
+        info = path.lstat()
+        recent = info.st_ctime_ns >= since if os.name != "nt" else info.st_mtime_ns >= since
+        if not recent and relative not in inherited_paths:
+            continue
+        if path.is_symlink():
+            raw_oid = git_bytes(worktree, "hash-object", "-w", "--stdin", data=os.fsencode(os.readlink(path))).strip()
+        else:
+            with path.open("rb") as source:
+                result = run_git(
+                    ["hash-object", "-w", "--stdin"],
+                    cwd=str(worktree),
+                    decode_text=False,
+                    stdin_file=source,
+                    unset_env=GIT_REPOSITORY_ENV_VARS,
+                )
+            if result.returncode:
+                raise GitWorktreeError("读取休眠工作区文件失败。")
+            raw_oid = result.stdout.strip()
+        if raw_oid != oid:
+            updates.extend(mode + b" " + raw_oid + b"\t" + name + b"\0")
+        else:
+            # Even equal blobs may differ from the bytes written by checkout filters.
+            exact_paths.append(relative)
+    if updates:
+        git_bytes(worktree, "update-index", "-z", "--index-info", data=bytes(updates), env=env)
+    return git(worktree, "write-tree", env=env), exact_paths
+
+
+def capture(layout: Layout, base: Path, worktree: Path, since: int, inherited: list[str]) -> tuple[str, list[str]]:
     head = git(worktree, "rev-parse", "HEAD")
     index = git(worktree, "write-tree")
-    with _raw_git(layout, base, worktree) as (_, cmd, env):
-        git(worktree, *cmd, "read-tree", index, env=env)
-        git(worktree, *cmd, "add", "-A", "--", ".", env=env)
-        git(worktree, *cmd, "add", "--renormalize", "--", ".", env=env)
-        tree = git(worktree, *cmd, "write-tree", env=env)
+    live_index = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    with tempfile.TemporaryDirectory(prefix=".cold-index-", dir=layout.root / "state") as temp:
+        temporary_index = Path(temp, "index")
+        env = {"GIT_INDEX_FILE": str(temporary_index)}
+        if live_index.is_file():
+            shutil.copyfile(live_index, temporary_index)
+        else:
+            git(worktree, "read-tree", index, env=env)
+        git(worktree, "update-index", "--no-split-index", env=env)
+        git(worktree, "add", "-A", "--", ".", env=env)
+        tree = git(worktree, "write-tree", env=env)
+        raw, exact_paths = _raw_overlay(worktree, tree, env, since, inherited)
     staged = _commit(base, index, [head], "TraceForge hibernated index")
-    checkpoint = _commit(base, tree, [head, staged], "TraceForge hibernated worktree")
+    overlay = _commit(base, raw, [], "TraceForge hibernated raw bytes")
+    checkpoint = _commit(base, tree, [head, staged, overlay], "TraceForge hibernated worktree")
     validate_commit(str(base), checkpoint, guard_links=True)
-    git(base, "update-ref", cold_ref(task_id), checkpoint)
-    return checkpoint
+    return checkpoint, exact_paths
 
 
-def restore(layout: Layout, base: Path, worktree: Path, checkpoint: str) -> None:
+def _changed_paths(base: Path, left: str, right: str) -> list[str]:
+    output = git_bytes(base, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", left, right)
+    return [os.fsdecode(path) for path in output.split(b"\0") if path]
+
+
+def restore(
+    layout: Layout,
+    base: Path,
+    worktree: Path,
+    checkpoint: str,
+    *,
+    exact_paths: list[str],
+    cache_stats: bool = False,
+) -> list[str]:
     head = git(base, "rev-parse", checkpoint + "^1")
     index = git(base, "rev-parse", checkpoint + "^2^{tree}")
     index_path = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-    with _raw_git(layout, base, worktree) as (scratch, cmd, env):
-        if index_path.is_file():
-            shutil.copyfile(index_path, scratch / "index")
-        git(worktree, *cmd, "read-tree", "--reset", "-u", checkpoint + "^{tree}", env=env)
+    overlay = git_result(base, "rev-parse", "--verify", "--quiet", checkpoint + "^3^{tree}")
+    canonical = checkpoint + "^{tree}"
+    raw = overlay.stdout.decode().strip() if overlay.returncode == 0 else canonical
+    changed = _changed_paths(base, canonical, raw) if overlay.returncode == 0 else _changed_paths(base, head, raw)
+    if overlay.returncode == 0:
+        git(worktree, "read-tree", "--reset", "-u", canonical)
+    if overlay.returncode != 0 or changed or exact_paths:
+        with _raw_git(layout, base, worktree) as (scratch, cmd, env):
+            if index_path.is_file():
+                shutil.copyfile(index_path, scratch / "index")
+            if overlay.returncode != 0 or changed:
+                git(worktree, *cmd, "read-tree", "--reset", "-u", raw, env=env)
+            if exact_paths:
+                # Reset only the scratch index's stat data so checkout-index writes these blobs.
+                git(worktree, *cmd, "read-tree", raw, env=env)
+                paths = b"".join(os.fsencode(name) + b"\0" for name in exact_paths)
+                git_bytes(worktree, *cmd, "checkout-index", "--force", "-z", "--stdin", data=paths, env=env)
     git(worktree, "reset", "--mixed", "--no-refresh", head)
     git(worktree, "read-tree", index)
+    if cache_stats:
+        from .reflink import _stamp_index
+
+        dirty = set(_changed_paths(base, index, canonical))
+        if overlay.returncode != 0:
+            dirty.update(changed)
+        git(worktree, "update-index", "--index-version", "2")
+        _stamp_index(index_path, index_path, worktree, git(base, "rev-parse", "--show-object-format"), skip=dirty)
+    return changed + exact_paths
 
 
 def extra_path(layout: Layout, task_id: str) -> Path:

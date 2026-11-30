@@ -43,6 +43,8 @@ def schedule_requirement_preview_queue(workspace_id: str) -> None:
 def workspace_project_path_or_error(db: Session, workspace_id: str) -> str:
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     project_path = str((workspace.project_path if workspace else "") or "").strip()
+    if workspace and workspace.workspace_host and project_path:
+        return project_path
     if not project_path or not os.path.isdir(project_path):
         raise WorkspaceAssetError(
             "Workspace project_path is required for AI preview and must point to an existing directory.",
@@ -212,6 +214,8 @@ def create_requirement_import_preview_job(
     parsed = parse_requirement_document(file_name, raw)
     markdown = str(parsed.get("normalized_markdown") or "").strip()
     project_path = workspace_project_path_or_error(db, workspace_id)
+    from .hosted import specification
+
     job = SddAiJob(
         workspace_id=workspace_id,
         task_id=None,
@@ -226,6 +230,7 @@ def create_requirement_import_preview_job(
         context_json={
             "job_kind": "REQUIREMENT_IMPORT_PREVIEW",
             "project_path": project_path,
+            "workspace_preview": specification(db, workspace_id),
             "source_kind": source_kind or "document",
             "source_filename": file_name,
             "source_uri": source_uri,
@@ -277,6 +282,8 @@ def create_requirement_split_preview_job(
             continue
         return preview_job_response(db, stale)
     project_path = workspace_project_path_or_error(db, workspace_id)
+    from .hosted import specification
+
     job = SddAiJob(
         workspace_id=workspace_id,
         task_id=None,
@@ -291,6 +298,7 @@ def create_requirement_split_preview_job(
         context_json={
             "job_kind": "REQUIREMENT_SPLIT_PREVIEW",
             "project_path": project_path,
+            "workspace_preview": specification(db, workspace_id),
             "requirement_id": requirement.id,
             "requirement_title": requirement.title,
             "source_kind": "split",

@@ -16,6 +16,8 @@ export function collaborationApi(workspaceId: string, taskId: string) {
     humanChange: async (id: string): Promise<CollaborationHumanChangeDetail> => (await api.get(`${path}/human-changes/${encodeURIComponent(id)}`)).data,
     post: async <T = CollaborationState>(action: string, payload: Record<string, unknown>): Promise<T> => (await api.post(`${path}/${action}`, payload)).data,
     snapshot: async (id: string, base?: string): Promise<CollaborationManifest> => (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, { ...contentRequest, params: base ? { base_snapshot_id: base } : {} })).data,
+    snapshotPage: async (id: string, offset: number): Promise<{ manifest: CollaborationManifest; next_offset: number | null }> =>
+      (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/pages`, { ...contentRequest, params: { offset } })).data,
     object: async (hash: string, signal?: AbortSignal): Promise<ArrayBuffer> => (await api.get(`${path}/objects/${hash}`, { ...contentRequest, signal, responseType: 'arraybuffer' })).data,
     exportFiles: async (files: { path: string; sha256: string }[]): Promise<Blob> =>
       (await api.post(`${path}/review/export`, { files }, { ...contentRequest, responseType: 'blob' })).data,

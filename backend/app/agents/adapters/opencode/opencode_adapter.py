@@ -54,6 +54,16 @@ class OpenCodeAdapter(AgentBackend):
 
         from .tool_binding import scoped_request
 
+        if managed := getattr(tools, "managed_tools", None):
+            async with scoped_request(
+                self,
+                request,
+                managed["binding"],
+                tool_names=[tool.name for tool in tools.definitions],
+                scoped_directory=request.project_path,
+            ) as scoped:
+                yield scoped
+            return
         async with serve_tools(tools) as binding:
             async with scoped_request(
                 self, request, binding, tool_names=[tool.name for tool in tools.definitions]

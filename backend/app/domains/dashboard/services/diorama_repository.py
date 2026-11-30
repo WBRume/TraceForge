@@ -11,7 +11,8 @@ import zlib
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
@@ -543,3 +544,44 @@ def _scan_repo_commits(repo_dir: Path, since: int, revision: GitRevision | None)
     except (OSError, ProcessTimeoutError) as exc:
         logger.warning("Unable to read Git history for dashboard in {}: {}", repo_dir, type(exc).__name__)
         return None
+
+
+@lru_cache(maxsize=64)
+def scan_committed_tree(repo_dir: str, commit: str, since: int) -> dict:
+    """Scan a selected Git tree directly on the execution node."""
+    from app.domains.task.services.task_git_snapshot_store import read_blobs
+    from app.workspace_host.repository import git, git_bytes
+
+    root = Path(repo_dir)
+    candidates = []
+    for row in git_bytes(root, "ls-tree", "-rlz", commit).split(b"\0"):
+        if not row:
+            continue
+        header, raw_name = row.split(b"\t", 1)
+        mode, kind, oid, size = header.split()
+        if mode not in {b"100644", b"100755"} or kind != b"blob" or not 0 < int(size) <= _MAX_FILE_BYTES:
+            continue
+        path = raw_name.decode("utf-8", "replace")
+        language = _source_language(path)
+        if language:
+            candidates.append((path, language, oid.decode(), int(size)))
+        if len(candidates) >= _MAX_FILES_PER_REPO:
+            break
+    directory = git(root, "rev-parse", "--absolute-git-dir")
+    identities = list(dict.fromkeys((oid, size) for _, _, oid, size in candidates))
+    counts = {
+        oid: data.count(b"\n") + (not data.endswith(b"\n"))
+        for oid, data in read_blobs(directory, identities, max_blob_size=_MAX_FILE_BYTES)
+        if b"\x00" not in data[:1024]
+    }
+    files = [
+        asdict(ScannedFile(path, posixpath.basename(path), infer_module_name(path), counts[oid], lang, (size, 0, 0)))
+        for path, lang, oid, size in candidates
+        if counts.get(oid)
+    ]
+    history = _scan_repo_commits(root, since, GitRevision(commit))
+    return {
+        "commit": commit,
+        "files": files,
+        "commits": [asdict(item) for item in history] if history is not None else None,
+    }
