@@ -3,6 +3,9 @@ use std::{collections::HashMap, sync::Mutex};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Url, WebviewUrl, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(windows)]
+mod win32;
+
 const PREFIX: &str = "task-float-";
 
 enum FinishAction {
@@ -34,7 +37,7 @@ pub fn local_navigation(url: &Url) -> bool {
             && url.port() == Some(5173))
 }
 
-pub fn prepare(app: &AppHandle, request: &Value) -> Result<Value, String> {
+pub async fn prepare(app: &AppHandle, request: &Value) -> Result<Value, String> {
     let id = valid_id(&request["id"])?;
     let workspace_id = valid_id(&request["workspaceId"])?;
     let task_id = valid_id(&request["taskId"])?;
@@ -80,31 +83,18 @@ pub fn prepare(app: &AppHandle, request: &Value) -> Result<Value, String> {
         .build()
         .map_err(|error| error.to_string())?;
     #[cfg(windows)]
-    disable_transitions(&window);
+    {
+        let prepared = window.clone();
+        if let Err(error) =
+            win32::on_window_thread(&window, move || win32::configure(prepared)).await
+        {
+            let _ = window.destroy();
+            return Err(error);
+        }
+    }
     #[cfg(not(windows))]
     let _ = window;
     Ok(Value::Null)
-}
-
-#[cfg(windows)]
-fn disable_transitions(window: &WebviewWindow) {
-    use windows::Win32::{
-        Foundation::TRUE,
-        Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED},
-    };
-
-    if let Ok(handle) = window.hwnd() {
-        let disabled = TRUE;
-        // The handle belongs to this live window and DWM reads a Windows BOOL.
-        let _ = unsafe {
-            DwmSetWindowAttribute(
-                handle,
-                DWMWA_TRANSITIONS_FORCEDISABLED,
-                (&raw const disabled).cast(),
-                std::mem::size_of_val(&disabled) as u32,
-            )
-        };
-    }
 }
 
 fn hide(window: &WebviewWindow) -> Result<(), String> {
@@ -121,7 +111,18 @@ fn destroy(window: &WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|error| error.to_string())
 }
 
-pub fn place(main: &WebviewWindow, request: &Value) -> Result<Value, String> {
+pub async fn place(main: &WebviewWindow, request: Value) -> Result<Value, String> {
+    #[cfg(windows)]
+    {
+        // Read the client origin and position the float in one trip to the window thread.
+        let client = main.clone();
+        win32::on_window_thread(main, move || place_window(&client, &request)).await
+    }
+    #[cfg(not(windows))]
+    place_window(main, &request)
+}
+
+fn place_window(main: &WebviewWindow, request: &Value) -> Result<Value, String> {
     let app = main.app_handle();
     let id = valid_id(&request["id"])?;
     let window = app
@@ -171,13 +172,20 @@ pub fn place(main: &WebviewWindow, request: &Value) -> Result<Value, String> {
     window
         .set_position(PhysicalPosition::new(x, y))
         .map_err(|error| error.to_string())?;
-    if !window.is_visible().map_err(|error| error.to_string())? {
+    let showing = !window.is_visible().map_err(|error| error.to_string())?;
+    if showing {
         window.show().map_err(|error| error.to_string())?;
     }
     if dropped {
         window
             .set_focusable(true)
             .map_err(|error| error.to_string())?;
+    }
+    #[cfg(windows)]
+    if showing || dropped {
+        win32::raise(&window)?;
+    }
+    if dropped {
         app.state::<DetachedFloats>()
             .0
             .lock()
@@ -274,6 +282,41 @@ fn finish(window: &WebviewWindow, action: FinishAction) -> Result<(), String> {
     Ok(())
 }
 
+fn return_at_drop(
+    window: &WebviewWindow,
+    cursor: PhysicalPosition<f64>,
+    position: PhysicalPosition<f64>,
+) -> Result<bool, String> {
+    let Some(main) = window.app_handle().get_webview_window("main") else {
+        return Ok(false);
+    };
+    if !main.is_visible().map_err(|error| error.to_string())?
+        || main.is_minimized().map_err(|error| error.to_string())?
+    {
+        return Ok(false);
+    }
+    let client = main.inner_position().map_err(|error| error.to_string())?;
+    let size = main.inner_size().map_err(|error| error.to_string())?;
+    let left = f64::from(client.x);
+    let top = f64::from(client.y);
+    if cursor.x < left
+        || cursor.x >= left + f64::from(size.width)
+        || cursor.y < top
+        || cursor.y >= top + f64::from(size.height)
+    {
+        return Ok(false);
+    }
+    let scale = main.scale_factor().map_err(|error| error.to_string())?;
+    finish(
+        window,
+        FinishAction::Returned(Some((
+            (position.x - left) / scale,
+            (position.y - top) / scale,
+        ))),
+    )?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn task_float_finish(
     window: WebviewWindow,
@@ -318,31 +361,10 @@ pub async fn task_float_drag(window: WebviewWindow, request: Value) -> Result<()
     };
     let x = cursor.x - grab("x")? * scale;
     let y = cursor.y - grab("y")? * scale;
-    if request["dropped"].as_bool() == Some(true) {
-        if let Some(main) = app.get_webview_window("main") {
-            if main.is_visible().map_err(|error| error.to_string())?
-                && !main.is_minimized().map_err(|error| error.to_string())?
-            {
-                let client = main.inner_position().map_err(|error| error.to_string())?;
-                let size = main.inner_size().map_err(|error| error.to_string())?;
-                let left = f64::from(client.x);
-                let top = f64::from(client.y);
-                if cursor.x >= left
-                    && cursor.x < left + f64::from(size.width)
-                    && cursor.y >= top
-                    && cursor.y < top + f64::from(size.height)
-                {
-                    let client_scale = main.scale_factor().map_err(|error| error.to_string())?;
-                    return finish(
-                        &window,
-                        FinishAction::Returned(Some((
-                            (x - left) / client_scale,
-                            (y - top) / client_scale,
-                        ))),
-                    );
-                }
-            }
-        }
+    if request["dropped"].as_bool() == Some(true)
+        && return_at_drop(&window, cursor, PhysicalPosition::new(x, y))?
+    {
+        return Ok(());
     }
     let outer = window.outer_position().map_err(|error| error.to_string())?;
     let inner = window.inner_position().map_err(|error| error.to_string())?;

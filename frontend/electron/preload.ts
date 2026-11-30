@@ -19,7 +19,7 @@ if (process.argv.includes('--traceforge-diagram')) {
   contextBridge.exposeInMainWorld('sddTaskFloat', {
     close: () => ipcRenderer.invoke('sdd:task-float:finish', false),
     returnToClient: () => ipcRenderer.invoke('sdd:task-float:finish', true),
-    drag: process.platform === 'linux' ? undefined : request => ipcRenderer.invoke('sdd:task-float:drag', request),
+    drag: process.platform === 'darwin' ? request => ipcRenderer.invoke('sdd:task-float:drag', request) : undefined,
   } satisfies TaskFloatWindowApi)
 } else {
   contextBridge.exposeInMainWorld('sddDesktop', createDesktopApi({

@@ -11,7 +11,7 @@ export async function initializeTaskFloatRuntime(): Promise<void> {
   window.sddTaskFloat = {
     close: () => invoke('task_float_finish', { returnToClient: false }),
     returnToClient: () => invoke('task_float_finish', { returnToClient: true }),
-    drag: navigator.platform.startsWith('Linux') ? undefined : request => invoke('task_float_drag', { request }),
+    drag: navigator.platform.startsWith('Mac') ? request => invoke('task_float_drag', { request }) : undefined,
   }
 }
 

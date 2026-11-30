@@ -1,9 +1,12 @@
 import { BrowserWindow, ipcMain, screen, shell } from 'electron'
-import type { IpcMainInvokeEvent } from 'electron'
+import type { IpcMainInvokeEvent, Point } from 'electron'
 import { TASK_FLOAT_ROUTE } from '../src/types/taskFloat'
 import type { DesktopFloatDrag, TaskFloatClosed, TaskFloatPlacement, TaskFloatPrepareRequest } from '../src/types/taskFloat'
 
-const supportsWindowOpacity = process.platform === 'win32' || process.platform === 'darwin'
+const isWindows = process.platform === 'win32'
+const isMac = process.platform === 'darwin'
+const WM_MOVING = 0x0216
+const WM_EXITSIZEMOVE = 0x0232
 
 interface NativeFloat {
   window: BrowserWindow
@@ -11,16 +14,16 @@ interface NativeFloat {
   outcome: Omit<TaskFloatClosed, 'id'>
 }
 
-function hideTaskFloat(window: BrowserWindow) {
+function hideTaskFloat(window: BrowserWindow, closing = false) {
   if (!window.isVisible()) return
-  // Clear the surface before the compositor can animate its last frame.
-  if (supportsWindowOpacity) window.setOpacity(0)
+  // On Windows, changing opacity makes the window layered. Only use it to clear the final frame.
+  if (isMac || (isWindows && closing)) window.setOpacity(0)
   window.hide()
 }
 
 function destroyTaskFloat(window: BrowserWindow) {
   if (window.isDestroyed()) return
-  hideTaskFloat(window)
+  hideTaskFloat(window, true)
   window.destroy()
 }
 
@@ -55,6 +58,36 @@ export function registerTaskFloats(
     float.outcome = outcome
     destroyTaskFloat(float.window)
     if (outcome.action === 'returned') restoreMain()
+  }
+
+  function returnAtDrop(float: NativeFloat, cursor: Point, position: Point) {
+    const main = mainWindow()
+    if (!main?.isVisible() || main.isMinimized()) return false
+    const client = main.getContentBounds()
+    if (cursor.x < client.x || cursor.x >= client.x + client.width || cursor.y < client.y || cursor.y >= client.y + client.height) return false
+    const zoom = main.webContents.getZoomFactor()
+    finish(float, { action: 'returned', position: { x: (position.x - client.x) / zoom, y: (position.y - client.y) / zoom } })
+    return true
+  }
+
+  function trackWindowsDrag(float: NativeFloat) {
+    const { window } = float
+    let start: Point | undefined
+    window.hookWindowMessage(WM_MOVING, () => {
+      if (float.detached && !start) start = window.getContentBounds()
+    })
+    window.hookWindowMessage(WM_EXITSIZEMOVE, () => {
+      if (!start) return
+      const initial = start
+      start = undefined
+      const cursor = screen.getCursorScreenPoint()
+      // Let Windows finish the move loop before destroying the float on return.
+      setImmediate(() => {
+        if (window.isDestroyed()) return
+        const position = window.getContentBounds()
+        if (position.x !== initial.x || position.y !== initial.y) returnAtDrop(float, cursor, position)
+      })
+    })
   }
 
   ipcMain.handle('sdd:task-float:prepare', async (event, request: TaskFloatPrepareRequest) => {
@@ -95,10 +128,11 @@ export function registerTaskFloats(
     })
     window.removeMenu()
     const float: NativeFloat = { window, detached: false, outcome: { action: 'closed' } }
+    if (isWindows) trackWindowsDrag(float)
     floats.set(id, float)
     window.on('close', () => {
       if (float.detached) float.outcome = { action: 'dismissed' }
-      hideTaskFloat(window)
+      hideTaskFloat(window, true)
     })
     window.on('closed', () => {
       floats.delete(id)
@@ -148,9 +182,14 @@ export function registerTaskFloats(
       y = Math.max(area.y, Math.min(y, area.y + area.height - titleHeight))
     }
     window.setPosition(x, y)
-    if (!window.isVisible()) {
-      if (supportsWindowOpacity) window.setOpacity(1)
+    const showing = !window.isVisible()
+    if (showing) {
+      if (isMac) window.setOpacity(1)
       window.showInactive()
+    }
+    if (isWindows && (showing || dropped)) {
+      window.setAlwaysOnTop(true, 'pop-up-menu')
+      window.moveTop()
     }
   })
 
@@ -177,15 +216,7 @@ export function registerTaskFloats(
     const x = cursor.x - Math.round(grab.x * zoom)
     const y = cursor.y - Math.round(grab.y * zoom)
 
-    const main = mainWindow()
-    if (dropped && main?.isVisible() && !main.isMinimized()) {
-      const client = main.getContentBounds()
-      if (cursor.x >= client.x && cursor.x < client.x + client.width && cursor.y >= client.y && cursor.y < client.y + client.height) {
-        const scale = main.webContents.getZoomFactor()
-        finish(float, { action: 'returned', position: { x: (x - client.x) / scale, y: (y - client.y) / scale } })
-        return
-      }
-    }
+    if (dropped && returnAtDrop(float, cursor, { x, y })) return
     const bounds = window.getBounds()
     const content = window.getContentBounds()
     window.setPosition(x + bounds.x - content.x, y + bounds.y - content.y)

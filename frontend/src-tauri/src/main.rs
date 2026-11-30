@@ -86,8 +86,8 @@ async fn desktop_invoke(
         channel if channel.starts_with("sdd:diagram:") => {
             return diagram::command(window.app_handle(), channel, &payload).await;
         }
-        "sdd:task-float:prepare" => return task_floats::prepare(window.app_handle(), &payload),
-        "sdd:task-float:place" => return task_floats::place(&window, &payload),
+        "sdd:task-float:prepare" => return task_floats::prepare(window.app_handle(), &payload).await,
+        "sdd:task-float:place" => return task_floats::place(&window, payload).await,
         "sdd:task-float:close" => return task_floats::close(window.app_handle(), &payload),
         #[cfg(windows)]
         "sdd:attention:set" => {

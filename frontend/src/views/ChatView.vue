@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, proxyRefs, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, proxyRefs, ref, useTemplateRef, watch } from 'vue'
 import AnnotationPopover from '@/components/chat/annotations/AnnotationPopover.vue'
 import { contextAnnotationsKey } from '@/composables/chat/annotations/useContextAnnotations'
 import { formatAnnotationMessage } from '@/composables/chat/annotations/contextAnnotations'
@@ -59,6 +59,12 @@ const { hidden: headerHidden, reveal: revealHeader } = useAutoHideHeader({
     : rawVm.chatContainer.value),
   resetKey: () => [rawVm.currentTask.value?.id, rawVm.chatWorkbenchMode.value],
 })
+const headerRecall = useTemplateRef<HTMLElement>('headerRecall')
+function recallHeaderOnHover(event: PointerEvent) {
+  if (!headerHidden.value || event.pointerType === 'touch' || event.buttons || vm.isUndoing || vm.initializingTask) return
+  const bounds = headerRecall.value?.getBoundingClientRect()
+  if (bounds && event.clientY >= bounds.top && event.clientY < bounds.bottom) revealHeader()
+}
 const playbook = proxyRefs(useDiagnosisPlaybook({
   workspaceId: () => String(rawVm.route.params.wsId || ''),
   taskId: () => String(rawVm.currentTask.value?.id || ''),
@@ -223,14 +229,15 @@ watch(
       :class="{ 'is-session-busy': vm.isUndoing || vm.initializingTask, 'is-sop': sopEnabled, 'is-cli': vm.chatWorkbenchMode === 'cli' }"
       :aria-busy="vm.isUndoing || vm.initializingTask"
       v-if="vm.currentTask"
+      @pointermove.capture.passive="recallHeaderOnHover"
     >
-      <!-- 工具栏随滚动收起后，鼠标靠近顶部即可召回（不占按钮位） -->
+      <!-- 用工具栏原来的高度判断悬停，让消息仍能接收滚动和点击。 -->
       <div
         v-if="headerHidden"
+        ref="headerRecall"
         class="chat-header-recall"
         data-testid="chat-header-recall"
         aria-hidden="true"
-        @mouseenter="revealHeader"
       />
       <SessionHeader
         :vm="vm"
@@ -653,12 +660,11 @@ watch(
 .chat-main.is-cli > .spec-bootstrap-wrapper + .cli-workbench {
   --cli-timeline-inset: var(--space-2);
 }
-/* 工具栏自动收起后的顶部召回感应带：不占布局，也不遮挡工具栏按钮 */
 .chat-header-recall {
   position: absolute;
   inset: 0 0 auto;
-  height: 12px;
-  z-index: 35;
+  height: var(--chat-header-bottom);
+  pointer-events: none;
 }
 .chat-main.empty-state {
   justify-content: center;
