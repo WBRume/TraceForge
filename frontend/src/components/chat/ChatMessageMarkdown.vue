@@ -1,20 +1,25 @@
+<script lang="ts">
+import { gfm } from 'micromark-extension-gfm'
+
+const gfmSyntax = gfm()
+</script>
+
 <script setup lang="ts">
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { micromark } from 'micromark'
-import { gfm, gfmHtml } from 'micromark-extension-gfm'
+import { gfmHtml } from 'micromark-extension-gfm'
 
 const props = defineProps<{ source: string }>()
 const { t } = useI18n()
 const footnotePrefix = `chat-footnote-${useId()}-`
 const footnoteLabelId = `${footnotePrefix}label`
-const syntax = gfm()
 
 const html = computed(() => {
   const template = document.createElement('template')
   // Raw HTML and unsafe URLs are disabled by the Markdown compiler.
   template.innerHTML = micromark(props.source, {
-    extensions: [syntax],
+    extensions: [gfmSyntax],
     htmlExtensions: [gfmHtml({
       clobberPrefix: footnotePrefix,
       label: t('chat.markdown_footnotes'),
@@ -83,6 +88,7 @@ function followFootnote(event: MouseEvent) {
 .message-markdown {
   white-space: normal;
   overflow-wrap: anywhere;
+  contain: layout style;
 }
 
 .message-markdown :deep(:where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, hr, .markdown-table-scroll)) {

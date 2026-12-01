@@ -61,6 +61,18 @@ const diagnosisExtractedFromAi = computed(() => {
 })
 
 const msgRole = computed(() => String(props.msg?.role || '').toLowerCase())
+const needsConfirmationContext = computed(() => {
+  const meta = props.msg?.metadata
+  if (!meta) return false
+  const role = msgRole.value
+  const question = role === 'assistant' ? meta.confirmation : undefined
+  const resolution = role === 'assistant' ? meta.confirmation_resolution : undefined
+  const interactionId = question?.interaction_id || resolution?.interaction_id || meta.interaction_id
+  return Boolean(interactionId && (question || resolution || role === 'user'))
+})
+const relatedMessages = computed(() => (
+  needsConfirmationContext.value ? (props.vm?.confirmationMessages ?? props.vm?.messages) : undefined
+))
 const displayContent = computed(() => {
   const content = String(props.msg?.content || '')
   return msgRole.value === 'assistant' && props.vm.currentTask?.task_meta_json?.diagnosis_playbook_guide
@@ -132,7 +144,7 @@ async function writeClipboardText(text: string): Promise<boolean> {
 
 async function handleCopyMessage() {
   if (!canCopyMessage.value || copyState.value === 'done') return
-  const confirmation = confirmationHistoryRecord(props.msg, props.vm.messages)
+  const confirmation = confirmationHistoryRecord(props.msg, relatedMessages.value)
   const ok = await writeClipboardText(confirmation ? confirmationHistoryText(confirmation, t) : String(props.msg?.content || ''))
   copyState.value = ok ? 'done' : 'failed'
   window.clearTimeout(copyResetTimer)
@@ -180,7 +192,7 @@ function openDiagnosisCase(caseId: string) {
     @mouseup="selectForAnnotation"
     @keyup="selectForAnnotation"
     :msg="msg"
-    :related-messages="vm.messages"
+    :related-messages="relatedMessages"
     :author-label="vm.messageAuthorLabel(msg)"
     :time-label="vm.formatMessageTime(msg.created_at)"
     :content="displayContent"
@@ -267,6 +279,7 @@ function openDiagnosisCase(caseId: string) {
             </button>
 
             <DecisionMarkPopover
+              v-if="isPopoverOpen"
               :show="isPopoverOpen"
               :message="msg"
               :saving="vm.chatDecisionSaving"
@@ -348,7 +361,7 @@ function openDiagnosisCase(caseId: string) {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.16s ease, box-shadow 0.16s ease;
+  transition: opacity 0.14s ease;
 }
 
 .message-wrapper:hover .message-actions-pill,

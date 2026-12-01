@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="cli-workbench">
-    <div ref="timelineContainer" class="cli-timeline-shell" @scroll="handleTimelineScroll">
+    <div ref="timelineContainer" class="cli-timeline-shell" @scroll.passive="handleTimelineScroll">
       <TerminalTimeline
         :entries="timelineEntries"
         :loading-more="vm.loadingMore || loadingOlderFromScroll"

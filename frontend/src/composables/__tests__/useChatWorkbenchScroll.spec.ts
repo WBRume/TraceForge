@@ -201,4 +201,32 @@ describe('useChatWorkbenchScroll', () => {
     scopes.at(-1)!.stop()
     expect(observer.disconnect).toHaveBeenCalledOnce()
   })
+
+  it('observes added children via childList and ignores descendant attribute mutations', async () => {
+    const state = useScroll({ activeMode: shallowRef('platform'), getTaskId: () => 'task' })
+    const container = scrollContainer(1200, 800, 400)
+    const existing = document.createElement('div')
+    const nested = document.createElement('button')
+    existing.appendChild(nested)
+    container.appendChild(existing)
+    state.chatContainer.value = container
+    await nextTick()
+    const observer = ResizeObserverMock.instances.at(-1)!
+    const initialCalls = observer.observe.mock.calls.length
+
+    nested.setAttribute('data-hover', 'true')
+    await Promise.resolve()
+    expect(observer.observe).toHaveBeenCalledTimes(initialCalls)
+
+    const added = document.createElement('div')
+    Object.defineProperty(container, 'scrollHeight', { value: 1400 })
+    container.appendChild(added)
+    await Promise.resolve()
+    expect(observer.observe).toHaveBeenCalledWith(added)
+    expect(container.scrollTop).toBe(1400)
+
+    container.removeChild(added)
+    await Promise.resolve()
+    expect(observer.unobserve).toHaveBeenCalledWith(added)
+  })
 })

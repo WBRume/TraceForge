@@ -104,7 +104,7 @@ describe('ChatMessageBubble & ChatMessageContent style variants', () => {
     assistant.unmount()
   })
 
-  it('keeps user actions on the left and assistant actions on the right before and after decision marking', () => {
+  it('keeps user actions on the left and assistant actions on the right before and after decision marking', async () => {
     const unmarkedUser = mount(ChatMessageBubble, {
       props: {
         msg: { id: 'u-side', role: 'user', content: '侧边操作胶囊测试', creator_id: 'u1' },
@@ -140,6 +140,9 @@ describe('ChatMessageBubble & ChatMessageContent style variants', () => {
     expect(aiMsg.find('.message-actions-pill').exists()).toBe(true)
     expect(aiMsg.find('.message-actions-pill .message-copy-btn').exists()).toBe(true)
     expect(aiMsg.find('.message-actions-pill .message-decision-btn').exists()).toBe(true)
+    expect(aiMsg.find('decision-mark-popover-stub').exists()).toBe(false)
+    await aiMsg.get('.message-decision-btn').trigger('click')
+    expect(aiMsg.find('decision-mark-popover-stub').exists()).toBe(true)
     aiMsg.unmount()
 
     const markedAi = mount(ChatMessageBubble, {

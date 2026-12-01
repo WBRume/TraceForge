@@ -60,10 +60,19 @@ const { hidden: headerHidden, reveal: revealHeader } = useAutoHideHeader({
   resetKey: () => [rawVm.currentTask.value?.id, rawVm.chatWorkbenchMode.value],
 })
 const headerRecall = useTemplateRef<HTMLElement>('headerRecall')
+let cachedRecallBounds: { top: number; bottom: number } | null = null
+const clearRecallBounds = () => { cachedRecallBounds = null }
+watch([headerHidden, () => vm.currentTask?.id, () => vm.chatWorkbenchMode], clearRecallBounds)
 function recallHeaderOnHover(event: PointerEvent) {
   if (!headerHidden.value || event.pointerType === 'touch' || event.buttons || vm.isUndoing || vm.initializingTask) return
-  const bounds = headerRecall.value?.getBoundingClientRect()
-  if (bounds && event.clientY >= bounds.top && event.clientY < bounds.bottom) revealHeader()
+  let bounds = cachedRecallBounds
+  if (!bounds) {
+    const rect = headerRecall.value?.getBoundingClientRect()
+    if (!rect || rect.bottom <= rect.top) return
+    bounds = { top: rect.top, bottom: rect.bottom }
+    cachedRecallBounds = bounds
+  }
+  if (event.clientY >= bounds.top && event.clientY < bounds.bottom) revealHeader()
 }
 const playbook = proxyRefs(useDiagnosisPlaybook({
   workspaceId: () => String(rawVm.route.params.wsId || ''),
@@ -94,8 +103,18 @@ const handleGlobalKeydown = (event: KeyboardEvent) => {
   event.preventDefault()
   toggleSopTasks()
 }
-onMounted(() => window.addEventListener('keydown', handleGlobalKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', handleGlobalKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown)
+  window.addEventListener('resize', clearRecallBounds)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  window.removeEventListener('resize', clearRecallBounds)
+})
+const retryDiagnosis = () => {
+  guideSession.reload()
+  playbook.reload()
+}
 const investigate = (text: string) => {
   if (vm.isChatLocked || vm.engineRunning) return
   if (vm.chatInput?.trim()) { vm.chatInput += '\n\n' + text; return }
@@ -231,9 +250,9 @@ watch(
       v-if="vm.currentTask"
       @pointermove.capture.passive="recallHeaderOnHover"
     >
-      <!-- 用工具栏原来的高度判断悬停，让消息仍能接收滚动和点击。 -->
+      <!-- 用工具栏原来的高度判断悬停，让消息仍能接收滚动和点击；v-show 避免滑动时频繁增删节点。 -->
       <div
-        v-if="headerHidden"
+        v-show="headerHidden"
         ref="headerRecall"
         class="chat-header-recall"
         data-testid="chat-header-recall"
@@ -280,7 +299,7 @@ watch(
         :busy="guideSession.busy || playbook.busy || vm.isChatLocked" :running="!vm.suggestionOnly && vm.engineRunning" :error="guideSession.error || playbook.error"
         :tail="playbook.tail" :can-continue="playbook.canContinue" :agent-text="playbook.agentText"
         @guide-command="guideSession.command" @command="playbook.command" @investigate="investigate"
-        @retry="() => { guideSession.reload(); playbook.reload() }">
+        @retry="retryDiagnosis">
       <!-- ─ 顶部置顶卡片区（仅专职 AI 思考面板，解耦 HITL） ─ -->
       <PinnedCardsArea
         :show-thinking="vm.showThinking"

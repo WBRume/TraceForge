@@ -40,6 +40,24 @@ export function useChatMessages(options: {
       return sentAt && sentAt !== message.created_at ? { ...message, created_at: sentAt } : message
     }))
 
+  // 仅保留确认交互相关消息并保持引用稳定，避免普通流式文本刷新连带触发所有气泡重算
+  const isConfirmationRelated = (message: any) => Boolean(
+    message?.metadata?.confirmation
+    || message?.metadata?.confirmation_resolution
+    || message?.metadata?.interaction_id,
+  )
+  const confirmationMessages = computed<any[]>((previous) => {
+    const next = visibleMessages.value.filter(isConfirmationRelated)
+    if (
+      previous
+      && next.length === previous.length
+      && next.every((item, index) => item === previous[index])
+    ) {
+      return previous
+    }
+    return next
+  })
+
   const noteSentTime = (clientMessageId: string) => {
     const identity = messageIdentity({ client_message_id: clientMessageId, creator_id: options.getCreatorMeta().creator_id })
     localSentTimes.set(identity, new Date().toISOString())
@@ -161,6 +179,7 @@ export function useChatMessages(options: {
   return {
     messages,
     visibleMessages,
+    confirmationMessages,
     noteSentTime,
     reset,
     replaceAll,

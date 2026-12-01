@@ -25,6 +25,7 @@ export const useChatWorkbenchScroll = ({
   let followingBottom = true
   let alignActiveBottom: (() => void) | null = null
   let restoringView = true
+  let cancelPendingSave: (() => void) | null = null
 
   const containerFor = (mode: ChatWorkbenchMode) => (
     mode === 'platform' ? chatContainer.value : terminalContainer.value
@@ -55,50 +56,110 @@ export const useChatWorkbenchScroll = ({
       let lastTop = container.scrollTop
       let lastHeight = container.scrollHeight
       let lastClientHeight = container.clientHeight
-      const updateGeometry = () => {
-        lastTop = container.scrollTop
-        lastHeight = container.scrollHeight
-        lastClientHeight = container.clientHeight
+      let saveScrollRaf: number | null = null
+      const clearSaveRaf = () => {
+        if (saveScrollRaf === null) return
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(saveScrollRaf)
+        saveScrollRaf = null
       }
-      const alignBottom = () => {
+      cancelPendingSave = clearSaveRaf
+      const scheduleRemember = () => {
+        if (restoringView || saveScrollRaf !== null) return
+        if (typeof requestAnimationFrame !== 'function') {
+          scrollPositions.set(key, {
+            top: lastTop,
+            atBottom: lastHeight - lastClientHeight - lastTop <= 24,
+          })
+          return
+        }
+        saveScrollRaf = requestAnimationFrame(() => {
+          saveScrollRaf = null
+          if (!restoringView && taskId === getTaskId() && mode === activeMode.value) {
+            scrollPositions.set(key, {
+              top: container.scrollTop,
+              atBottom: isAtBottom(container),
+            })
+          }
+        })
+      }
+      const applyAlignBottom = (height: number, clientHeight: number, top: number) => {
         // A wheel/scrollbar move may happen before its deferred scroll event.
         // Layout shrinkage can clamp scrollTop, so compare with the new maximum.
-        const previousTop = Math.min(lastTop, Math.max(0, container.scrollHeight - container.clientHeight))
-        if (container.scrollTop < previousTop - 24) followingBottom = false
+        const previousTop = Math.min(lastTop, Math.max(0, height - clientHeight))
+        if (top < previousTop - 24) followingBottom = false
         if (followingBottom && canFollow()) {
-          container.scrollTop = container.scrollHeight
-          if (!restoringView) rememberScrollPosition(mode, taskId)
+          container.scrollTop = height
+          lastTop = container.scrollTop
+          if (!restoringView) {
+            clearSaveRaf()
+            scrollPositions.set(key, { top: lastTop, atBottom: true })
+          }
+        } else {
+          lastTop = top
         }
-        updateGeometry()
+        lastHeight = height
+        lastClientHeight = clientHeight
+      }
+      const alignBottom = () => {
+        applyAlignBottom(container.scrollHeight, container.clientHeight, container.scrollTop)
       }
       const onScroll = () => {
-        const layoutChanged = lastHeight !== container.scrollHeight || lastClientHeight !== container.clientHeight
-        if (!layoutChanged && container.scrollTop !== lastTop) followingBottom = isAtBottom(container)
-        if (layoutChanged) alignBottom()
-        if (!restoringView) rememberScrollPosition(mode, taskId)
-        updateGeometry()
+        const height = container.scrollHeight
+        const clientHeight = container.clientHeight
+        const top = container.scrollTop
+        const layoutChanged = lastHeight !== height || lastClientHeight !== clientHeight
+        if (!layoutChanged && top !== lastTop) {
+          followingBottom = height - clientHeight - top <= 24
+        }
+        if (layoutChanged) {
+          applyAlignBottom(height, clientHeight, top)
+          return
+        }
+        lastTop = top
+        lastHeight = height
+        lastClientHeight = clientHeight
+        scheduleRemember()
       }
       alignActiveBottom = alignBottom
       container.addEventListener('scroll', onScroll, { passive: true })
       const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(alignBottom)
       resizeObserver?.observe(container)
       const observedChildren = new Set<Element>()
-      const observeChildren = () => {
-        for (const child of observedChildren) {
-          if (child.parentElement === container) continue
-          resizeObserver?.unobserve(child)
-          observedChildren.delete(child)
-        }
-        for (const child of container.children) {
-          if (observedChildren.has(child)) continue
-          resizeObserver?.observe(child)
-          observedChildren.add(child)
-        }
+      const addChildObserver = (child: Element) => {
+        if (observedChildren.has(child)) return
+        resizeObserver?.observe(child)
+        observedChildren.add(child)
       }
-      observeChildren()
-      const mutations = new MutationObserver(() => { observeChildren(); alignBottom() })
-      mutations.observe(container, { childList: true, subtree: true, characterData: true, attributes: true })
+      const removeChildObserver = (child: Element) => {
+        if (!observedChildren.has(child)) return
+        resizeObserver?.unobserve(child)
+        observedChildren.delete(child)
+      }
+      for (const child of container.children) addChildObserver(child)
+      // 仅监听直接子元素增删以维护 ResizeObserver，具体消息高度变化由子元素 ResizeObserver 自行触发，
+      // 避免全子树属性/文本变更导致滑动或流式更新时反复扫描全部子节点。
+      const mutations = new MutationObserver((records) => {
+        let changed = false
+        for (const record of records) {
+          for (const node of record.removedNodes) {
+            if (node instanceof Element) {
+              removeChildObserver(node)
+              changed = true
+            }
+          }
+          for (const node of record.addedNodes) {
+            if (node instanceof Element) {
+              addChildObserver(node)
+              changed = true
+            }
+          }
+        }
+        if (changed) alignBottom()
+      })
+      mutations.observe(container, { childList: true })
       onCleanup(() => {
+        clearSaveRaf()
+        if (cancelPendingSave === clearSaveRaf) cancelPendingSave = null
         container.removeEventListener('scroll', onScroll)
         resizeObserver?.disconnect()
         mutations.disconnect()
@@ -119,6 +180,7 @@ export const useChatWorkbenchScroll = ({
     const container = containerFor(mode)
     if (!container) return false
 
+    cancelPendingSave?.()
     const savedPosition = scrollPositions.get(scrollPositionKey(taskId, mode))
     followingBottom = savedPosition?.atBottom ?? true
     restoringView = false
@@ -140,6 +202,7 @@ export const useChatWorkbenchScroll = ({
     const mode = target === 'chat' ? 'platform' : 'cli'
     if (mode !== activeMode.value) return
     followingBottom = true
+    cancelPendingSave?.()
     scrollPositions.set(scrollPositionKey(taskId, mode), { top: 0, atBottom: true })
     await nextTick()
     if (taskId !== getTaskId() || mode !== activeMode.value) return

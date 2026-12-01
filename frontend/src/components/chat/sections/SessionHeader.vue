@@ -236,45 +236,39 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-3);
   border-radius: 14px;
-  border: 1px solid rgba(203, 213, 225, 0.5);
-  /* 磨玻璃：更透的冷白底 + 轻渐变高光，滚动内容透出时保留模糊与饱和度 */
-  background-color: var(--chat-header-glass, rgba(241, 245, 249, 0.38));
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04));
-  backdrop-filter: blur(22px) saturate(1.8);
-  -webkit-backdrop-filter: blur(22px) saturate(1.8);
+  border: 1px solid rgba(203, 213, 225, 0.72);
+  /* 滚动路径避免每帧大半径 backdrop-filter 重采样；用高不透明度冷白表面 + 微渐变保证对比度与流畅度 */
+  background-color: var(--chat-header-glass, rgba(248, 250, 252, 0.94));
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(248, 250, 252, 0.25));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  contain: layout style;
   box-shadow:
-    0 12px 32px -22px rgba(15, 23, 42, 0.42),
+    0 12px 28px -22px rgba(15, 23, 42, 0.36),
     0 1px 2px rgba(15, 23, 42, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
   z-index: 30;
   flex-shrink: 0;
   transform-origin: top center;
   transition:
-    transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.22s ease,
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
     background-color 0.2s ease,
     box-shadow 0.24s ease;
   will-change: transform, opacity;
 }
 .chat-header:hover {
-  background-color: var(--chat-header-glass-hover, rgba(248, 250, 252, 0.52));
+  background-color: var(--chat-header-glass-hover, rgba(255, 255, 255, 0.98));
   box-shadow:
-    0 16px 36px -24px rgba(15, 23, 42, 0.45),
+    0 16px 32px -24px rgba(15, 23, 42, 0.4),
     0 1px 2px rgba(15, 23, 42, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 /* 自动收起：向上回看历史时整条工具栏滑出圆角工作区 */
 .chat-header.is-collapsed {
   transform: translateY(calc(-100% - 18px));
   opacity: 0;
   pointer-events: none;
-}
-/* 不支持背景滤镜时退化为高不透明度底色，保证工具栏文字可读 */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .chat-header {
-    background-color: rgba(248, 250, 252, 0.96);
-    background-image: none;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-header {

@@ -118,6 +118,8 @@ const filterLabel = computed(() => activeFilterCount.value
   display: flex;
   flex-direction: column;
   background-color: var(--color-surface-white);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   z-index: 5;
   flex: 0 0 auto;
   overflow: hidden;

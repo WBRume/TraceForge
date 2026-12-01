@@ -1155,6 +1155,7 @@ export function useChatViewModel() {
 
     // 消息与历史
     messages: messages.visibleMessages,
+    confirmationMessages: messages.confirmationMessages,
     hasMore: history.hasMore,
     loadingMore: history.loadingMore,
     loadOlderMessages: history.loadOlderMessages,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from '@/components/icons'
 import ChatMessageBubble from '@/components/chat/ChatMessageBubble.vue'
@@ -21,10 +22,30 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const panelRoot = useTemplateRef<HTMLElement>('panelRoot')
+let scrollIdleTimer: number | undefined
+
+// 滑动期间在容器外层标记 is-scrolling，避免鼠标经过气泡时连续触发操作胶囊淡入淡出。
+// 标记挂在 panelRoot 而非 .chat-history 上，避免触发滚动容器自身的 MutationObserver。
+const onChatScroll = () => {
+  const root = panelRoot.value
+  if (root) {
+    if (!root.classList.contains('is-scrolling')) root.classList.add('is-scrolling')
+    window.clearTimeout(scrollIdleTimer)
+    scrollIdleTimer = window.setTimeout(() => {
+      panelRoot.value?.classList.remove('is-scrolling')
+    }, 140)
+  }
+  props.vm.handleChatScroll?.()
+}
+
+onBeforeUnmount(() => {
+  window.clearTimeout(scrollIdleTimer)
+})
 </script>
 
 <template>
-  <div class="chat-history-panel-root">
+  <div ref="panelRoot" class="chat-history-panel-root">
     <ReadingResumeBanner
       v-if="props.vm.currentTask && !props.vm.historyAnchored && props.vm.showResumeBanner"
       :unread-count="props.vm.readingUnreadSnapshot"
@@ -38,7 +59,7 @@ const { t } = useI18n()
       <button @click="props.vm.returnToLatest">回到最新</button>
       <button v-if="props.vm.historyHasAfter" :disabled="props.vm.historyContextLoading" @click="props.vm.loadContextDirection('after')">加载后续消息</button>
     </div>
-    <div class="chat-history" :ref="props.containerRef" @scroll="props.vm.handleChatScroll">
+    <div class="chat-history" :ref="props.containerRef" @scroll.passive="onChatScroll">
       <div v-if="props.vm.loadingMore" class="loading-more-hint">
         <Loader2 class="w-4 h-4 spin" />
         <span>{{ t('common.loading') }}</span>
@@ -95,12 +116,22 @@ const { t } = useI18n()
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  background-color: var(--chat-surface-bg, #f7f9fc);
+  contain: layout style;
+  will-change: scroll-position;
   padding: var(--space-6);
-  /* 悬浮工具栏下的首屏让位；滚动时气泡从毛玻璃后方穿过 */
+  /* 悬浮工具栏下的首屏让位；滚动时保留实底滚动画布 */
   padding-top: calc(var(--chat-overlay-inset, 0px) + var(--space-6));
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+.chat-history-panel-root.is-scrolling :deep(.message-actions-pill) {
+  transition: none;
+}
+.chat-history-panel-root.is-scrolling :deep(.message-wrapper:hover .message-actions-pill:not(.is-visible)) {
+  opacity: 0;
+  pointer-events: none;
 }
 .chat-empty-hint {
   flex: 1;

@@ -127,4 +127,25 @@ describe('useChatMessages', () => {
     ], atRequest)
     expect(store.messages.value).toEqual([{ id: 'updated', content: 'live' }, { id: 'new', content: 'snapshot' }])
   })
+
+  it('keeps confirmationMessages reference stable across ordinary streaming updates', () => {
+    const { store } = createMessages()
+    store.upsert({
+      id: 'q1', role: 'assistant', content: 'Confirm?',
+      metadata: { confirmation: { interaction_id: 'i1', kind: 'boolean' } },
+    })
+    const initial = store.confirmationMessages.value
+    expect(initial).toHaveLength(1)
+
+    store.applyStream({ id: 's1', content: 'Hello', created_at: '2026-12-01T00:00:00Z' })
+    store.applyStream({ id: 's1', content: 'Hello world', created_at: '2026-12-01T00:00:00Z' })
+    expect(store.confirmationMessages.value).toBe(initial)
+
+    store.upsert({
+      id: 'a1', role: 'user', content: 'y',
+      metadata: { interaction_id: 'i1', reply_to_message_id: 'q1' },
+    })
+    expect(store.confirmationMessages.value).not.toBe(initial)
+    expect(store.confirmationMessages.value).toHaveLength(2)
+  })
 })

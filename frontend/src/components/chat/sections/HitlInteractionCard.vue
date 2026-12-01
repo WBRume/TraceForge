@@ -111,9 +111,9 @@ const submit = (value: string) => {
 <style scoped>
 /* 方案 1C：Claude / macOS 极简悬浮托盘 */
 .hitl-dock-container {
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid rgba(226, 232, 240, 0.95);
   border-radius: var(--radius-xl, 16px);
   box-shadow: 0 8px 30px -4px rgba(15, 23, 42, 0.08);

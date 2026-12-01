@@ -196,7 +196,9 @@ watch(
   border-radius: 0;
   border: none;
   border-left: 1px solid rgba(2, 132, 199, 0.12);
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   display: flex;
   flex-direction: column;
   overflow: visible; /* allow side handles to hang out */
@@ -229,8 +231,9 @@ watch(
   top: 50%;
   transform: translateY(-50%);
   width: 40px;
-  background: rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(20px);
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid rgba(14, 165, 233, 0.12);
   border-right: none;
   border-radius: 12px 0 0 12px;

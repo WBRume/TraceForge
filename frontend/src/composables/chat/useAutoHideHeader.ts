@@ -30,10 +30,6 @@ export const useAutoHideHeader = ({
   let lastScrollHeight = 0
   let upwardDistance = 0
 
-  const distanceToBottom = (element: HTMLElement) => (
-    element.scrollHeight - element.clientHeight - element.scrollTop
-  )
-
   const reset = () => {
     hidden.value = false
     upwardDistance = 0
@@ -45,15 +41,17 @@ export const useAutoHideHeader = ({
     const element = container.value
     if (!element) return
     const top = element.scrollTop
+    const height = element.scrollHeight
+    const clientHeight = element.clientHeight
     const delta = top - lastScrollTop
-    const layoutChanged = element.scrollHeight !== lastScrollHeight
+    const layoutChanged = height !== lastScrollHeight
     lastScrollTop = top
-    lastScrollHeight = element.scrollHeight
+    lastScrollHeight = height
 
     // 回到底部：视为读完并准备操作，恢复工具栏
-    if (distanceToBottom(element) <= bottomThreshold) {
+    if (height - clientHeight - top <= bottomThreshold) {
       upwardDistance = 0
-      hidden.value = false
+      if (hidden.value) hidden.value = false
       return
     }
 
@@ -63,6 +61,7 @@ export const useAutoHideHeader = ({
 
     // 向上回看历史：累计位移超过阈值后收起，避免 1~2px 抖动就闪隐
     if (delta < 0) {
+      if (hidden.value) return
       upwardDistance += -delta
       if (upwardDistance >= collapseThreshold) hidden.value = true
       return

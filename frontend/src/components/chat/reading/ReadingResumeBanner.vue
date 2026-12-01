@@ -105,9 +105,9 @@ const needsReturnLatest = computed(() => props.syncState === 'stale' || props.sy
   margin: 0;
   padding: 5px 6px 5px 12px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid rgba(226, 232, 240, 0.95);
   box-shadow: 0 4px 14px -2px rgba(15, 23, 42, 0.08), 0 1px 3px -1px rgba(15, 23, 42, 0.03);
   cursor: pointer;

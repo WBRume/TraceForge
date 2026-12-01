@@ -206,6 +206,7 @@ const showIdentityPill = computed(() => (
   display: flex;
   min-width: 0;
   max-width: min(78%, 720px);
+  contain: layout style;
 }
 
 .message-wrapper.is-diagnosis-result {
@@ -223,7 +224,7 @@ const showIdentityPill = computed(() => (
 .is-confirmation-history .message-stack,
 .is-confirmation-history .message-body-wrap,
 .is-confirmation-history .message-bubble { width: 100%; }
-.is-confirmation-history .message-bubble { box-shadow: 0 4px 14px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.03); padding: 22px 18px 16px; border-radius: 18px; }
+.is-confirmation-history .message-bubble { box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045); padding: 22px 18px 16px; border-radius: 18px; }
 .message-wrapper.is-confirmation-receipt { width: auto; }
 .is-confirmation-receipt .message-meta { margin-bottom: 4px; padding-left: 0; }
 .is-confirmation-receipt .message-bubble { background: transparent; border-color: transparent; padding: 4px 0; box-shadow: none; }
@@ -416,7 +417,8 @@ const showIdentityPill = computed(() => (
   color: #1e293b;
   border: 1px solid #e4e9f2;
   background: #ffffff;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.03);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
+  contain: layout style;
 }
 
 .message-images {
