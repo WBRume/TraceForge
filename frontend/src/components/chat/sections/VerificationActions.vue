@@ -100,15 +100,14 @@ const canShowStatusSummary = computed(() => (
   gap: 12px;
   /* 左右内边距与输入卡外沿对齐 */
   padding: 8px 16px;
-  /* 会话区已是白色圆角卡片：这里不再铺一条灰色横带，改用白色实底托住操作行，
-     让快捷操作与右侧状态摘要像悬浮在对话之上，而不是被灰条切成两段 */
-  background: var(--color-surface-white, #FFFFFF);
+  /* 会话区使用浅冷灰画布底色：操作行与渐隐层保持同一底色，避免切出白条 */
+  background: var(--chat-surface-bg, #FFFFFF);
   border-top: 0;
   min-height: 44px;
   box-sizing: border-box;
 }
 
-/* 操作行上方的白色渐隐：滚动内容淡出到卡片底色，避免生硬切断 */
+/* 操作行上方的画布渐隐：滚动内容平滑淡出，避免生硬切断 */
 .verification-actions::before {
   content: '';
   position: absolute;
@@ -116,7 +115,7 @@ const canShowStatusSummary = computed(() => (
   right: 0;
   bottom: 100%;
   height: 32px;
-  background: linear-gradient(to top, var(--color-surface-white, #FFFFFF) 0%, rgba(255, 255, 255, 0) 100%);
+  background: linear-gradient(to top, var(--chat-surface-bg, #FFFFFF) 0%, rgba(247, 249, 252, 0) 100%);
   pointer-events: none;
 }
 

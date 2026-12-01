@@ -100,7 +100,7 @@ const { t } = useI18n()
   padding-top: calc(var(--chat-overlay-inset, 0px) + var(--space-6));
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 18px;
 }
 .chat-empty-hint {
   flex: 1;

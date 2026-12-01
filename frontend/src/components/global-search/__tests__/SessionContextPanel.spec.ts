@@ -59,7 +59,11 @@ describe('pinned session message presentation', () => {
     expect(floated.find('.message-meta').text()).toBe(main.find('.message-meta').text())
     expect(floated.find('.message-bubble').text()).toBe(main.find('.message-bubble').text())
     const order = Array.from(floated.find('.message-meta').element.children).map(node => node.classList[0])
-    expect(order).toEqual(['message-time', 'message-author', 'message-expert-badge', 'user-avatar'])
+    expect(order).toEqual(['message-time', 'message-identity-pill'])
+    const pillOrder = Array.from(floated.find('.message-identity-pill').element.children).map(node => node.classList[0])
+    expect(pillOrder).toEqual(['user-avatar', 'message-author', 'message-expert-badge'])
+    const mainPillOrder = Array.from(main.find('.message-identity-pill').element.children).map(node => node.classList[0])
+    expect(mainPillOrder).toEqual(pillOrder)
     expect(main.find('.message-copy-btn').exists()).toBe(true)
   })
 

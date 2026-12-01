@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  BookmarkIcon,
   Copy,
   Check,
   Undo2,
@@ -80,6 +81,15 @@ const canCopyMessage = computed(() => {
 const canUndoMessage = computed(() => Boolean(props.vm?.canUndoMessage?.(props.msg)))
 const isUndoingMessage = computed(() => String(props.vm?.undoingMessageId || '') === String(props.msg?.id || ''))
 const showUndoAction = computed(() => !steeringStatus(props.msg) && (canUndoMessage.value || isUndoingMessage.value))
+const canMarkDecision = computed(() => Boolean(props.vm?.canMarkMessageAsDecision?.(props.msg)))
+const hasActionButtons = computed(() => Boolean(canCopyMessage.value || showUndoAction.value || canMarkDecision.value))
+const actionSide = computed<'left' | 'right'>(() => (msgRole.value === 'user' ? 'left' : 'right'))
+const isButtonsVisible = computed(() => (
+  isPopoverOpen.value || copyState.value !== 'idle' || isUndoingMessage.value
+))
+const isActionsVisible = computed(() => (
+  isButtonsVisible.value || Boolean(props.msg?.decision_id)
+))
 
 function handleUndoMessage() {
   if (!canUndoMessage.value || isUndoingMessage.value || Boolean(props.vm?.isUndoing)) return
@@ -200,110 +210,266 @@ function openDiagnosisCase(caseId: string) {
       />
     </template>
     <template #actions>
-      <!-- Bubble Actions (Under the bubble): Mark Decision / Undo / Copy -->
-      <div v-if="!msg.streaming && (vm.canMarkMessageAsDecision(msg) || msg.decision_id || canCopyMessage || showUndoAction)" class="message-actions-row">
-        <div class="decision-action-wrapper" v-if="vm.canMarkMessageAsDecision(msg)">
+      <!-- Bubble Actions: 统一侧边底部对齐胶囊（用户贴左下外侧，AI 贴右下外侧），标记决策后位置不变 -->
+      <div
+        v-if="!msg.streaming && (hasActionButtons || msg.decision_id)"
+        class="message-actions-row"
+        :class="[
+          `is-side-${actionSide}`,
+          {
+            'is-visible': isActionsVisible,
+            'is-popover-open': isPopoverOpen,
+          },
+        ]"
+      >
+        <div
+          v-if="hasActionButtons"
+          class="message-actions-pill"
+          :class="{ 'is-visible': isButtonsVisible }"
+        >
           <button
+            v-if="canCopyMessage"
             type="button"
-            class="message-action-btn message-decision-btn"
-            :class="{ 'is-active': isPopoverOpen }"
-            :title="$t('chat.decision.mark')"
-            @click.stop="handleOpenPopover"
+            class="message-action-btn message-copy-btn"
+            :class="{ 'is-done': copyState === 'done', 'is-failed': copyState === 'failed' }"
+            :title="copyTitle"
+            @click.stop="handleCopyMessage"
           >
-            <svg class="custom-decision-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <linearGradient id="markGrad" x1="5" y1="2" x2="19" y2="22" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="currentColor" stop-opacity="0.7"/>
-                  <stop offset="100%" stop-color="currentColor" stop-opacity="1"/>
-                </linearGradient>
-                <linearGradient id="markShine" x1="5" y1="2" x2="12" y2="10" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.6"/>
-                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-                </linearGradient>
-              </defs>
-              <!-- Glassy Bookmark Shape -->
-              <path d="M6 4C6 2.89543 6.89543 2 8 2H16C17.1046 2 18 2.89543 18 4V22.5L12 18.5L6 22.5V4Z" fill="url(#markGrad)"/>
-              <path d="M6 4C6 2.89543 6.89543 2 8 2H16C17.1046 2 18 2.89543 18 4V22.5L12 18.5L6 22.5V4Z" fill="url(#markShine)"/>
-              <circle cx="12" cy="8.5" r="2.5" fill="#ffffff" fill-opacity="0.95"/>
-            </svg>
+            <Check v-if="copyState === 'done'" class="copy-icon" />
+            <Copy v-else class="copy-icon" />
           </button>
 
-          <DecisionMarkPopover
-            :show="isPopoverOpen"
-            :message="msg"
-            :saving="vm.chatDecisionSaving"
-            @close="handleClosePopover"
-            @submit="handleSubmitDecision"
-          />
+          <button
+            v-if="showUndoAction"
+            type="button"
+            class="message-action-btn message-undo-btn"
+            :disabled="Boolean(vm.isUndoing)"
+            :class="{ 'is-loading': isUndoingMessage, 'has-label': Boolean(msg.undo_operation_id) }"
+            :aria-busy="isUndoingMessage"
+            :aria-label="isUndoingMessage ? $t('chat.undo.in_progress') : $t(msg.undo_operation_id ? 'chat.undo.resume' : 'chat.undo.message')"
+            :title="$t(msg.undo_operation_id ? 'chat.undo.resume' : 'chat.undo.message')"
+            @click.stop="handleUndoMessage"
+          >
+            <Loader2 v-if="isUndoingMessage" class="undo-icon undo-spin" />
+            <Undo2 v-else class="undo-icon" />
+            <span v-if="msg.undo_operation_id">{{ $t('chat.undo.resume') }}</span>
+          </button>
+
+          <div class="decision-action-wrapper" v-if="canMarkDecision">
+            <button
+              type="button"
+              class="message-action-btn message-decision-btn"
+              :class="{ 'is-active': isPopoverOpen }"
+              :title="$t('chat.decision.mark')"
+              @click.stop="handleOpenPopover"
+            >
+              <BookmarkIcon class="decision-icon" />
+            </button>
+
+            <DecisionMarkPopover
+              :show="isPopoverOpen"
+              :message="msg"
+              :saving="vm.chatDecisionSaving"
+              @close="handleClosePopover"
+              @submit="handleSubmitDecision"
+            />
+          </div>
         </div>
-        <span v-else-if="msg.decision_id" class="message-decision-badge">
-            <svg class="custom-decision-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <linearGradient id="markGrad2" x1="5" y1="2" x2="19" y2="22" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="currentColor" stop-opacity="0.7"/>
-                  <stop offset="100%" stop-color="currentColor" stop-opacity="1"/>
-                </linearGradient>
-                <linearGradient id="markShine2" x1="5" y1="2" x2="12" y2="10" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.6"/>
-                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-                </linearGradient>
-              </defs>
-              <path d="M6 4C6 2.89543 6.89543 2 8 2H16C17.1046 2 18 2.89543 18 4V22.5L12 18.5L6 22.5V4Z" fill="url(#markGrad2)"/>
-              <path d="M6 4C6 2.89543 6.89543 2 8 2H16C17.1046 2 18 2.89543 18 4V22.5L12 18.5L6 22.5V4Z" fill="url(#markShine2)"/>
-              <circle cx="12" cy="8.5" r="2.5" fill="#ffffff" fill-opacity="0.95"/>
+
+        <span v-if="!canMarkDecision && msg.decision_id" class="message-decision-badge">
+          <span class="decision-badge-icon-wrap" aria-hidden="true">
+            <svg class="decision-badge-icon" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M5 4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v13.2a.6.6 0 0 1-.95.49L10 14.8l-4.05 2.89A.6.6 0 0 1 5 17.2V4Z"/>
             </svg>
+          </span>
           <span>{{ $t('chat.decision.marked') }}</span>
         </span>
-
-        <button
-          v-if="showUndoAction"
-          type="button"
-          class="message-action-btn message-undo-btn"
-          :disabled="Boolean(vm.isUndoing)"
-          :class="{ 'is-loading': isUndoingMessage }"
-          :aria-busy="isUndoingMessage"
-          :aria-label="isUndoingMessage ? $t('chat.undo.in_progress') : $t(msg.undo_operation_id ? 'chat.undo.resume' : 'chat.undo.message')"
-          :title="$t(msg.undo_operation_id ? 'chat.undo.resume' : 'chat.undo.message')"
-          @click.stop="handleUndoMessage"
-        >
-          <Loader2 v-if="isUndoingMessage" class="undo-icon undo-spin" />
-          <Undo2 v-else class="undo-icon" />
-          <span v-if="msg.undo_operation_id">{{ $t('chat.undo.resume') }}</span>
-        </button>
-
-        <button
-          v-if="canCopyMessage"
-          type="button"
-          class="message-action-btn message-copy-btn"
-          :class="{ 'is-done': copyState === 'done', 'is-failed': copyState === 'failed' }"
-          :title="copyTitle"
-          @click.stop="handleCopyMessage"
-        >
-          <Check v-if="copyState === 'done'" class="copy-icon" />
-          <Copy v-else class="copy-icon" />
-        </button>
       </div>
     </template>
   </ChatMessageContent>
 </template>
 
 <style scoped>
-.message-wrapper.is-collab-preinput .message-actions-row {
-  justify-content: flex-end;
-}
-
 .message-actions-row {
-  display: flex;
+  position: absolute;
+  bottom: 2px;
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 6px;
-  margin-top: 2px;
-  min-height: 20px;
+  height: 30px;
+  z-index: 5;
 }
 
-.role-assistant .message-actions-row,
-.role-system .message-actions-row {
-  justify-content: flex-start;
+.message-actions-row.is-popover-open {
+  z-index: 35;
+}
+
+/* 用户消息贴气泡左下外侧；AI/系统消息贴气泡右下外侧，底部水平对齐 */
+.message-actions-row.is-side-left {
+  right: calc(100% + 10px);
+  justify-content: flex-end;
+}
+
+.message-actions-row.is-side-right {
+  left: calc(100% + 10px);
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+
+/* 12px 悬停桥接热区：避免鼠标离开气泡进入胶囊时触发闪烁消失 */
+.message-actions-row.is-side-left::after,
+.message-actions-row.is-side-right::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 14px;
+}
+
+.message-actions-row.is-side-left::after {
+  right: -12px;
+}
+
+.message-actions-row.is-side-right::after {
+  left: -12px;
+}
+
+/* 统一操作胶囊：所有操作按钮保持统一高度、圆角与间距 */
+.message-actions-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 3px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e4e9f2;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease, box-shadow 0.16s ease;
+}
+
+.message-wrapper:hover .message-actions-pill,
+.message-wrapper:focus-within .message-actions-pill,
+.message-actions-pill.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.message-actions-row.is-side-left :deep(.decision-popover-container) {
+  right: auto;
+  left: 0;
+}
+
+.message-actions-row.is-side-left :deep(.popover-caret) {
+  right: auto;
+  left: 10px;
+}
+
+.message-actions-row.is-side-left :deep(.decision-popover) {
+  transform-origin: top left;
+}
+
+.message-actions-row.is-side-right :deep(.decision-popover-container) {
+  left: auto;
+  right: 0;
+}
+
+.message-actions-row.is-side-right :deep(.popover-caret) {
+  left: auto;
+  right: 10px;
+}
+
+.message-actions-row.is-side-right :deep(.decision-popover) {
+  transform-origin: top right;
+}
+
+@container chat-main (max-width: 560px) {
+  .message-actions-row.is-side-left,
+  .message-actions-row.is-side-right {
+    position: static;
+    margin-top: 6px;
+    flex-direction: row;
+  }
+  .message-actions-row.is-side-left {
+    align-self: flex-end;
+    justify-content: flex-end;
+  }
+  .message-actions-row.is-side-right {
+    align-self: flex-start;
+    justify-content: flex-start;
+  }
+  .message-actions-row.is-side-left::after,
+  .message-actions-row.is-side-right::after {
+    display: none;
+  }
+  .message-actions-row.is-side-left :deep(.decision-popover-container) {
+    left: auto;
+    right: 0;
+  }
+  .message-actions-row.is-side-left :deep(.popover-caret) {
+    left: auto;
+    right: 10px;
+  }
+  .message-actions-row.is-side-left :deep(.decision-popover) {
+    transform-origin: top right;
+  }
+  .message-actions-row.is-side-right :deep(.decision-popover-container) {
+    right: auto;
+    left: 0;
+  }
+  .message-actions-row.is-side-right :deep(.popover-caret) {
+    right: auto;
+    left: 10px;
+  }
+  .message-actions-row.is-side-right :deep(.decision-popover) {
+    transform-origin: top left;
+  }
+}
+
+@media (max-width: 639px) {
+  .message-actions-row.is-side-left,
+  .message-actions-row.is-side-right {
+    position: static;
+    margin-top: 6px;
+    flex-direction: row;
+  }
+  .message-actions-row.is-side-left {
+    align-self: flex-end;
+    justify-content: flex-end;
+  }
+  .message-actions-row.is-side-right {
+    align-self: flex-start;
+    justify-content: flex-start;
+  }
+  .message-actions-row.is-side-left::after,
+  .message-actions-row.is-side-right::after {
+    display: none;
+  }
+  .message-actions-row.is-side-left :deep(.decision-popover-container) {
+    left: auto;
+    right: 0;
+  }
+  .message-actions-row.is-side-left :deep(.popover-caret) {
+    left: auto;
+    right: 10px;
+  }
+  .message-actions-row.is-side-left :deep(.decision-popover) {
+    transform-origin: top right;
+  }
+  .message-actions-row.is-side-right :deep(.decision-popover-container) {
+    right: auto;
+    left: 0;
+  }
+  .message-actions-row.is-side-right :deep(.popover-caret) {
+    right: auto;
+    left: 10px;
+  }
+  .message-actions-row.is-side-right :deep(.decision-popover) {
+    transform-origin: top left;
+  }
 }
 
 .decision-action-wrapper {
@@ -318,38 +484,31 @@ function openDiagnosisCase(caseId: string) {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border-radius: 999px;
+  border-radius: 7px;
   font-size: 0.65rem;
   font-weight: 700;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .message-action-btn {
   width: 22px;
   height: 22px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  background: rgba(248, 250, 252, 0.6);
-  backdrop-filter: blur(4px);
-  color: #94a3b8;
+  border: 0;
+  background: transparent;
+  color: #64748b;
   padding: 0;
   cursor: pointer;
-  opacity: 0;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-.message-wrapper:hover .message-action-btn,
-.message-action-btn.is-active,
-.message-action-btn.is-done,
-.message-action-btn.is-failed,
-.message-action-btn.is-loading {
-  opacity: 1;
+.message-undo-btn.has-label {
+  width: auto;
+  padding: 0 7px;
+  white-space: nowrap;
 }
 
-.message-action-btn:hover:not(:disabled),
-.message-wrapper:hover .message-action-btn {
-  color: #64748b;
-  border-color: rgba(203, 213, 225, 0.6);
-  background: rgba(241, 245, 249, 0.85);
+.message-action-btn:hover:not(:disabled) {
+  color: #334155;
+  background: #f1f5f9;
 }
 
 .message-action-btn:disabled {
@@ -358,36 +517,26 @@ function openDiagnosisCase(caseId: string) {
 }
 
 .message-undo-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%) !important;
-  border-color: rgba(251, 191, 36, 0.68) !important;
-  color: #d97706 !important;
-  transform: scale(1.08) translateY(-1px);
-  box-shadow: 0 4px 10px -2px rgba(245, 158, 11, 0.18), 0 2px 4px -2px rgba(245, 158, 11, 0.12) !important;
+  background: #fef3c7;
+  color: #d97706;
 }
 
 .message-copy-btn:hover,
 .message-copy-btn.is-done {
-  background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%) !important;
-  border-color: rgba(134, 239, 172, 0.6) !important;
-  color: #16a34a !important;
-  transform: scale(1.08) translateY(-1px);
-  box-shadow: 0 4px 10px -2px rgba(22, 163, 74, 0.15), 0 2px 4px -2px rgba(22, 163, 74, 0.1) !important;
+  background: #dcfce7;
+  color: #16a34a;
 }
 
 .message-copy-btn.is-failed {
-  background: rgba(254, 242, 242, 0.92) !important;
-  border-color: rgba(252, 165, 165, 0.6) !important;
-  color: #dc2626 !important;
+  background: #fee2e2;
+  color: #dc2626;
 }
 
-.copy-icon {
-  width: 12px;
-  height: 12px;
-}
-
-.undo-icon {
-  width: 12px;
-  height: 12px;
+.copy-icon,
+.undo-icon,
+.decision-icon {
+  width: 13px;
+  height: 13px;
 }
 
 .undo-spin {
@@ -398,40 +547,42 @@ function openDiagnosisCase(caseId: string) {
   to { transform: rotate(360deg); }
 }
 
-.message-wrapper:hover .message-decision-btn {
-  color: #64748b;
-  border-color: rgba(203, 213, 225, 0.6);
-  background: rgba(241, 245, 249, 0.85);
-}
-
 .message-decision-btn:hover,
 .message-decision-btn.is-active {
-  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%) !important;
-  border-color: rgba(147, 197, 253, 0.6) !important;
-  color: #2563eb !important;
-  transform: scale(1.08) translateY(-1px);
-  box-shadow: 0 4px 10px -2px rgba(37, 99, 235, 0.15), 0 2px 4px -2px rgba(37, 99, 235, 0.1) !important;
+  background: #dbeafe;
+  color: #2563eb;
 }
 
 .message-decision-badge {
-  padding: 2px 8px;
-  min-height: 20px;
-  border: 1px solid rgba(22, 163, 74, 0.24);
-  background: rgba(240, 253, 244, 0.92);
-  color: #15803d;
+  height: 30px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  padding: 0 10px 0 6px;
+  gap: 6px;
+  border: 1px solid #e4e9f2;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 
-.custom-decision-icon {
-  width: 12px;
-  height: 12px;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.1));
-  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+.decision-badge-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: #ecfdf5;
+  color: #059669;
+  flex-shrink: 0;
 }
 
-.message-decision-btn:hover .custom-decision-icon,
-.message-decision-btn.is-active .custom-decision-icon {
-  transform: scale(1.12);
-  filter: drop-shadow(0 2px 4px rgba(37, 99, 235, 0.25));
+.decision-badge-icon {
+  width: 11px;
+  height: 11px;
 }
 
 </style>

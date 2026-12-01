@@ -117,17 +117,17 @@ function followFootnote(event: MouseEvent) {
 
 .message-markdown :deep(blockquote) {
   padding-inline-start: 0.75em;
-  border-inline-start: 3px solid #cbd5e1;
-  color: #475569;
+  border-inline-start: 3px solid var(--md-blockquote-border, #cbd5e1);
+  color: var(--md-blockquote-color, #475569);
 }
 
 .message-markdown :deep(:where(hr, .footnotes)) {
   border: 0;
-  border-top: 1px solid #dbe3ea;
+  border-top: 1px solid var(--md-border-color, #dbe3ea);
 }
 
 .message-markdown :deep(a[href]) {
-  color: #0369a1;
+  color: var(--md-link-color, #0369a1);
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
@@ -136,21 +136,25 @@ function followFootnote(event: MouseEvent) {
 
 .message-markdown :deep(:where(code, pre)) {
   font-family: ui-monospace, Consolas, monospace;
-  background: #f1f5f9;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
 .message-markdown :deep(:not(pre) > code) {
-  padding: 0.12em 0.28em;
-  font-size: 0.9em;
+  padding: 0.12em 0.38em;
+  font-size: 0.88em;
+  background: var(--md-inline-code-bg, #f1f5f9);
+  border: 1px solid var(--md-inline-code-border, transparent);
+  color: var(--md-inline-code-color, inherit);
   white-space: pre-wrap;
 }
 
 .message-markdown :deep(pre) {
   max-width: 100%;
-  padding: 0.65em 0.85em;
+  padding: 0.72em 0.9em;
   overflow-x: auto;
   font-size: 0.88em;
+  background: var(--md-pre-bg, #f8fafc);
+  border: 1px solid var(--md-pre-border, #e2e8f0);
   white-space: pre;
   word-break: normal;
   overflow-wrap: normal;
@@ -158,8 +162,8 @@ function followFootnote(event: MouseEvent) {
 
 .message-markdown :deep(.markdown-table-scroll) { overflow-x: auto; }
 .message-markdown :deep(table) { width: max-content; border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
-.message-markdown :deep(:where(th, td)) { border: 1px solid #dbe3ea; padding: 0.3em 0.65em; }
-.message-markdown :deep(th) { background: #f1f5f9; }
+.message-markdown :deep(:where(th, td)) { border: 1px solid var(--md-border-color, #dbe3ea); padding: 0.3em 0.65em; }
+.message-markdown :deep(th) { background: var(--md-th-bg, #f1f5f9); }
 
 .message-markdown :deep(.footnotes) { margin-top: 0.8em; padding-top: 0.5em; font-size: 0.87em; }
 .message-markdown :deep(.footnotes h2) { font-size: 1em; }

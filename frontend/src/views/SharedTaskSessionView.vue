@@ -455,8 +455,18 @@ onUnmounted(() => {
           >
             <div class="message-stack">
               <div class="message-meta">
-                <time class="message-time">{{ formatBubbleTime(msg.created_at) }}</time>
-                <span class="message-author">{{ roleLabel(msg.role) }}</span>
+                <template v-if="msg.role === 'user'">
+                  <time class="message-time">{{ formatBubbleTime(msg.created_at) }}</time>
+                  <div class="message-identity-pill">
+                    <span class="message-author">{{ roleLabel(msg.role) }}</span>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="message-identity-pill">
+                    <span class="message-author">{{ roleLabel(msg.role) }}</span>
+                  </div>
+                  <time class="message-time">{{ formatBubbleTime(msg.created_at) }}</time>
+                </template>
               </div>
               <div class="message-bubble">
                 <template v-if="msg.safe_message_type === 'unsupported'">
@@ -723,13 +733,13 @@ onUnmounted(() => {
 
 /* ── 会话气泡列表：与正常会话一致的布局 ── */
 .shared-history {
-  background: #ffffff;
+  background: #f7f9fc;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
-  padding: 18px 20px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
   min-height: 200px;
   max-height: calc(100vh - 280px);
   overflow-y: auto;
@@ -792,7 +802,7 @@ onUnmounted(() => {
 .message-stack {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   min-width: 0;
 }
 
@@ -805,48 +815,68 @@ onUnmounted(() => {
 }
 
 .message-meta {
+  position: relative;
+  z-index: 2;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 10px;
   min-height: 18px;
-  color: #334155;
+  color: #475569;
   font-size: 0.72rem;
   line-height: 1;
+  margin-bottom: -13px;
 }
 
 .role-user .message-meta {
   justify-content: flex-end;
+  padding-right: 12px;
+}
+
+.role-assistant .message-meta {
+  justify-content: flex-start;
+  padding-left: 12px;
+}
+
+.message-identity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 3px 10px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #dfe5ee;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+  color: #1e293b;
 }
 
 .message-time {
-  color: #475569;
+  color: #94a3b8;
+  font-size: 0.72rem;
+  line-height: 13px;
+  padding-top: 1px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .message-author {
   font-weight: 650;
-  color: #0f172a;
+  font-size: 0.76rem;
+  color: #1e293b;
   white-space: nowrap;
 }
 
 .message-bubble {
-  padding: 13px 18px;
-  border-radius: 16px;
-  font-size: 0.95rem;
+  min-width: min(140px, 100%);
+  padding: 22px 22px 17px;
+  border-radius: 18px;
+  font-size: 0.94rem;
   line-height: 1.65;
-  color: #1f2937;
-  border: 1px solid #d6d3d1;
-  background: #f8f7f5;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
-}
-
-.role-user .message-bubble {
-  border-top-right-radius: 14px;
-}
-
-.role-assistant .message-bubble {
+  color: #1e293b;
+  border: 1px solid #e4e9f2;
   background: #ffffff;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
 .msg-content {

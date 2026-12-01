@@ -633,7 +633,8 @@ watch(
   position: relative;
   container-name: chat-main;
   container-type: inline-size;
-  background-color: var(--color-surface-white, #ffffff);
+  --chat-surface-bg: #f7f9fc;
+  background-color: var(--chat-surface-bg);
   border-radius: 20px;
   border: 1px solid rgba(0, 0, 0, 0.06);
   box-shadow: 0 8px 26px -4px rgba(15, 23, 42, 0.05);
@@ -669,6 +670,7 @@ watch(
 .chat-main.empty-state {
   justify-content: center;
   align-items: center;
+  background-color: var(--color-surface-white, #ffffff);
 }
 .chat-main.is-session-busy::after {
   content: "";

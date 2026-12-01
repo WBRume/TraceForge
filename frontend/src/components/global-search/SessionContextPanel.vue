@@ -257,8 +257,8 @@ defineExpose({ getPreview })
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  background: #ffffff !important;
+  gap: 16px;
+  background: #f7f9fc !important;
   user-select: text; /* 允许选中文本查阅复制 */
 }
 
