@@ -36,7 +36,6 @@ async def broadcast_job_payload(payload: dict[str, Any]) -> None:
     channel = str(payload.get("channel") or "")
     if channel == AiJobChannel.BACKGROUND.value and (payload.get("context_json") or {}).get("job_kind") in {
         "SKILL_ANALYSIS",
-        "API_MOCK",
         "PROVISION",
     }:
         await publish_domain_snapshot(str(payload["id"]))

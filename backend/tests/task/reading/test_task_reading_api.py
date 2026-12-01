@@ -19,14 +19,9 @@ class _StubUser:
 
 
 @pytest.fixture()
-def api_env(seeded_db, monkeypatch):
+def api_env(seeded_db):
     env = seeded_db
     db = env["db"]
-
-    # 空的 SEARCH_CURSOR_SECRET 由服务自行处理；这里签发窗口令牌需要密钥
-    from app.config import settings
-
-    monkeypatch.setattr(settings, "SEARCH_CURSOR_SECRET", "test-secret-for-reading")
 
     test_app = FastAPI()
     test_app.include_router(reading_router.router, prefix="/api")

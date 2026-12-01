@@ -15,6 +15,7 @@ from app.agents import bind_agent_attempt, current_agent_attempt, reset_agent_at
 from app.agents.errors import AgentCancelledError
 from app.database import Base
 from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
+from app.domains.ai.services import queue_service
 from app.domains.ai.services.jobs import attempts, domain_jobs, queue_runner, reaper, registry, store
 from app.domains.ai.services.jobs.executors import domain_job
 from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError
@@ -44,6 +45,13 @@ def execution_db(monkeypatch, tmp_path):
     monkeypatch.setattr(registry.runtime, "shutting_down", False)
     yield factory, path
     engine.dispose()
+
+
+@pytest.fixture
+def legacy_api_mock_queue(monkeypatch):
+    monkeypatch.setattr(
+        store, "_DOMAIN_JOB_QUEUE_PREFIXES", (*store._DOMAIN_JOB_QUEUE_PREFIXES, "DOMAIN_JOB:API_MOCK:")
+    )
 
 
 def create_provision(factory, *, task_id="task"):
@@ -83,6 +91,21 @@ def claim(factory, job_id):
     assert store.take_next_pending_job_id_sync(queue) == job_id
     assert store.take_next_pending_job_id_sync(queue) is None
     return queue, attempts.load_attempt_context_sync(job_id)
+
+
+def test_retired_api_mock_jobs_stay_queued_and_hidden(execution_db):
+    factory, _ = execution_db
+    job_id = create_mock(factory)
+    provision_id = create_provision(factory)
+    with factory() as db:
+        job = db.get(SddAiJob, job_id)
+        assert store.list_pending_queue_keys_sync() == [db.get(SddAiJob, provision_id).queue_key]
+        assert store.take_next_pending_job_id_sync(job.queue_key) is None
+        assert queue_service.list_queue_jobs(db, user_id="user", source="api_mock")[1] == 0
+        with pytest.raises(ValueError, match="Unsupported queue source"):
+            queue_service.get_queue_job(db, user_id="user", source="api_mock", job_id=job_id)
+        db.refresh(job)
+        assert job.status == AiJobStatus.PENDING
 
 
 def test_skill_creation_and_retry_commit_execution_receipts(execution_db, monkeypatch):
@@ -137,6 +160,7 @@ def test_receipt_rolls_back_with_business_row(execution_db):
         assert db.get(SddAiJob, job_id) is None
 
 
+@pytest.mark.usefixtures("legacy_api_mock_queue")
 def test_dispatch_after_restart_uses_persisted_import_inputs(execution_db, monkeypatch):
     factory, _ = execution_db
     inputs = {"source_name": "接口定义", "source_url": None, "raw_content": '{"openapi":"3.1.0"}'}
@@ -162,6 +186,7 @@ def test_dispatch_after_restart_uses_persisted_import_inputs(execution_db, monke
         assert db.get(SddApiMockJob, job_id).result_json == {"endpoints_imported": 1}
 
 
+@pytest.mark.usefixtures("legacy_api_mock_queue")
 def test_cancel_from_another_process_is_observed_without_local_event(execution_db):
     factory, path = execution_db
     job_id = create_mock(factory)
@@ -319,6 +344,7 @@ def test_thread_is_drained_before_cancelled_executor_exits():
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("legacy_api_mock_queue")
 def test_cancellation_during_worker_start_converges_receipt(execution_db, monkeypatch):
     factory, _ = execution_db
     job_id = create_mock(factory)
@@ -336,6 +362,7 @@ def test_cancellation_during_worker_start_converges_receipt(execution_db, monkey
         assert row.execution.cancel_requested_at is not None
 
 
+@pytest.mark.usefixtures("legacy_api_mock_queue")
 def test_cancel_after_business_commit_preserves_success(execution_db):
     factory, _ = execution_db
     job_id = create_mock(factory)

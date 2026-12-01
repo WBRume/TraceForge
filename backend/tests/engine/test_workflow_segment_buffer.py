@@ -123,35 +123,25 @@ class WorkflowSegmentBufferTest(unittest.IsolatedAsyncioTestCase):
         async def _capture_flush():
             events.append("flush")
 
-        async def _capture_push(kind, payload):
-            events.append(kind)
+        async def _capture_persistence(*args, **kwargs):
+            events.append("persist")
 
-        engine.frontend.push.side_effect = _capture_push
         with (
-            patch("app.engine.session.engine.emit_status_event", AsyncMock()),
-            patch(
-                "app.engine.session.frontend.run_db",
-                AsyncMock(
-                    return_value={
-                        "role": "assistant",
-                        "content": "需要确认",
-                        "metadata": {"confirmation": {"interaction_id": "interaction-1"}},
-                    }
-                ),
-            ),
+            patch.object(
+                engine.frontend, "persist_chat_message", AsyncMock(side_effect=_capture_persistence)
+            ) as persist,
             patch.object(engine.segments, "flush", _capture_flush),
         ):
             await engine._push_hitl(prompt="需要确认", hitl_type="text")
 
-        # Status is published first; persisted confirmation segments precede the chat frame.
-        self.assertEqual(events, ["status", "flush", "chat_message"])
-        self.assertEqual(engine.frontend.push.await_count, 2)
-        self.assertEqual(engine.frontend.push.await_args_list[0].args[1]["status"], "AWAITING_INPUT")
-        self.assertEqual(engine.frontend.push.await_args.args[0], "chat_message")
-        payload = engine.frontend.push.await_args.args[1]
-        self.assertEqual(payload["role"], "assistant")
-        self.assertIn("confirmation", payload["metadata"])
-        self.assertTrue(payload["metadata"]["confirmation"]["interaction_id"])
+        self.assertEqual(events, ["flush", "persist"])
+        self.assertEqual(persist.await_count, 1)
+        self.assertEqual(persist.await_args.args, ("assistant", "需要确认"))
+        metadata = persist.await_args.kwargs["metadata"]
+        interaction = metadata["confirmation"]["interaction_id"]
+        self.assertTrue(interaction)
+        self.assertEqual(metadata["provider_event_key"], f"confirmation:{interaction}")
+        engine.frontend.push.assert_not_awaited()
 
         with patch("app.engine.session.persistence.run_db", AsyncMock()):
             await engine._drain_buffers()

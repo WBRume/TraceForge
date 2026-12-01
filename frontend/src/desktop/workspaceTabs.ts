@@ -65,8 +65,13 @@ export function createDesktopTabs(api: DesktopWorkspaceWindowsApi, router: Route
   async function connect(nextScope: string | null) {
     if (nextScope !== scope.value || nextScope === connectedScope) return
     const path = router.currentRoute.value.fullPath
-    const snapshot = await api.command({ type: 'connect', scope: nextScope, path: routable(path) ? path : WORKSPACE_HOME })
+    let snapshot = await api.command({ type: 'connect', scope: nextScope, path: routable(path) ? path : WORKSPACE_HOME })
     if (disposed || nextScope !== scope.value) return
+    for (const tab of snapshot?.tabs ?? []) {
+      if (routable(tab.path)) continue
+      snapshot = await api.command({ type: 'close', tabId: tab.id })
+      if (disposed || nextScope !== scope.value) return
+    }
     connectedScope = nextScope
     if (!snapshot) return
     accept(snapshot)

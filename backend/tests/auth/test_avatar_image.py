@@ -1,7 +1,6 @@
 from io import BytesIO
 
 import pytest
-from conftest import auth_headers, make_user
 from PIL import Image, PngImagePlugin
 from sqlalchemy.orm import Session
 
@@ -9,6 +8,7 @@ from app.domains.auth.models.user import User
 from app.domains.auth.services import auth_service
 from app.domains.auth.services.avatar_image import AVATAR_MAX_ANIMATION_FRAMES, AVATAR_MAX_UPLOAD_BYTES
 from app.domains.task.services.avatar_service import build_default_avatar_svg
+from tests.conftest import auth_headers, make_user
 
 UPLOAD_PATH = "/api/auth/me/avatar/image"
 PROFILE_PATH = "/api/auth/me"

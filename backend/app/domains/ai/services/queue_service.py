@@ -33,7 +33,6 @@ QUEUE_SOURCE_SKILL_ANALYSIS = "skill_analysis"
 QUEUE_SOURCE_AGENT = "agent"
 QUEUE_SOURCES = {
     QUEUE_SOURCE_PROVISION,
-    QUEUE_SOURCE_API_MOCK,
     QUEUE_SOURCE_BOOTSTRAP,
     QUEUE_SOURCE_SKILL_ANALYSIS,
     QUEUE_SOURCE_AGENT,
@@ -359,11 +358,13 @@ def _visible_query(db: Session, user_id: str):
         WorkspaceMember.workspace_id == SddAiJob.workspace_id,
         WorkspaceMember.user_id == user_id,
     )
-    mock_workspaces = [
-        workspace_id
-        for workspace_id in _workspace_member_ids(db, user_id)
-        if workspace_service.user_has_permission(db, workspace_id, user_id, WorkspacePermission.VIEW_API_MOCK)
-    ]
+    mock_workspaces = []
+    if QUEUE_SOURCE_API_MOCK in QUEUE_SOURCES:
+        mock_workspaces = [
+            workspace_id
+            for workspace_id in _workspace_member_ids(db, user_id)
+            if workspace_service.user_has_permission(db, workspace_id, user_id, WorkspacePermission.VIEW_API_MOCK)
+        ]
     # A historical creator does not retain access after workspace membership is revoked.
     return db.query(SddAiJob).filter(
         or_(SddAiJob.queue_source.in_(QUEUE_SOURCES), _server_agent_jobs()),

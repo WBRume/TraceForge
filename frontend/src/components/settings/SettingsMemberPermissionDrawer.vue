@@ -63,15 +63,6 @@ const PERMISSION_DOMAINS: PermissionDomain[] = [
     ]
   },
   {
-    id: 'mock',
-    name: 'API Mock 协同网关',
-    items: [
-      { key: 'view_api_mock', label: '查看 API MOCK', desc: '查看接口定义、Mock 数据与响应规则' },
-      { key: 'manage_api_mock', label: '管理 API MOCK', desc: '新增、调试与维护 Mock 接口' },
-      { key: 'publish_api_mock', label: '发布 API MOCK', desc: '将 Mock 服务推送到网关或共享给外部' }
-    ]
-  },
-  {
     id: 'governance',
     name: '工作区治理与安全',
     items: [

@@ -8,6 +8,7 @@ from app.agents.adapters.opencode.opencode_adapter import OpenCodeAdapter
 from app.agents.contract import AgentRunRequest
 from app.agents.errors import AgentError
 from app.agents.http_transport import agent_ssl_context
+from tests.agents.test_opencode_v2_protocol import PromptStream
 
 
 @pytest.mark.asyncio
@@ -51,31 +52,27 @@ async def test_invalid_response_fails_without_legacy_retry(method):
 
 @pytest.mark.asyncio
 async def test_model_update_does_not_repeat_session_started():
+    session_id = "ses_test"
     prompt_id = None
-    event = {"type": "session.model.switched", "data": {"sessionID": "session", "model": {"id": "real-model"}}}
+    stream = PromptStream(
+        [
+            {"type": "session.model.switched", "data": {"sessionID": session_id, "model": {"id": "real-model"}}},
+            {"type": "session.step.ended", "data": {"sessionID": session_id, "finish": "stop"}},
+            {"type": "session.execution.succeeded", "data": {"sessionID": session_id}},
+        ]
+    )
 
     def handler(request):
         nonlocal prompt_id
-        if request.url.path == "/api/session/session":
+        if request.url.path == f"/api/session/{session_id}":
             if request.method == "GET":
                 return httpx.Response(200, json={"data": {"location": {"directory": "/work"}}})
             return httpx.Response(204)
         if request.url.path == "/api/event":
-            return httpx.Response(
-                200,
-                text="data: "
-                + json.dumps({"type": "server.connected", "data": {}})
-                + "\n\ndata: "
-                + json.dumps(event)
-                + "\n\ndata: "
-                + json.dumps({"type": "session.step.ended", "data": {"sessionID": "session", "finish": "stop"}})
-                + "\n\ndata: "
-                + json.dumps({"type": "session.execution.succeeded", "data": {"sessionID": "session"}})
-                + "\n\n",
-                headers={"Content-Type": "text/event-stream"},
-            )
+            return httpx.Response(200, stream=stream, headers={"Content-Type": "text/event-stream"})
         if request.url.path.endswith("/prompt"):
             prompt_id = json.loads(request.content)["id"]
+            stream.input_id.set_result(prompt_id)
             return httpx.Response(200, json={"data": {"id": prompt_id}})
         if request.url.path.endswith("/message"):
             return httpx.Response(
@@ -105,7 +102,9 @@ async def test_model_update_does_not_repeat_session_started():
         events.append(event)
 
     try:
-        result = await adapter.run(AgentRunRequest(prompt="hello", project_path="/work", session_id="session"), collect)
+        result = await adapter.run(
+            AgentRunRequest(prompt="hello", project_path="/work", session_id=session_id), collect
+        )
         assert result.success
         assert sum(event.type == "session_started" for event in events) == 1
         assert [event.payload["model"] for event in events if event.type == "model"] == ["real-model"]

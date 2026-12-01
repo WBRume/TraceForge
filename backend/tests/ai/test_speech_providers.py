@@ -12,6 +12,7 @@ from app.domains.ai.speech.registry import PROVIDERS, get_provider
 from app.domains.system_config.services import capability_probe
 from app.domains.system_config.services import feature_config_service as configs
 from app.domains.system_config.services.system_config_service import SystemConfigError
+from tests.ai.test_speech_sessions import BAILIAN_SETTINGS
 from tests.ai.test_speech_sessions import speech_api as speech_api
 
 
@@ -35,12 +36,12 @@ def http_speech(speech_api):
             "SPEECH_API_ENDPOINT": "https://voice.example/v1/audio/transcriptions",
             "SPEECH_API_MODEL": "custom-asr",
             "SPEECH_API_KEY": "private-http-key",
+            "SPEECH_TOKEN_REQUESTS_PER_MINUTE": 6,
         }
     )
     PROVIDERS["openai_compatible"]._verified.clear()
     speech_api[3]["body"] = {"text": "  供应商转写内容  "}
     yield speech_api
-    feature_settings.replace({})
     PROVIDERS["openai_compatible"]._verified.clear()
 
 
@@ -134,6 +135,7 @@ def test_old_recording_is_rejected_after_configuration_change(http_speech):
 def test_http_probe_does_not_upload_during_polling(http_speech, monkeypatch):
     client, app, requests, _, redis = http_speech
     monkeypatch.setattr(capability_probe, "get_redis_client", speech.get_redis_client)
+    monkeypatch.setattr(capability_probe, "httpx", speech.httpx)
     from app.domains.ai.speech.registry import runtime_values
 
     values = runtime_values()
@@ -164,9 +166,9 @@ def test_plugin_schema_and_cross_field_validation(db):
         get_provider({"provider": "missing-plugin"})
 
 
-def test_bailian_plugin_uses_configured_model(speech_api, monkeypatch):
+def test_bailian_plugin_uses_configured_model(speech_api):
     client, _, _, _, _ = speech_api
-    monkeypatch.setattr(speech.settings, "SPEECH_API_MODEL", "another-streaming-model")
+    feature_settings.replace({**BAILIAN_SETTINGS, "SPEECH_API_MODEL": "another-streaming-model"})
     response = client.post("/api/speech/sessions")
     assert response.json()["model"] == "another-streaming-model"
     assert response.json()["provider"] == "bailian"

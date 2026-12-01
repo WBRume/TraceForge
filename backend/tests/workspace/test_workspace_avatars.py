@@ -2,7 +2,6 @@ from io import BytesIO
 from xml.etree.ElementTree import canonicalize
 
 import pytest
-from conftest import auth_headers, make_user
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy.orm import sessionmaker
@@ -10,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.dependencies import get_db
 from app.domains.auth.models.user import Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.workspace.routers import workspace as workspace_router
+from tests.conftest import auth_headers, make_user
 
 PNG = {"Content-Type": "image/png"}
 

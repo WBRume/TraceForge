@@ -354,10 +354,11 @@ async def test_probe_surfaces_authentication_rejection():
 
 def test_server_backend_reads_opencode_credentials_from_settings(monkeypatch):
     from app.agents import selection
+    from app.config import settings
 
-    monkeypatch.setattr(selection.settings, "OPENCODE_SERVER_URL", "http://oc.example:4097")
-    monkeypatch.setattr(selection.settings, "OPENCODE_SERVER_USERNAME", "opencode")
-    monkeypatch.setattr(selection.settings, "OPENCODE_SERVER_PASSWORD", "s3cret")
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_URL", "http://oc.example:4097")
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_USERNAME", "opencode")
+    monkeypatch.setattr(settings, "OPENCODE_SERVER_PASSWORD", "s3cret")
     backend = selection.create_agent_backend_by_name("opencode")
     assert backend.server_url == "http://oc.example:4097"
     assert backend._auth == ("opencode", "s3cret")

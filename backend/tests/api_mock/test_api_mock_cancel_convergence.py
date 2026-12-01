@@ -13,12 +13,14 @@ from app.domains.api_mock.models.api_mock import (
 )
 from app.domains.api_mock.services.api_mock import auto_mock_service, cli_sync_service, job_service
 from tests.ai.jobs.domain_job_test_utils import bound_domain_attempt
+from tests.ai.jobs.test_domain_jobs import legacy_api_mock_queue as legacy_api_mock_queue
 from tests.api_mock.test_api_mock_editor_routes import editor as editor_fixture
 from tests.api_mock.test_api_mock_editor_routes import endpoint
 
 editor = editor_fixture
 
 
+@pytest.mark.usefixtures("legacy_api_mock_queue")
 @pytest.mark.parametrize("kind", ["auto", "import", "sync", "provider_cancel"])
 def test_cancelled_worker_persists_terminal_state_without_partial_outputs(editor, db, monkeypatch, kind):
     client, _ = editor

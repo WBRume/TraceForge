@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.agents import AgentBackend, AgentRunRequest, AgentRunResult, AgentTimeoutError
+from app.agents import AgentBackend, AgentCapabilities, AgentRunRequest, AgentRunResult, AgentTimeoutError
 from app.config import settings
 from app.core import distributed_lock as dl
 from app.domains.ai.services.jobs import (
@@ -33,12 +33,20 @@ def _make_engine(task_id: str = "task-reclaim-1") -> TaskAgentEngine:
 
 class _OutcomeBackend(AgentBackend):
     name = "fake"
+    capabilities = AgentCapabilities()
 
     def __init__(self, outcome: str = "success"):
         self.outcome = outcome
 
     async def run(self, request: AgentRunRequest, on_event) -> AgentRunResult:
-        return AgentRunResult(session_id="sid-1", success=(self.outcome == "success"), finish_reason="completed")
+        if self.outcome == "timeout":
+            raise AgentTimeoutError("request timed out")
+        return AgentRunResult(
+            session_id="sid-1",
+            success=self.outcome == "success",
+            finish_reason="completed",
+            result_text="boom" if self.outcome == "failure" else "",
+        )
 
     async def interrupt(self, run_id=None) -> None:
         return None
@@ -57,15 +65,7 @@ class _OutcomeBackend(AgentBackend):
 
 
 async def _run_with_logging_stub(backend, request, handler) -> AgentRunResult:
-    engine = handler.__self__
-    if backend.outcome == "timeout":
-        raise AgentTimeoutError("request timed out")
-    if backend.outcome == "failure":
-        engine.last_result_success = False
-        engine.last_result_text = "boom"
-    else:
-        engine.last_result_success = True
-    return AgentRunResult(session_id="sid-1", success=(backend.outcome == "success"), finish_reason="completed")
+    return await backend.run(request, handler)
 
 
 class EngineRegistryReclaimTest(unittest.IsolatedAsyncioTestCase):
@@ -90,8 +90,16 @@ class EngineRegistryReclaimTest(unittest.IsolatedAsyncioTestCase):
 
     async def _run_engine(self, engine, outcome: str) -> None:
         engine.cli = _OutcomeBackend(outcome)
+        db_results = {
+            session_engine.turn_setup.playbook_turn_sync: {"fence": None, "prompt": ""},
+            session_engine.turn_setup.resolve_project_path_sync: ".",
+            session_engine.turn_setup.build_runtime_skill_index_sync: [],
+        }
+
         with (
-            patch.object(session_engine, "run_db", new=AsyncMock()),
+            patch.object(
+                session_engine, "run_db", new=AsyncMock(side_effect=lambda callback, *_: db_results.get(callback))
+            ),
             patch.object(session_engine, "run_git_job", new=AsyncMock()),
             patch.object(session_engine, "run_agent_backend_with_logging", new=_run_with_logging_stub),
             patch.object(session_persistence, "run_db", new=AsyncMock()),

@@ -23,16 +23,18 @@ INDEXES = {
 
 
 def upgrade() -> None:
-    with op.get_context().autocommit_block():
+    context = op.get_context()
+    with context.autocommit_block():
         op.execute("SET lock_timeout = '1500ms'")
         bind = op.get_bind()
         try:
             for name, definition in INDEXES.items():
-                valid = bind.execute(
-                    text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:name)"), {"name": name}
-                ).scalar_one_or_none()
-                if valid is False:
-                    op.execute(f"DROP INDEX CONCURRENTLY {name}")
+                if not context.as_sql:
+                    valid = bind.execute(
+                        text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:name)"), {"name": name}
+                    ).scalar_one_or_none()
+                    if valid is False:
+                        op.execute(f"DROP INDEX CONCURRENTLY {name}")
                 op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}")
         finally:
             op.execute("RESET lock_timeout")

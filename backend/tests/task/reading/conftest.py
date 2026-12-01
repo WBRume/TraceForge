@@ -31,6 +31,7 @@ for _name in [n for _, n, _ in pkgutil.iter_modules(_domains.__path__)]:
     for _, _mod, _ in pkgutil.walk_packages(_models_pkg.__path__, prefix=f"app.domains.{_name}.models."):
         importlib.import_module(_mod)
 
+from app.config import settings  # noqa: E402
 from app.database import Base  # noqa: E402
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember  # noqa: E402
 from app.domains.task.models.task import SddTask, TaskStatus  # noqa: E402
@@ -53,8 +54,9 @@ def db():
 
 
 @pytest.fixture()
-def seeded_db(db):
+def seeded_db(db, monkeypatch):
     """用户 A/B + 工作区 + 任务（reading_ready=true）。"""
+    monkeypatch.setattr(settings, "SEARCH_CURSOR_SECRET", "")
     user_a = User(id="user-a", email="a@example.com", hashed_password="x", display_name="A")
     user_b = User(id="user-b", email="b@example.com", hashed_password="x", display_name="B")
     db.add_all([user_a, user_b])

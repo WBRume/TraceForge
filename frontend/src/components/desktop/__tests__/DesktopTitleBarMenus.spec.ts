@@ -4,10 +4,13 @@ import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createDesktopTabs } from '@/desktop/workspaceTabs'
 import zh from '@/locales/zh.json'
 import en from '@/locales/en.json'
+import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { WORKSPACE_HOME } from '@/types/workspaceWindows'
+import type { DesktopWorkspaceWindowsApi, WorkspaceWindowState } from '@/types/workspaceWindows'
 import DesktopWorkspacePicker from '../DesktopWorkspacePicker.vue'
 import DesktopNewTabButton from '../DesktopNewTabButton.vue'
 import DesktopTabStrip from '../DesktopTabStrip.vue'
@@ -20,11 +23,10 @@ function createTestRouter() {
     history: createMemoryHistory(),
     routes: [
       { path: '/', redirect: '/workspaces' },
-      { path: '/workspaces', name: 'workspaces', component: { template: '<div />' } },
-      { path: '/workspaces/:wsId/dashboard', name: 'dashboard', component: { template: '<div />' } },
+      { path: '/workspaces', name: 'workspaces', component: { template: '<div />' }, meta: { requiresAuth: true } },
+      { path: '/workspaces/:wsId/dashboard', name: 'dashboard', component: { template: '<div />' }, meta: { requiresAuth: true } },
       { path: '/workspaces/:wsId/chat', name: 'taskChat', component: { template: '<div />' } },
       { path: '/workspaces/:wsId/assets/requirements', name: 'workspaceAssetsRequirements', component: { template: '<div />' } },
-      { path: '/workspaces/:wsId/api-mock', name: 'apiMock', component: { template: '<div />' } },
       { path: '/workspaces/:wsId/workload', name: 'workspaceMemberWorkload', component: { template: '<div />' } },
       { path: '/workspaces/:wsId/settings', name: 'settings', component: { template: '<div />' } },
     ],
@@ -36,6 +38,40 @@ const settle = async () => {
   await nextTick()
   await nextTick()
 }
+
+it('discards tabs for retired routes when restoring a saved desktop layout', async () => {
+  const router = createTestRouter()
+  await router.push(WORKSPACE_HOME)
+  const auth = useAuthStore(createPinia())
+  auth.adoptToken('test-token')
+  auth.setUser({ id: 'u1', email: 'user@example.invalid', display_name: 'Test User' })
+  const dashboard = { id: 'dashboard', path: '/workspaces/ws-1/dashboard' }
+  let snapshot: WorkspaceWindowState | undefined
+  const command = vi.fn<DesktopWorkspaceWindowsApi['command']>(async (request) => {
+    if (request.type === 'connect') {
+      snapshot = {
+        id: 'main', scope: request.scope!, revision: 1, activeTabId: dashboard.id,
+        tabs: [dashboard, { id: 'retired', path: '/workspaces/ws-1/api-mock', title: 'API Mock' }],
+      }
+    } else if (request.type === 'close' && snapshot) {
+      snapshot = { ...snapshot, revision: 2, tabs: snapshot.tabs.filter(tab => tab.id !== request.tabId) }
+    }
+    return snapshot ?? null
+  })
+  const api: DesktopWorkspaceWindowsApi = {
+    command, isPrimary: true, onUpdate: () => () => {}, onDropHint: () => () => {},
+    setStrip: vi.fn(), drag: vi.fn(), moveWindow: vi.fn(), control: vi.fn(),
+  }
+  const tabs = createDesktopTabs(api, router, auth)
+  try {
+    await tabs.start()
+    expect(command).toHaveBeenCalledWith({ type: 'close', tabId: 'retired' })
+    expect(tabs.state.value?.tabs).toEqual([dashboard])
+    expect(router.currentRoute.value.fullPath).toBe(dashboard.path)
+  } finally {
+    tabs.stop()
+  }
+})
 
 function makeWorkspaces(count: number) {
   return Array.from({ length: count }, (_, index) => ({
@@ -166,7 +202,8 @@ describe('DesktopNewTabButton & DesktopTabStrip', () => {
     const panel = document.body.querySelector('.newtab-popover') as HTMLElement
     expect(panel).toBeTruthy()
     expect(panel.querySelector('.newtab-popover-grid')).toBeTruthy()
-    expect(panel.querySelectorAll('.newtab-popover-item')).toHaveLength(6)
+    expect(panel.querySelectorAll('.newtab-popover-item')).toHaveLength(5)
+    expect(panel.textContent).not.toContain('API MOCK')
     expect(panel.querySelector('.newtab-popover-desc')).toBeNull()
     expect(panel.querySelector('.desktop-popover-footer-desc')).toBeNull()
     expect(panel.querySelector('.desktop-popover-footer-btn')?.textContent).toContain('我的工作区')
@@ -207,7 +244,7 @@ describe('DesktopNewTabButton & DesktopTabStrip', () => {
     const router = createTestRouter()
     const tabs = [
       describeDesktopTab({ id: 't1', path: '/workspaces/ws-1/dashboard' }, router, key => String(i18n.global.t(key))),
-      describeDesktopTab({ id: 't2', path: '/workspaces/ws-1/api-mock' }, router, key => String(i18n.global.t(key))),
+      describeDesktopTab({ id: 't2', path: '/workspaces/ws-1/workload' }, router, key => String(i18n.global.t(key))),
     ]
     const api = {
       isPrimary: true,

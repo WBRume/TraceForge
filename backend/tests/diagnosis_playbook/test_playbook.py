@@ -374,18 +374,15 @@ def test_api_scope_etag_and_no_receipt_write(db, spec, monkeypatch):
         assert client.post(base + "/commands", json=request).status_code == 200
 
 
-def test_playbook_route_precedence_over_case_detail():
+def test_playbook_route_precedence_over_case_detail(db, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app.dependencies import get_current_user
+    from app.dependencies import get_current_user, get_db
     from app.main import app
 
     user = type("U", (), {"id": "test-user", "is_active": True})()
-    app.dependency_overrides[get_current_user] = lambda: user
-    try:
-        with TestClient(app) as client:
-            res = client.get("/api/workspaces/nonexistent-ws-id/cases/playbooks")
-            assert res.status_code == 403
-            assert res.json()["detail"] == "No access to this workspace"
-    finally:
-        app.dependency_overrides.pop(get_current_user, None)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    res = TestClient(app).get("/api/workspaces/nonexistent-ws-id/cases/playbooks")
+    assert res.status_code == 403
+    assert res.json()["detail"] == "No access to this workspace"

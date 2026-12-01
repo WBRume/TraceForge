@@ -117,6 +117,9 @@ def test_revoked_workspace_access_applies_to_creator_count_and_detail(execution_
 
 
 def test_mock_visibility_permission_applies_before_counting(execution_db, monkeypatch):
+    monkeypatch.setattr(
+        queue_service, "QUEUE_SOURCES", queue_service.QUEUE_SOURCES | {queue_service.QUEUE_SOURCE_API_MOCK}
+    )
     from app.domains.auth.models.user import WorkspaceMember, WorkspaceRole
     from tests.ai.jobs.test_domain_jobs import create_mock
 

@@ -1,6 +1,4 @@
-"""
-API MOCK routes.
-"""
+"""Deprecated API Mock routes. Kept without registration in the application."""
 
 from __future__ import annotations
 
@@ -17,17 +15,22 @@ from fastapi import (
     Query,
     Request,
     UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
 )
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.distributed_lock import LockAcquireTimeout, lock_api_mock_project
-from app.core.logging import get_logger
+from app.core.logging import bind_log_context, get_logger
+from app.core.offload import run_db
+from app.database import SessionLocal
 from app.dependencies import get_current_user, get_db
 from app.domains.api_mock.models.api_mock import (
     ApiMockCollabEventType,
     ApiMockRuleMode,
     SddApiMockEndpoint,
+    SddApiMockProject,
     SddApiMockRule,
 )
 from app.domains.api_mock.schemas.api_mock import (
@@ -60,11 +63,13 @@ from app.domains.api_mock.schemas.api_mock import (
     ApiMockSyncStartResponse,
 )
 from app.domains.api_mock.services import api_mock_service
+from app.domains.api_mock.ws.api_mock_manager import api_mock_ws_manager
 from app.domains.auth.models.user import User, WorkspacePermission
+from app.domains.websocket.ws.connection import ConnectionEvicted, receive_json_until_evicted
 from app.domains.workspace.services import workspace_service
 
-router = APIRouter(prefix="/workspaces/{ws_id}/api-mock", tags=["API MOCK"])
-gateway_router = APIRouter(tags=["API MOCK Gateway"])
+router = APIRouter(prefix="/workspaces/{ws_id}/api-mock", tags=["API MOCK"], deprecated=True)
+gateway_router = APIRouter(tags=["API MOCK Gateway"], deprecated=True)
 logger = get_logger(__name__, category="api_mock")
 
 
@@ -1004,3 +1009,127 @@ async def mock_gateway(
     response.headers["x-api-mock-mode"] = str(result.get("mode", "STATIC"))
     response.headers["x-api-mock-latency-ms"] = str(result.get("latency_ms", 0))
     return response
+
+
+def _persist_api_mock_collab_event(
+    project_id: str,
+    user_id: str,
+    event_enum,
+    endpoint_id,
+    normalized_payload: dict,
+) -> None:
+    """api-mock 协作事件落库（线程内执行，由 run_db 包装）。"""
+    db = SessionLocal()
+    try:
+        project = api_mock_service.get_project_by_id(db, project_id)
+        if project:
+            try:
+                api_mock_service.create_collab_event(
+                    db,
+                    project,
+                    user_id=user_id,
+                    event_type=event_enum,
+                    endpoint_id=str(endpoint_id) if endpoint_id else None,
+                    payload=normalized_payload,
+                )
+            except Exception:
+                logger.exception("Failed to persist API MOCK collab event")
+    finally:
+        db.close()
+
+
+@gateway_router.websocket("/ws/api-mock/{project_id}")
+async def api_mock_websocket_endpoint(websocket: WebSocket, project_id: str):
+    """Deprecated API Mock collaboration socket."""
+    from app.main import _authenticate_resource_ws, _ws_resume_query
+
+    ws_context = await _authenticate_resource_ws(
+        websocket,
+        resource_model=SddApiMockProject,
+        resource_id=project_id,
+    )
+    if not ws_context:
+        await websocket.close(code=1008, reason="Unauthorized API mock websocket")
+        return
+    user_id = str(ws_context["user_id"])
+    client_id, resume_epoch, last_sequence = _ws_resume_query(websocket)
+    with bind_log_context(project_id=project_id, user_id=user_id):
+        connection = await api_mock_ws_manager.connect(
+            websocket,
+            project_id,
+            user_id,
+            client_id=client_id,
+            epoch=resume_epoch,
+            last_sequence=last_sequence,
+        )
+        await api_mock_ws_manager.broadcast(
+            project_id,
+            {
+                "type": "presence",
+                "project_id": project_id,
+                "online_users": api_mock_ws_manager.online_users(project_id),
+            },
+        )
+        try:
+            while True:
+                data = await receive_json_until_evicted(websocket, connection)
+                if data.get("type") == "resync_complete":
+                    payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
+                    try:
+                        await api_mock_ws_manager.complete_resync(
+                            websocket,
+                            project_id,
+                            epoch=str(payload.get("epoch") or ""),
+                            barrier_sequence=int(payload.get("barrier_sequence")),
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                    continue
+                event_type = str(data.get("type") or "draft").lower()
+                payload = data.get("payload")
+                endpoint_id = data.get("endpoint_id") or (payload or {}).get("endpoint_id")
+                normalized_payload = payload if isinstance(payload, dict) else {"payload": payload}
+
+                event_mapping = {
+                    "draft": ApiMockCollabEventType.DRAFT,
+                    "save": ApiMockCollabEventType.SAVE,
+                    "conflict": ApiMockCollabEventType.CONFLICT,
+                    "presence": ApiMockCollabEventType.PRESENCE,
+                }
+                event_enum = event_mapping.get(event_type, ApiMockCollabEventType.DRAFT)
+
+                if user_id != "anonymous":
+                    await run_db(
+                        _persist_api_mock_collab_event,
+                        project_id,
+                        user_id,
+                        event_enum,
+                        endpoint_id,
+                        normalized_payload,
+                    )
+
+                await api_mock_ws_manager.broadcast(
+                    project_id,
+                    {
+                        "type": "event",
+                        "event": event_type,
+                        "project_id": project_id,
+                        "user_id": user_id,
+                        "endpoint_id": endpoint_id,
+                        "payload": normalized_payload,
+                        "online_users": api_mock_ws_manager.online_users(project_id),
+                    },
+                )
+        except (WebSocketDisconnect, ConnectionEvicted):
+            api_mock_ws_manager.disconnect(websocket, project_id)
+            await api_mock_ws_manager.broadcast(
+                project_id,
+                {
+                    "type": "presence",
+                    "project_id": project_id,
+                    "online_users": api_mock_ws_manager.online_users(project_id),
+                },
+            )
+        except Exception:
+            logger.exception("API MOCK websocket endpoint failed")
+            api_mock_ws_manager.disconnect(websocket, project_id)

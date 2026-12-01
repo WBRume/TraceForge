@@ -119,6 +119,7 @@ class WorkflowExecutionLogPolicyTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_tool_events_are_persisted_once_each(self):
         engine = self._engine()
+        engine.logs._enqueue = MagicMock()
 
         with (
             patch("app.engine.session.engine.skill_runtime_trace_service.enqueue_tool_use_trace"),
@@ -147,16 +148,16 @@ class WorkflowExecutionLogPolicyTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
-        assert engine.logs.queue.call_count == 2
-        stored = [json.loads(call.args[0]) for call in engine.logs.queue.call_args_list]
-        assert stored == [
-            {
-                "tool_name": "read_file",
-                "tool_input": {"path": "README.md"},
-                "tool_use_id": "call-1",
-            },
-            {"tool_use_id": "call-1", "output": "contents", "is_error": False},
-        ]
+        engine.logs.queue.assert_not_called()
+        assert engine.logs._enqueue.call_count == 2
+        stored = [json.loads(call.args[0]) for call in engine.logs._enqueue.call_args_list]
+        assert [record["event_type"] for record in stored] == ["tool_use", "tool_result"]
+        assert all(record["payload"]["tool_use_id"] == "call-1" for record in stored)
+        use, result = (record["payload"] for record in stored)
+        assert use["tool_name"] == "read_file"
+        assert use["tool_input"] == {"path": "README.md"}
+        assert result["output"] == "contents"
+        assert result["is_error"] is False
 
     async def test_compaction_event_keeps_observability_fallback(self):
         engine = self._engine()

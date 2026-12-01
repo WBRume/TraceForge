@@ -23,7 +23,9 @@ INDEXES = {
         "lower(coalesce(CAST((((spec_json -> 'spec') -> 'metadata') ->> 'title') AS VARCHAR), "
         "spec_key)) text_pattern_ops, id)"
     ),
-    "ix_canvas_requirement_roots": "sdd_requirements (workspace_id, created_at DESC, idclos DESC) WHERE parent_requirement_id IS NULL",
+    "ix_canvas_requirement_roots": (
+        "sdd_requirements (workspace_id, created_at DESC, id DESC) WHERE parent_requirement_id IS NULL"
+    ),
     "ix_canvas_case_roots": "sdd_cases (workspace_id, created_at DESC, id DESC) WHERE source_task_id IS NULL",
     "ix_canvas_task_type_recent": "sdd_tasks (workspace_id, task_type, created_at DESC, id DESC)",
     "ix_canvas_requirement_child_window": "sdd_requirements (parent_requirement_id, id)",
@@ -38,16 +40,18 @@ INDEXES = {
 
 
 def upgrade() -> None:
-    with op.get_context().autocommit_block():
+    context = op.get_context()
+    with context.autocommit_block():
         op.execute("SET lock_timeout = '1500ms'")
         bind = op.get_bind()
         try:
             for name, definition in INDEXES.items():
-                valid = bind.execute(
-                    text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:name)"), {"name": name}
-                ).scalar_one_or_none()
-                if valid is False:
-                    op.execute(f"DROP INDEX CONCURRENTLY {name}")
+                if not context.as_sql:
+                    valid = bind.execute(
+                        text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:name)"), {"name": name}
+                    ).scalar_one_or_none()
+                    if valid is False:
+                        op.execute(f"DROP INDEX CONCURRENTLY {name}")
                 op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}")
         finally:
             op.execute("RESET lock_timeout")

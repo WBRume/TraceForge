@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useLocalAgentStore } from '@/stores/localAgent'
-import { LayoutDashboard, MessageSquare, Box, Users, Settings, Network } from '@/components/icons'
+import { LayoutDashboard, MessageSquare, Box, Users, Settings } from '@/components/icons'
 import AppSidebar from '@/components/AppSidebar.vue'
 import NotificationBell from '@/components/notification/NotificationBell.vue'
 import WorkspaceRepoSetupDialog from '@/components/local-agent/WorkspaceRepoSetupDialog.vue'
@@ -114,13 +114,6 @@ const sidebarNavItems = computed(() => {
         ? router.resolve({ name: WORKSPACE_ASSET_CANVAS, params: { wsId } }).path
         : `/workspaces/${wsId}/assets/requirements`,
       active: assetsActive,
-    },
-    {
-      key: 'api-mock',
-      label: t('layout.api_mock'),
-      icon: Network,
-      to: `/workspaces/${wsId}/api-mock`,
-      active: routeName === 'apiMock',
     },
   ]
 })

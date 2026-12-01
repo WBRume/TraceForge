@@ -344,7 +344,8 @@ class OutboundConnection:
                     if item is None:
                         return
                     try:
-                        await asyncio.wait_for(self._send(kind, value), timeout=timeout)
+                        async with asyncio.timeout(timeout):
+                            await self._send(kind, value)
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:

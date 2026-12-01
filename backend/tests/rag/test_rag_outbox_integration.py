@@ -469,9 +469,9 @@ def test_ops_queue_sources_no_longer_include_rag():
     assert "rag" not in queue_service.QUEUE_SOURCES
     assert {
         "provision",
-        "api_mock",
         "bootstrap",
         "skill_analysis",
+        "agent",
     } == queue_service.QUEUE_SOURCES
 
 

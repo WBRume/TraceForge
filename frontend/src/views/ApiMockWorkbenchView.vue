@@ -1,3 +1,4 @@
+<!-- @deprecated API Mock 已下线。保留工作台实现供历史维护。 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

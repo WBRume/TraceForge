@@ -11,6 +11,7 @@ from app.domains.api_mock.services.api_mock import job_service
 from tests.ai.jobs.domain_job_test_utils import bound_domain_attempt
 from tests.ai.jobs.test_domain_jobs import claim, create_mock
 from tests.ai.jobs.test_domain_jobs import execution_db as execution_fixture
+from tests.ai.jobs.test_domain_jobs import legacy_api_mock_queue as legacy_api_mock_queue
 
 execution_db = execution_fixture
 
@@ -27,6 +28,7 @@ def test_cancel_pending_records_intent_without_claiming_it_stopped(execution_db)
     job_service._clear_cancel_event(job_id)
 
 
+@pytest.mark.usefixtures("legacy_api_mock_queue")
 def test_cancel_running_preserves_attempt_until_cleanup(execution_db):
     factory, _ = execution_db
     job_id = create_mock(factory)
@@ -76,6 +78,7 @@ def test_job_snapshots_only_expose_business_results():
         job_service._serialize_job(job)
 
 
+@pytest.mark.usefixtures("legacy_api_mock_queue")
 def test_current_phase_replaces_status_without_appending_execution_content(execution_db):
     factory, _ = execution_db
     job_id = create_mock(factory)

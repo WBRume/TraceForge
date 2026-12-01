@@ -65,7 +65,10 @@ async def test_private_events_never_enter_public_journal():
 
     registry.send_to_user("task:t1", "user-a", {"type": "reading_progress_changed", "payload": {"state_revision": "1"}})
     # 公共业务事件照常编号
-    registry.publish_text("task:t1", json.dumps({"type": "chat_message", "payload": {}}))
+    registry.publish_text(
+        "task:t1",
+        json.dumps({"type": "chat_message", "payload": {"task_id": "t1", "role": "assistant", "content": "reply"}}),
+    )
 
     assert hub.journal.high_watermark == 1
     assert hub.journal.events[0].event_type == "chat_message"

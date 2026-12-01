@@ -42,6 +42,7 @@ async def dispatch(job_id: str, context: dict, status: str) -> None:
 
             await skill_analysis_service._run_analysis_in_thread(job_id)
         elif kind == "API_MOCK":
+            # Deprecated adapter kept for isolated maintenance of API Mock.
             from app.domains.api_mock.services import api_mock_service
 
             handlers = {

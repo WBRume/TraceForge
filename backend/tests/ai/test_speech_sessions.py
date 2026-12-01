@@ -6,10 +6,20 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
+from app.core.feature_settings import feature_settings
 from app.dependencies import get_current_user
 from app.domains.ai.routers import speech
+
+BAILIAN_SETTINGS = {
+    "SPEECH_MODE": "api",
+    "SPEECH_PROVIDER": "bailian",
+    "SPEECH_TRANSPORT": "websocket",
+    "SPEECH_API_KEY": "sk-test-permanent",
+    "SPEECH_API_REGION": "beijing",
+    "SPEECH_API_MODEL": "qwen-audio-3.1-asr-flash-streaming",
+    "SPEECH_TOKEN_REQUESTS_PER_MINUTE": 6,
+}
 
 
 @pytest.fixture
@@ -17,22 +27,25 @@ def speech_api(monkeypatch):
     app = FastAPI()
     app.include_router(speech.router, prefix="/api")
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="speech-user")
-    monkeypatch.setattr(speech.settings, "SPEECH_API_ENABLED", True)
-    monkeypatch.setattr(speech.settings, "SPEECH_API_KEY", SecretStr("sk-test-permanent"))
-    monkeypatch.setattr(speech.settings, "SPEECH_API_REGION", "beijing")
+    monkeypatch.setattr(feature_settings, "_overrides", feature_settings._overrides)
+    feature_settings.replace(BAILIAN_SETTINGS)
     redis = SimpleNamespace(eval=AsyncMock(return_value=1))
     monkeypatch.setattr(speech, "get_redis_client", AsyncMock(return_value=redis))
     requests = []
     response = {"token": "st-temporary", "expires_at": int(time.time()) + 120}
     upstream = {"status": 200, "body": response}
-    original = httpx.AsyncClient
 
     def handle(request):
         requests.append(request)
         return httpx.Response(upstream["status"], json=upstream["body"])
 
     monkeypatch.setattr(
-        speech.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs)
+        speech,
+        "httpx",
+        SimpleNamespace(
+            Limits=httpx.Limits,
+            AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handle), **kwargs),
+        ),
     )
     with TestClient(app) as client:
         pooled = app.state.speech_http_client
@@ -62,9 +75,9 @@ def test_anonymous_cannot_mint_tokens(speech_api):
     assert requests == []
 
 
-def test_disabled_backend_does_not_contact_bailian(speech_api, monkeypatch):
+def test_disabled_backend_does_not_contact_bailian(speech_api):
     client, _, requests, _, _ = speech_api
-    monkeypatch.setattr(speech.settings, "SPEECH_API_ENABLED", False)
+    feature_settings.replace({**BAILIAN_SETTINGS, "SPEECH_MODE": "off"})
     assert client.post("/api/speech/sessions").status_code == 503
     assert requests == []
 
@@ -104,9 +117,9 @@ def test_upstream_errors_are_redacted(speech_api):
     assert "sk-test-permanent" not in response.text
 
 
-def test_region_controls_token_and_socket_endpoints(speech_api, monkeypatch):
+def test_region_controls_token_and_socket_endpoints(speech_api):
     client, _, requests, _, _ = speech_api
-    monkeypatch.setattr(speech.settings, "SPEECH_API_REGION", "singapore")
+    feature_settings.replace({**BAILIAN_SETTINGS, "SPEECH_API_REGION": "singapore"})
     response = client.post("/api/speech/sessions")
     assert requests[0].url.host == "dashscope-intl.aliyuncs.com"
     assert response.json()["websocket_url"].startswith("wss://dashscope-intl.aliyuncs.com/")

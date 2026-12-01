@@ -3,12 +3,27 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app import main
 from app.domains.notification.services import task_awareness_worker
 from app.domains.system_config.services import feature_runtime
 from app.domains.task.services.task_records import deletion as task_deletion
+from app.engine.session.turn_setup import build_env_overrides
 from app.runtime.evidence_runner import registry
+
+
+def test_retired_api_mock_routes_are_unmounted():
+    client = TestClient(main.app)
+    assert client.get("/api/workspaces/ws/api-mock/projects/task").status_code == 404
+    assert client.get("/mock/ws/task/example").status_code == 404
+    assert all("api-mock" not in getattr(route, "path", "") for route in main.app.routes)
+
+
+def test_retired_api_mock_is_not_advertised_to_agent():
+    env = build_env_overrides(ws_id="ws", task_id="task", user_id="user", job_id=None, attempt=None)
+    assert "API_BASE_URL" in env
+    assert env.keys().isdisjoint({"MOCK_BASE_URL", "API_MOCK_BASE_URL", "API_MOCK_CONTEXT_URL"})
 
 
 @pytest.fixture

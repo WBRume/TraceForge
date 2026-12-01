@@ -770,7 +770,13 @@ def is_task_queue_paused(db: Session, queue_key: str) -> bool:
     return row[0] in TASK_QUEUE_PAUSED_STATUSES
 
 
+_DOMAIN_JOB_QUEUE_PREFIXES = ("DOMAIN_JOB:SKILL_ANALYSIS:", "DOMAIN_JOB:PROVISION:")
+
+
 def take_next_pending_job_id_sync(queue_key: str) -> str | None:
+    is_domain_queue = queue_key.startswith("DOMAIN_JOB:")
+    if is_domain_queue and not queue_key.startswith(_DOMAIN_JOB_QUEUE_PREFIXES):
+        return None
     db = SessionLocal()
     try:
         if is_task_queue_paused(db, queue_key):
@@ -779,7 +785,7 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
         if task_id_from_queue_key(queue_key):
             blocking = blocking & ((SddAiJob.status != AiJobStatus.INTERRUPTED) | attempt_ownership_predicate())
         # Cancelled domain workflows may still need a worker for compensation.
-        can_claim = True if queue_key.startswith("DOMAIN_JOB:") else SddAiJob.cancel_requested_at.is_(None)
+        can_claim = True if is_domain_queue else SddAiJob.cancel_requested_at.is_(None)
         active = (
             db.query(SddAiJob)
             .filter(
@@ -913,7 +919,7 @@ def list_pending_queue_keys_sync() -> list[str]:
             f"{constants.QUEUE_KEY_DIAGNOSIS_SUMMARY}:",
             "REQUIREMENT_PREVIEW:",
             "PLAYBOOK_PROMOTION:",
-            "DOMAIN_JOB:",
+            *_DOMAIN_JOB_QUEUE_PREFIXES,
             f"{constants.QUEUE_KEY_TASK_BASELINE}:",
         )
         return [str(row[0] or "").strip() for row in rows if str(row[0] or "").strip().startswith(managed_prefixes)]

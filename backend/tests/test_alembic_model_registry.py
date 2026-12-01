@@ -20,6 +20,10 @@ def test_postgres_migrations_run_from_default_versions_directory(monkeypatch):
     upgrade = output.getvalue()
     assert "CREATE EXTENSION IF NOT EXISTS pg_jieba" in upgrade
     assert "CREATE TABLE search_pg_passages" in upgrade
+    assert (
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_canvas_requirement_roots ON "
+        "sdd_requirements (workspace_id, created_at DESC, id DESC) WHERE parent_requirement_id IS NULL"
+    ) in upgrade
     assert "ALTER CONSTRAINT case_playbook_links_source_run_id_fkey NOT ENFORCED" in upgrade
 
     output.seek(0)

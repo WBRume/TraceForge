@@ -72,7 +72,6 @@ const focusedJobId = computed(() => String(route.query.focus || '').trim())
 const queueSourceOptions = computed(() => [
   { value: 'all', label: t('workspaces.queue.source_all') },
   { value: 'provision', label: t('workspaces.queue.source_provision') },
-  { value: 'api_mock', label: t('workspaces.queue.source_api_mock') },
   { value: 'bootstrap', label: t('workspaces.queue.source_bootstrap') },
   { value: 'skill_analysis', label: t('workspaces.queue.source_skill_analysis') },
   { value: 'agent', label: t('workspaces.queue.source_agent') },

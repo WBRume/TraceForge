@@ -1,3 +1,4 @@
+/** @deprecated API Mock 已下线。此类型仍供原工作台实现使用。 */
 export type ApiMockProject = {
   id: string
   workspace_id: string

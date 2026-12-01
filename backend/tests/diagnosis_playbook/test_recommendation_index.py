@@ -6,7 +6,6 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.domains.diagnosis_playbook import analysis_guide, recommendation
-from app.domains.search import budget
 from app.domains.search.worker import current_document
 from tests.diagnosis_playbook.test_business_flow import seed_case
 
@@ -40,9 +39,8 @@ async def test_recommendations_use_es_bm25_and_optional_vector_rrf(db, monkeypat
         return fn(db)
 
     monkeypatch.setattr(recommendation, "run_db_txn", transaction)
-    monkeypatch.setattr(budget, "reserve", AsyncMock())
-    embedding = AsyncMock(return_value=[[0.1, 0.2]])
-    monkeypatch.setattr(recommendation, "embed", embedding)
+    embedding = AsyncMock(return_value=[0.1, 0.2])
+    monkeypatch.setattr(recommendation, "embed_query", embedding)
     es = SimpleNamespace(
         search=AsyncMock(return_value={"hits": {"hits": [{"_id": doc["entity_key"], "_source": doc, "_score": 2.0}]}}),
         open_point_in_time=AsyncMock(return_value={"id": "pit"}),
@@ -56,4 +54,7 @@ async def test_recommendations_use_es_bm25_and_optional_vector_rrf(db, monkeypat
     assert any("query" in body for body in bodies)
     assert any("knn" in body for body in bodies) == semantic
     if semantic:
+        embedding.assert_awaited_once_with(None, {"id": "profile"}, "支付空指针")
         es.close_point_in_time.assert_awaited_once_with(id="pit")
+    else:
+        embedding.assert_not_awaited()

@@ -24,8 +24,8 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.core.logging import get_logger
+from app.domains.search.sessions import signing_key
 from app.domains.task.models.reading import (
     TaskReadingItem,
     TaskReadingReceipt,
@@ -70,24 +70,18 @@ class ReadingInvalidReceipt(HTTPException):
 # ── 窗口令牌（复用搜索 HMAC 方案；独立 purpose，与搜索光标互不通用）──
 
 
-def _token_secret() -> str:
-    return str(settings.SEARCH_CURSOR_SECRET or "")
-
-
 def sign_token(payload: dict[str, Any]) -> str:
-    if not _token_secret():
-        raise HTTPException(503, "READING_UNAVAILABLE")
     raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
-    mac = hmac.new(_token_secret().encode(), raw.encode(), hashlib.sha256).hexdigest()
+    mac = hmac.new(signing_key(), raw.encode(), hashlib.sha256).hexdigest()
     return raw + "." + mac
 
 
 def unsign_token(token: str, purpose: str, user_id: str) -> dict[str, Any]:
     try:
-        if len(token) > 4096 or not _token_secret():
+        if len(token) > 4096:
             raise ValueError
         raw, mac = token.split(".")
-        expected = hmac.new(_token_secret().encode(), raw.encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(signing_key(), raw.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(mac, expected):
             raise ValueError
         data = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))

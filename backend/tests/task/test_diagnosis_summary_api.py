@@ -6,7 +6,6 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -238,18 +237,12 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path)
             return None
 
         patch_ai_job_db(monkeypatch, SessionLocal)
-        monkeypatch.setattr("app.database.SessionLocal", SessionLocal)
+        monkeypatch.setattr(diagnosis_result_service, "SessionLocal", SessionLocal)
         monkeypatch.setattr(ai_diagnosis_summary, "resolve_task_backend", lambda *_args: "opencode")
         monkeypatch.setattr(ai_diagnosis_summary, "backend_supports_fork", lambda *_args: True)
         monkeypatch.setattr(ai_diagnosis_summary, "fork_session_for_backend", _fake_fork)
         monkeypatch.setattr(ai_provider_turn, "run_cli_single_turn", _fake_run)
         monkeypatch.setattr(ai_publishing, "broadcast_job_payload", _ignore_broadcast)
-        monkeypatch.setattr(
-            diagnosis_result_service,
-            "upsert_diagnosis_result_from_ai",
-            lambda *_args, **_kwargs: SimpleNamespace(source_chat_message_id=None),
-        )
-
         asyncio.run(ai_diagnosis_summary.execute_diagnosis_summary_job(summary_id))
 
         assert captured["session_id"] == "forked-session"

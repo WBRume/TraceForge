@@ -39,11 +39,6 @@ const assetCount = (p?: PermissionFlags) => {
   return [p.view_dashboard, p.view_assets, p.manage_requirements, p.upload_task_spec, p.manage_skills].filter(Boolean).length
 }
 
-const mockCount = (p?: PermissionFlags) => {
-  if (!p) return 0
-  return [p.view_api_mock, p.manage_api_mock, p.publish_api_mock].filter(Boolean).length
-}
-
 const govCount = (p?: PermissionFlags) => {
   if (!p) return 0
   return p.manage_members ? 1 : 0
@@ -316,19 +311,6 @@ onUnmounted(() => {
               <div
                 class="gauge-fill"
                 :style="{ width: `${(assetCount(member.permissions) / 5) * 100}%` }"
-              ></div>
-            </div>
-          </div>
-
-          <div class="gauge-unit">
-            <div class="gauge-meta">
-              <span class="gauge-title">API Mock</span>
-              <span class="gauge-val">{{ mockCount(member.permissions) }}/3</span>
-            </div>
-            <div class="gauge-track">
-              <div
-                class="gauge-fill"
-                :style="{ width: `${(mockCount(member.permissions) / 3) * 100}%` }"
               ></div>
             </div>
           </div>

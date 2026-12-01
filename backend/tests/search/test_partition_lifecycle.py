@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.config import settings
+from app.core.feature_settings import feature_settings
 from app.domains.case_center.models.case import SddCase
 from app.domains.search import cli, router, worker
 from app.domains.search.models import (
@@ -18,15 +18,21 @@ from .test_search_contracts import _seed_task
 from .test_search_contracts import db_session as db_session
 
 
+@pytest.fixture
+def publish_search_settings(monkeypatch):
+    monkeypatch.setattr(feature_settings, "_overrides", feature_settings._overrides)
+    return feature_settings.replace
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "backend,key,configured",
     [("postgresql_lexical", "retained-key", False), ("postgresql", "", False), ("postgresql", "vector-key", True)],
 )
-async def test_capabilities_separate_embedding_config_from_readiness(monkeypatch, backend, key, configured):
-    monkeypatch.setattr(settings, "SEARCH_ENABLED", True)
-    monkeypatch.setattr(settings, "SEARCH_BACKEND", backend)
-    monkeypatch.setattr(settings, "SEARCH_EMBEDDING_API_KEY", key)
+async def test_capabilities_separate_embedding_config_from_readiness(
+    monkeypatch, publish_search_settings, backend, key, configured
+):
+    publish_search_settings({"SEARCH_ENABLED": True, "SEARCH_BACKEND": backend, "SEARCH_EMBEDDING_API_KEY": key})
     target = {"verified": True, "schema_version": 3, "semantic_indexing_state": "unavailable"}
     monkeypatch.setattr(router, "run_db_txn", AsyncMock(return_value=(target, None)))
 
@@ -37,10 +43,10 @@ async def test_capabilities_separate_embedding_config_from_readiness(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_explicit_es_without_a_target_keeps_outbox_pending(db_session, monkeypatch):
+async def test_explicit_es_without_a_target_keeps_outbox_pending(db_session, monkeypatch, publish_search_settings):
     db = db_session
     _seed_task(db)
-    monkeypatch.setattr(settings, "SEARCH_BACKEND", "elasticsearch")
+    publish_search_settings({"SEARCH_BACKEND": "elasticsearch"})
 
     async def transaction(fn):
         result = fn(db)
@@ -56,7 +62,9 @@ async def test_explicit_es_without_a_target_keeps_outbox_pending(db_session, mon
 
 
 @pytest.mark.asyncio
-async def test_worker_verification_activation_and_capabilities_share_partition_identity(db_session, monkeypatch):
+async def test_worker_verification_activation_and_capabilities_share_partition_identity(
+    db_session, monkeypatch, publish_search_settings
+):
     db = db_session
     task = _seed_task(db)
     case = SddCase(
@@ -67,8 +75,7 @@ async def test_worker_verification_activation_and_capabilities_share_partition_i
     )
     db.add_all([case, profile])
     db.commit()
-    monkeypatch.setattr(settings, "SEARCH_BACKEND", "elasticsearch")
-    monkeypatch.setattr(settings, "SEARCH_ENABLED", True)
+    publish_search_settings({"SEARCH_BACKEND": "elasticsearch", "SEARCH_ENABLED": True})
 
     async def transaction(fn):
         value = fn(db)

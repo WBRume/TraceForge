@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter, type RouteRecordRaw } from 'vue-router'
+import appRouter from '../index'
 import { isCanvasRoute, workspaceAssetCanvasRoute, workspaceAssetOperationRoutes, workspaceAssetPresentation } from '../workspaceAssetPresentation'
 
 function workbenchRouter(mode: 'table' | 'canvas') {
@@ -28,6 +29,11 @@ function workbenchRouter(mode: 'table' | 'canvas') {
 }
 
 describe('workspace asset workbench routing', () => {
+  it('keeps API Mock routes unregistered in the application', () => {
+    expect(appRouter.hasRoute('apiMock')).toBe(false)
+    expect(appRouter.getRoutes().some(record => record.path.includes('/api-mock'))).toBe(false)
+  })
+
   it('opens the canvas for the workspace asset entry and existing asset bookmarks', async () => {
     const router = workbenchRouter('canvas')
     await router.push('/workspaces/ws/assets/requirements')

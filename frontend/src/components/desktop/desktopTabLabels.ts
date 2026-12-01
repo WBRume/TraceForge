@@ -2,7 +2,7 @@ import { markRaw, type Component } from 'vue'
 import type { Router } from 'vue-router'
 import {
   Box, Briefcase, ClipboardList, DocumentTextIcon, FolderKanban, GitFork, LayoutDashboard,
-  LibraryBig, MessageSquare, Network, ServerCog, Settings, Users, Wrench,
+  LibraryBig, MessageSquare, ServerCog, Settings, Users, Wrench,
 } from '@/components/icons'
 import type { WorkspaceTab } from '@/types/workspaceWindows'
 import { isCanvasRoute } from '@/router/workspaceAssetPresentation'
@@ -23,7 +23,6 @@ const labels = {
   taskChat: ['layout.chat', MessageSquare],
   taskSpec: ['desktop_tabs.spec', DocumentTextIcon],
   workspaceMemberWorkload: ['workspace_assets.workload.title', Users],
-  apiMock: ['layout.api_mock', Network],
   workspaceAssetsOverview: ['workspace_assets.sidebar_label', Box],
   workspaceAssetsRequirements: ['desktop_tabs.requirements', ClipboardList],
   workspaceAssetsTasks: ['desktop_tabs.tasks', MessageSquare],
@@ -51,7 +50,6 @@ const workspacePages: readonly WorkspacePageSpec[] = [
   { name: 'dashboard', tone: 'sky' },
   { name: 'taskChat', tone: 'emerald' },
   { name: 'workspaceAssetsRequirements', tone: 'violet' },
-  { name: 'apiMock', tone: 'amber' },
   { name: 'workspaceMemberWorkload', tone: 'teal' },
   { name: 'settings', tone: 'slate' },
 ]

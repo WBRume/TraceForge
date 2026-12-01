@@ -614,7 +614,7 @@ def test_create_workspace_api_standalone_accepted_and_context_payload(db, monkey
             "product_name": "Billing V8",
             "repositories": [
                 {"repository_id": "repo-1", "branch_name": "release/8.0"},
-                {"repository_id": "repo-2", "branch_name": "main"},
+                {"repository_id": "repo-2", "branch_name": "v8.0", "ref_type": "TAG"},
             ],
         },
     )
@@ -622,7 +622,10 @@ def test_create_workspace_api_standalone_accepted_and_context_payload(db, monkey
     context = captured["context_json"]
     assert context["project_name"] == "客户A"
     assert context["product_name"] == "Billing V8"
-    assert context["repositories"][0] == {"repository_id": "repo-1", "branch_name": "release/8.0"}
+    assert context["repositories"] == [
+        {"repository_id": "repo-1", "branch_name": "release/8.0", "ref_type": "BRANCH"},
+        {"repository_id": "repo-2", "branch_name": "v8.0", "ref_type": "TAG"},
+    ]
     assert not context["project_id"]
 
 

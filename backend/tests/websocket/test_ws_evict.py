@@ -71,6 +71,25 @@ class _BrokenCloseSocket(_FakeSocket):
 
 
 class EvictClosureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_sender_cancellation_is_preserved_when_send_completes(self):
+        registry = ConnectionRegistry()
+        self.addAsyncCleanup(registry.shutdown)
+        socket = _FakeSocket()
+        connection = await registry.connect("room-cancel-send", socket)
+        await _complete_initial_sync(registry, "room-cancel-send", socket, connection)
+        sender = connection.sender_task
+
+        async def send_during_disconnect(payload):
+            await _FakeSocket.send_text(socket, payload)
+            asyncio.get_running_loop().call_soon(sender.cancel)
+
+        socket.send_text = send_during_disconnect
+        registry.broadcast_text("room-cancel-send", "last message")
+
+        done, _ = await asyncio.wait({sender}, timeout=2)
+        self.assertIn(sender, done)
+        self.assertTrue(sender.cancelled())
+
     async def test_send_timeout_evicts_closes_socket_and_removes_from_registry(self):
         registry = ConnectionRegistry()
         initial_release = asyncio.Event()

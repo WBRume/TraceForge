@@ -26,10 +26,6 @@ from app.core.redis_client import close_redis_client
 from app.database import SessionLocal
 from app.domains.ai.routers import agent, queue, speech
 from app.domains.ai.services.jobs import workers as ai_job_workers
-from app.domains.api_mock.models.api_mock import ApiMockCollabEventType, SddApiMockProject
-from app.domains.api_mock.routers import api_mock
-from app.domains.api_mock.services import api_mock_service
-from app.domains.api_mock.ws.api_mock_manager import api_mock_ws_manager
 from app.domains.asset.models.asset import SddAsset
 from app.domains.asset.routers import assets as asset_assets
 from app.domains.asset.routers import decision
@@ -85,14 +81,9 @@ from app.middleware.logging_middleware import LoggingMiddleware
 
 setup_logging()
 logger = get_logger(__name__)
-api_mock_logger = get_logger(__name__, category="api_mock")
 
 
 async def _shutdown_websocket_hubs():
-    try:
-        await api_mock_ws_manager.shutdown()
-    except Exception:
-        logger.warning("Failed to shutdown API MOCK redis listener")
     for ws_manager, label in (
         (manager, "task"),
         (notification_ws_manager, "notification"),
@@ -243,7 +234,6 @@ app.include_router(decision.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(asset_assets.router, prefix="/api")
 app.include_router(skill.router, prefix="/api")
-app.include_router(api_mock.router, prefix="/api")
 app.include_router(provision.router, prefix="/api")
 app.include_router(queue.router, prefix="/api")
 app.include_router(workspace_asset.router, prefix="/api")
@@ -263,7 +253,6 @@ app.include_router(repo_groups_router, prefix="/api")
 app.include_router(system_config.router, prefix="/api")
 app.include_router(feature_configs.router, prefix="/api")
 app.include_router(rag_outbox_router.router, prefix="/api")
-app.include_router(api_mock.gateway_router)
 
 
 async def _authenticate_task_ws(websocket: WebSocket, task_id: str) -> dict | None:
@@ -356,7 +345,7 @@ async def _authenticate_user_ws(websocket: WebSocket) -> dict | None:
 async def _authenticate_resource_ws(
     websocket: WebSocket,
     *,
-    resource_kind: str,
+    resource_model,
     resource_id: str,
 ) -> dict | None:
     """Authenticate resource sockets before any manager can accept them.
@@ -378,12 +367,6 @@ async def _authenticate_resource_ws(
     def _load() -> dict | None:
         db = SessionLocal()
         try:
-            resource_model = {
-                "api_mock": SddApiMockProject,
-                "asset": SddAsset,
-            }.get(resource_kind)
-            if resource_model is None:
-                return None
             row = (
                 db.query(User.id, User.display_name, WorkspaceMember.is_expert)
                 .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
@@ -420,33 +403,6 @@ def _ws_resume_query(websocket: WebSocket) -> tuple[str | None, str | None, int 
         except (TypeError, ValueError):
             last_sequence = -1
     return client_id, epoch, last_sequence
-
-
-def _persist_api_mock_collab_event(
-    project_id: str,
-    user_id: str,
-    event_enum,
-    endpoint_id,
-    normalized_payload: dict,
-) -> None:
-    """api-mock 协作事件落库（线程内执行，由 run_db 包装）。"""
-    db = SessionLocal()
-    try:
-        project = api_mock_service.get_project_by_id(db, project_id)
-        if project:
-            try:
-                api_mock_service.create_collab_event(
-                    db,
-                    project,
-                    user_id=user_id,
-                    event_type=event_enum,
-                    endpoint_id=str(endpoint_id) if endpoint_id else None,
-                    payload=normalized_payload,
-                )
-            except Exception:
-                api_mock_logger.exception("Failed to persist API MOCK collab event")
-    finally:
-        db.close()
 
 
 # ── WebSocket 端点 ──
@@ -573,105 +529,11 @@ async def notification_websocket_endpoint(websocket: WebSocket):
         notification_ws_manager.disconnect(websocket, user_id)
 
 
-@app.websocket("/ws/api-mock/{project_id}")
-async def api_mock_websocket_endpoint(websocket: WebSocket, project_id: str):
-    ws_context = await _authenticate_resource_ws(
-        websocket,
-        resource_kind="api_mock",
-        resource_id=project_id,
-    )
-    if not ws_context:
-        await websocket.close(code=1008, reason="Unauthorized API mock websocket")
-        return
-    user_id = str(ws_context["user_id"])
-    client_id, resume_epoch, last_sequence = _ws_resume_query(websocket)
-    with bind_log_context(project_id=project_id, user_id=user_id):
-        connection = await api_mock_ws_manager.connect(
-            websocket,
-            project_id,
-            user_id,
-            client_id=client_id,
-            epoch=resume_epoch,
-            last_sequence=last_sequence,
-        )
-        await api_mock_ws_manager.broadcast(
-            project_id,
-            {
-                "type": "presence",
-                "project_id": project_id,
-                "online_users": api_mock_ws_manager.online_users(project_id),
-            },
-        )
-        try:
-            while True:
-                data = await receive_json_until_evicted(websocket, connection)
-                if data.get("type") == "resync_complete":
-                    payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
-                    try:
-                        await api_mock_ws_manager.complete_resync(
-                            websocket,
-                            project_id,
-                            epoch=str(payload.get("epoch") or ""),
-                            barrier_sequence=int(payload.get("barrier_sequence")),
-                        )
-                    except (TypeError, ValueError):
-                        pass
-                    continue
-                event_type = str(data.get("type") or "draft").lower()
-                payload = data.get("payload")
-                endpoint_id = data.get("endpoint_id") or (payload or {}).get("endpoint_id")
-                normalized_payload = payload if isinstance(payload, dict) else {"payload": payload}
-
-                event_mapping = {
-                    "draft": ApiMockCollabEventType.DRAFT,
-                    "save": ApiMockCollabEventType.SAVE,
-                    "conflict": ApiMockCollabEventType.CONFLICT,
-                    "presence": ApiMockCollabEventType.PRESENCE,
-                }
-                event_enum = event_mapping.get(event_type, ApiMockCollabEventType.DRAFT)
-
-                if user_id != "anonymous":
-                    await run_db(
-                        _persist_api_mock_collab_event,
-                        project_id,
-                        user_id,
-                        event_enum,
-                        endpoint_id,
-                        normalized_payload,
-                    )
-
-                await api_mock_ws_manager.broadcast(
-                    project_id,
-                    {
-                        "type": "event",
-                        "event": event_type,
-                        "project_id": project_id,
-                        "user_id": user_id,
-                        "endpoint_id": endpoint_id,
-                        "payload": normalized_payload,
-                        "online_users": api_mock_ws_manager.online_users(project_id),
-                    },
-                )
-        except (WebSocketDisconnect, ConnectionEvicted):
-            api_mock_ws_manager.disconnect(websocket, project_id)
-            await api_mock_ws_manager.broadcast(
-                project_id,
-                {
-                    "type": "presence",
-                    "project_id": project_id,
-                    "online_users": api_mock_ws_manager.online_users(project_id),
-                },
-            )
-        except Exception:
-            api_mock_logger.exception("API MOCK websocket endpoint failed")
-            api_mock_ws_manager.disconnect(websocket, project_id)
-
-
 @app.websocket("/ws/assets/{asset_id}/discussion")
 async def asset_discussion_websocket_endpoint(websocket: WebSocket, asset_id: str):
     ws_context = await _authenticate_resource_ws(
         websocket,
-        resource_kind="asset",
+        resource_model=SddAsset,
         resource_id=asset_id,
     )
     if not ws_context:

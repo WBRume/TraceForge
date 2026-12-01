@@ -8,10 +8,17 @@ from fastapi import FastAPI
 from app.domains.search import router, runtime
 
 
+@pytest.fixture
+def search_settings(monkeypatch):
+    config = SimpleNamespace(SEARCH_ENABLED=True, SEARCH_WORKERS_ENABLED=True, SEARCH_BACKEND="postgresql")
+    monkeypatch.setattr(runtime, "settings", config)
+    return config
+
+
 @pytest.mark.parametrize("enabled,workers", [(False, True), (True, False)])
-def test_disabled_runtime_does_not_start(monkeypatch, enabled, workers):
-    monkeypatch.setattr(runtime.settings, "SEARCH_ENABLED", enabled)
-    monkeypatch.setattr(runtime.settings, "SEARCH_WORKERS_ENABLED", workers)
+def test_disabled_runtime_does_not_start(search_settings, enabled, workers):
+    search_settings.SEARCH_ENABLED = enabled
+    search_settings.SEARCH_WORKERS_ENABLED = workers
     owner = runtime.SearchRuntime()
     owner.start()
     assert owner.tasks == []
@@ -21,10 +28,8 @@ def test_disabled_runtime_does_not_start(monkeypatch, enabled, workers):
     "backend,expected_kinds",
     [("postgresql", ["embedding", "search"]), ("postgresql_lexical", ["search"])],
 )
-def test_runtime_starts_once_and_drains_on_shutdown(monkeypatch, backend, expected_kinds):
-    monkeypatch.setattr(runtime.settings, "SEARCH_ENABLED", True)
-    monkeypatch.setattr(runtime.settings, "SEARCH_WORKERS_ENABLED", True)
-    monkeypatch.setattr(runtime.settings, "SEARCH_BACKEND", backend)
+def test_runtime_starts_once_and_drains_on_shutdown(monkeypatch, search_settings, backend, expected_kinds):
+    search_settings.SEARCH_BACKEND = backend
     started, finished = [], []
 
     async def consumer(kind, stop_event):
@@ -48,9 +53,7 @@ def test_runtime_starts_once_and_drains_on_shutdown(monkeypatch, backend, expect
     asyncio.run(scenario())
 
 
-def test_shutdown_cancels_stuck_consumers(monkeypatch):
-    monkeypatch.setattr(runtime.settings, "SEARCH_ENABLED", True)
-    monkeypatch.setattr(runtime.settings, "SEARCH_WORKERS_ENABLED", True)
+def test_shutdown_cancels_stuck_consumers(monkeypatch, search_settings):
     closed = []
 
     async def consumer(kind, stop_event):
@@ -65,7 +68,7 @@ def test_shutdown_cancels_stuck_consumers(monkeypatch):
         owner = runtime.SearchRuntime()
         owner.start()
         await asyncio.sleep(0)
-        await owner.stop(grace_seconds=0)
+        await asyncio.wait_for(owner.stop(grace_seconds=0), timeout=1)
         assert sorted(closed) == ["embedding", "search"]
 
     asyncio.run(scenario())

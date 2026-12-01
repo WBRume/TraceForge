@@ -153,9 +153,6 @@ export function useSettingsViewModel(options: SettingsViewModelOptions = {}) {
     { key: 'view_assets' as PermissionKey, label: t('settings.members.permissions.view_assets') },
     { key: 'manage_requirements' as PermissionKey, label: t('settings.members.permissions.manage_requirements') },
     { key: 'export_task' as PermissionKey, label: t('settings.members.permissions.export_task') },
-    { key: 'view_api_mock' as PermissionKey, label: t('settings.members.permissions.view_api_mock') },
-    { key: 'manage_api_mock' as PermissionKey, label: t('settings.members.permissions.manage_api_mock') },
-    { key: 'publish_api_mock' as PermissionKey, label: t('settings.members.permissions.publish_api_mock') },
   ])
   
   const allSettingsSections = computed(() => [

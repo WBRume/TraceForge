@@ -816,10 +816,16 @@ class PersistedSessionStopContractTest(unittest.IsolatedAsyncioTestCase):
                 stop_acknowledged=True,
             )
         )
+        checkpoint = {"session_id": "persisted-session-1", "prompt_id": "msg-owned", "phase": "submitted"}
+        persist_admission = AsyncMock()
         with patch.object(adapter, "_abort_session", abort):
-            result = await adapter.cancel_persisted_session("persisted-session-1")
+            result = await adapter.cancel_persisted_session(
+                "persisted-session-1", checkpoint=checkpoint, persist_admission=persist_admission
+            )
 
-        abort.assert_awaited_once_with("persisted-session-1", connect=True)
+        abort.assert_awaited_once_with(
+            "persisted-session-1", connect=True, checkpoint=checkpoint, persist_admission=persist_admission
+        )
         self.assertTrue(result.stop_acknowledged)
 
     async def test_opencode_persisted_cancel_requires_explicit_session_id(self):

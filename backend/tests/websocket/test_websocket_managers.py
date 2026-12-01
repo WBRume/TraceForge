@@ -8,7 +8,7 @@ BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 if BACKEND_ROOT not in sys.path:
     sys.path.insert(0, BACKEND_ROOT)
 
-from app.domains.ai.schemas.websocket import WSMessage  # noqa: E402
+from app.domains.ai.schemas.websocket import WSMessage, WSStatusPayload  # noqa: E402
 from app.domains.api_mock.ws.api_mock_manager import ApiMockConnectionManager  # noqa: E402
 from app.domains.asset.ws.asset_discussion_manager import AssetDiscussionConnectionManager  # noqa: E402
 from app.domains.websocket.ws.manager import ConnectionManager  # noqa: E402
@@ -53,11 +53,12 @@ async def _wait_all(manager, *sockets):
 class WebSocketManagerTest(unittest.IsolatedAsyncioTestCase):
     async def test_task_ws_journal_replay_is_not_cleared_by_live_delivery(self):
         manager = ConnectionManager()
+        self.addAsyncCleanup(manager.shutdown)
         task_id = "task-buffer"
 
         first_ws = _FakeTextSocket()
         first_connection = await manager.connect(first_ws, task_id)
-        await first_connection.wait_flushed()
+        await asyncio.wait_for(first_connection.wait_flushed(), timeout=2)
         initial = json.loads(first_ws.sent_texts[0])
         self.assertEqual(initial["type"], "resync_required")
         self.assertTrue(
@@ -70,7 +71,7 @@ class WebSocketManagerTest(unittest.IsolatedAsyncioTestCase):
         )
         await manager.send_message_to_room(
             task_id,
-            WSMessage(type="status", payload={"step": 1}),
+            WSMessage(type="status", payload=WSStatusPayload(task_id=task_id, status="RUNNING", message="First")),
         )
         self.assertTrue(first_ws.accepted)
         await _wait_all(manager, first_ws)
@@ -83,26 +84,29 @@ class WebSocketManagerTest(unittest.IsolatedAsyncioTestCase):
         # the room journal rather than relying on a user-scoped buffer.
         await manager.send_message_to_room(
             task_id,
-            WSMessage(type="status", payload={"step": 2}),
+            WSMessage(type="status", payload=WSStatusPayload(task_id=task_id, status="RUNNING", message="Second")),
         )
         ws = _FakeTextSocket()
-        await manager.connect(
+        connection = await manager.connect(
             ws,
             task_id,
             epoch=first["epoch"],
             last_sequence=first["sequence"],
         )
-        await _wait_all(manager, ws)
-        await asyncio.sleep(0)
+        self.assertIsNotNone(connection.replay_task)
+        await asyncio.wait_for(connection.replay_task, timeout=2)
         await _wait_all(manager, ws)
 
-        self.assertEqual(len(ws.sent_texts), 2)
+        replayed, control = map(json.loads, ws.sent_texts)
+        self.assertEqual(replayed["payload"]["message"], "Second")
+        self.assertEqual(control["type"], "resume_ok")
         journal = manager.registry._hub_registry._hubs["task:task-buffer"].journal
         self.assertEqual([event.sequence for event in journal.events], [1, 2])
         self.assertFalse(hasattr(manager, "pending_payloads"))
 
     async def test_task_ws_slow_client_does_not_block_room_broadcast(self):
         manager = ConnectionManager()
+        self.addAsyncCleanup(manager.shutdown)
         task_id = "task-slow"
 
         class _BlockingSocket:
@@ -128,7 +132,7 @@ class WebSocketManagerTest(unittest.IsolatedAsyncioTestCase):
         slow._release = asyncio.get_running_loop().create_future()
         slow._release.set_result(None)
         for socket, connection in ((slow, slow_connection), (fast, fast_connection)):
-            await connection.wait_flushed()
+            await asyncio.wait_for(connection.wait_flushed(), timeout=2)
             initial = json.loads(socket.sent_texts[0])
             self.assertTrue(
                 await manager.complete_resync(
@@ -138,10 +142,13 @@ class WebSocketManagerTest(unittest.IsolatedAsyncioTestCase):
                     barrier_sequence=initial["barrier_sequence"],
                 )
             )
-            await connection.wait_flushed()
+            await asyncio.wait_for(connection.wait_flushed(), timeout=2)
         slow._release = asyncio.get_running_loop().create_future()
 
-        await manager.send_message_to_room(task_id, WSMessage(type="status", payload={"step": 1}))
+        await manager.send_message_to_room(
+            task_id,
+            WSMessage(type="status", payload=WSStatusPayload(task_id=task_id, status="RUNNING", message="Update")),
+        )
         await _wait_all(manager, fast)
 
         # 慢客户端阻塞自身 sender，但快连接已送达，广播未阻塞
@@ -155,13 +162,14 @@ class WebSocketManagerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_api_mock_broadcast_safe_when_connection_set_mutates(self):
         manager = ApiMockConnectionManager()
+        self.addAsyncCleanup(manager.shutdown)
         project_id = "project-1"
         ws1 = _MutatingJsonSocket()
         ws2 = _MutatingJsonSocket()
         conn1 = await manager.connect(ws1, project_id, "u1")
         conn2 = await manager.connect(ws2, project_id, "u2")
         for socket, connection in ((ws1, conn1), (ws2, conn2)):
-            await connection.wait_flushed()
+            await asyncio.wait_for(connection.wait_flushed(), timeout=2)
             control = socket.sent_json[0]
             self.assertTrue(
                 await manager.complete_resync(
@@ -179,13 +187,14 @@ class WebSocketManagerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_asset_discussion_broadcast_safe_when_connection_set_mutates(self):
         manager = AssetDiscussionConnectionManager()
+        self.addAsyncCleanup(manager.shutdown)
         asset_id = "asset-1"
         ws1 = _MutatingJsonSocket()
         ws2 = _MutatingJsonSocket()
         conn1 = await manager.connect(ws1, asset_id, "u1")
         conn2 = await manager.connect(ws2, asset_id, "u2")
         for socket, connection in ((ws1, conn1), (ws2, conn2)):
-            await connection.wait_flushed()
+            await asyncio.wait_for(connection.wait_flushed(), timeout=2)
             control = socket.sent_json[0]
             self.assertTrue(
                 await manager.complete_resync(

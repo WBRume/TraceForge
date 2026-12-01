@@ -339,15 +339,6 @@ const router = createRouter({
         ...workspaceAssetOperationRoutes,
         workspaceAssetCanvasRoute,
         {
-          path: 'api-mock',
-          name: 'apiMock',
-          component: () => import('../views/ApiMockWorkbenchView.vue'),
-        },
-        {
-          path: 'assets/canvas/api-mock',
-          redirect: to => ({ name: 'apiMock', params: { wsId: to.params.wsId }, query: to.query, hash: to.hash }),
-        },
-        {
           path: 'settings',
           name: 'settings',
           component: () => import('../views/SettingsView.vue')

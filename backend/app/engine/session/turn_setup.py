@@ -112,13 +112,12 @@ def build_env_overrides(
     job_id: str | None,
     attempt: AgentAttemptContext | None,
 ) -> dict[str, str]:
-    """构建注入 agent 进程的环境变量（平台 API、mock 端点与 attempt 身份）。"""
+    """构建注入 agent 进程的环境变量（平台 API 和 attempt 身份）。"""
     api_base_url = str(settings.PLATFORM_API_BASE_URL or "http://localhost:8000").strip().rstrip("/")
     if not api_base_url:
         api_base_url = "http://localhost:8000"
 
     access_token = auth_service.create_access_token(user_id)
-    mock_base_url = f"{api_base_url}/mock/{ws_id}/{task_id}"
     env = {
         "API_BASE_URL": api_base_url,
         "ACCESS_TOKEN": access_token,
@@ -126,9 +125,6 @@ def build_env_overrides(
         "TASK_ID": task_id,
         "USER_ID": user_id,
         "AI_JOB_ID": job_id or "",
-        "MOCK_BASE_URL": mock_base_url,
-        "API_MOCK_BASE_URL": mock_base_url,
-        "API_MOCK_CONTEXT_URL": f"{api_base_url}/api/workspaces/{ws_id}/api-mock/projects/{task_id}/context",
     }
     if attempt is not None:
         env.update(
