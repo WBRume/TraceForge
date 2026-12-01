@@ -282,10 +282,10 @@ def test_corrupt_index_fails_without_reinitialization(tmp_path):
     assert not (tmp_path / "turn-b/worktree.json").exists()
 
 
-def test_hot_capture_does_not_use_full_content_cas(tmp_path, monkeypatch):
+def test_hot_capture_reuses_blobs_for_an_unchanged_worktree(tmp_path, monkeypatch):
     write(tmp_path / "task", "a")
     first = capture(tmp_path)
-    monkeypatch.setattr(files, "capture_file", lambda *args: pytest.fail("full-file CAS capture invoked"))
+    monkeypatch.setattr(snapshots.Shadow, "import_blobs", lambda *_: pytest.fail("unchanged blobs were imported"))
     second = capture(tmp_path, "turn-b")
     assert first["partitions"][0]["tree"] == second["partitions"][0]["tree"]
 

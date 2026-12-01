@@ -30,6 +30,18 @@ VERSION = 4
 ATTRIBUTES = b"* -text -filter -ident -working-tree-encoding -eol\n"
 
 
+class UnsupportedSnapshotVersion(ValueError):
+    pass
+
+
+def read_manifest(path: str | Path) -> dict:
+    with open(path, encoding="utf-8") as handle:
+        payload = json.load(handle)
+    if not isinstance(payload, dict) or payload.get("version") != VERSION:
+        raise UnsupportedSnapshotVersion("Unsupported checkpoint version")
+    return payload
+
+
 def read_blobs(directory: str, objects: list[tuple[str, int]], *, max_blob_size: int | None = 64 * 1024 * 1024):
     """Read raw immutable blobs in bounded batches, never one process per file."""
     batch, total = [], 0
@@ -774,11 +786,14 @@ def restore(
     from app.domains.task.services import task_session_snapshot_service as service
 
     started = time.perf_counter()
-    with open(os.path.join(checkpoint, "worktree.json"), encoding="utf-8") as handle:
-        saved = json.load(handle)
-    if saved["version"] != VERSION or os.path.normcase(saved["task_root"]) != os.path.normcase(os.path.abspath(root)):
+    saved = read_manifest(os.path.join(checkpoint, "worktree.json"))
+    if os.path.normcase(saved["task_root"]) != os.path.normcase(os.path.abspath(root)):
         raise ValueError("Snapshot worktree identity differs")
     with files.store_lock(saved["object_store"]), ExitStack() as captures:
+        backup_manifest = os.path.join(backup, "worktree.json")
+        replay = preserve_backup and os.path.isfile(backup_manifest)
+        if replay:
+            read_manifest(backup_manifest)
         desired = validate(saved, rehash=managed_git_dirs is None)
         validated_at = time.perf_counter()
         logger.info(
@@ -789,7 +804,6 @@ def restore(
         )
         _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs, previous_git_dirs)
 
-        replay = preserve_backup and os.path.isfile(os.path.join(backup, "worktree.json"))
         if replay:
             backup = captures.enter_context(tempfile.TemporaryDirectory(prefix=".undo-replay-", dir=backup))
         current = capture(

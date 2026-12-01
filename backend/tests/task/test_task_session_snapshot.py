@@ -11,6 +11,7 @@ BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 if BACKEND_ROOT not in sys.path:
     sys.path.insert(0, BACKEND_ROOT)
 
+from app.domains.task.services import task_git_snapshot_store as git_store  # noqa: E402
 from app.domains.task.services import task_session_snapshot_service as snapshots  # noqa: E402
 
 
@@ -55,7 +56,7 @@ class TaskSessionSnapshotTest(unittest.TestCase):
 
             checkpoint_root = os.path.join(tmp, "checkpoint")
             os.makedirs(checkpoint_root)
-            snapshots._create_worktree_checkpoint_sync(repo, [], checkpoint_root)
+            git_store.capture(repo, [], checkpoint_root, tmp, snapshots._snapshot_policy())
 
             self._write(repo, "tracked.txt", "changed\n")
             self._write(repo, "staged.txt", "changed-staged\n")
@@ -99,7 +100,7 @@ class TaskSessionSnapshotTest(unittest.TestCase):
 
             checkpoint_root = os.path.join(tmp, "checkpoint")
             os.makedirs(checkpoint_root)
-            payload = snapshots._create_worktree_checkpoint_sync(repo, [], checkpoint_root)
+            payload = git_store.capture(repo, [], checkpoint_root, tmp, snapshots._snapshot_policy())
             self.assertIsNone(payload["repositories"][0]["head"])
             self.assertIsNone(payload["repositories"][0]["index_copy"])
 

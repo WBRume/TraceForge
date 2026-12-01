@@ -1,14 +1,17 @@
 """Run existing collaboration content operations with a node-owned object store."""
 
 import base64
+import os
 from contextlib import contextmanager
+from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration import content, review, workspace_review
 
-from . import binary
-from .layout import inside, segment
+from . import binary, repo_generations
+from .layout import inside, read_json, segment
 
 STORE_ACTIONS = frozenset(
     {
@@ -27,12 +30,54 @@ STORE_ACTIONS = frozenset(
 )
 
 
+def _store_root(host, task_id):
+    snapshots = host.layout.root / "snapshots"
+    return inside(snapshots, snapshots / "collaboration" / segment(task_id))
+
+
+@contextmanager
+def _legacy_directories(host, task_id):
+    state = host.require_state(task_id)
+    bases = {base for base, _, _ in host._entries(task_id, state)}
+    if host.pool:
+        for key in {repo_generations.key_for(base.name) for base in bases}:
+            route = repo_generations.route(host.layout, key)
+            for name in filter(None, (route["current"], route["retired"])):
+                bases.add(repo_generations.generation(host.layout, key, name))
+        guard = host._use_repositories(bases)
+    else:
+        guard = host.layout.lock("workspace-path", os.path.normcase(state["workspace"]), shared=True)
+    with guard:
+        directories = (base if host.storage.bare else inside(base, base / ".git") for base in sorted(bases))
+        yield (str(directory) for directory in directories if (directory / "objects").is_dir())
+
+
 def object_store(host, task_id: str) -> content.ObjectStore:
     host.require_state(task_id)
-    snapshots = host.layout.root / "snapshots"
     return content.ObjectStore(
-        task_id, root=str(inside(snapshots, snapshots / "collaboration" / segment(task_id))), managed=True
+        task_id,
+        root=str(_store_root(host, task_id)),
+        managed=True,
+        legacy_sources=partial(_legacy_directories, host, task_id),
     )
+
+
+def preserve_generation(host, base, job):
+    from app.domains.task.services.task_git_snapshot_store import shadow_git
+
+    def run(directory, args, data=b""):
+        return job(Path(directory), "--git-dir=.", *args, data=data) if job else shadow_git(directory, args, data)
+
+    source = str(base)
+    for path in (host.layout.root / "state").glob("*.json"):
+        if not any(source in entry.get("previous_bases", ()) for entry in read_json(path, {}).get("entries", ())):
+            continue
+        task_id = path.stem
+        if not (_store_root(host, task_id) / "git-objects.sqlite3").is_file():
+            continue
+        with host.layout.lock("collaboration-store", segment(task_id), shared=True, timeout=0):
+            if (_store_root(host, task_id) / "git-objects.sqlite3").is_file() and path.is_file():
+                object_store(host, task_id).git_objects.seal_generation(base, run)
 
 
 def put_file(host, task_id: str, sha256: str, source) -> dict:

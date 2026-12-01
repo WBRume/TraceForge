@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import tempfile
 from contextlib import contextmanager
@@ -70,8 +71,10 @@ def file_identity(source: BinaryIO) -> tuple[str, str, int]:
 
 
 class GitObjects:
-    def __init__(self, metadata_root: Path):
+    def __init__(self, metadata_root: Path, *, managed: bool = False, legacy_sources=None):
         self.root = metadata_root
+        self.managed = managed
+        self.legacy_sources = legacy_sources
         self.root.mkdir(parents=True, exist_ok=True)
         self.database = self.root / "git-objects.sqlite3"
         with self.connect() as db:
@@ -120,20 +123,38 @@ class GitObjects:
             raise ValueError("Collaboration Git store ownership changed")
         files.write_json(str(target), value)
 
-    def known(self, hashes: list[str]) -> dict[str, tuple[str, str, int, str]]:
-        result = {}
+    def _lookup(self, column, values):
+        query = f"SELECT sha256,git_dir,oid,size,content_sha256 FROM objects WHERE {column} IN ("
         with self.connect() as db:
-            for offset in range(0, len(hashes), 400):
-                batch = hashes[offset : offset + 400]
-                if not batch:
+            for offset in range(0, len(values), 400):
+                batch = values[offset : offset + 400]
+                yield from db.execute(query + ",".join("?" for _ in batch) + ")", batch)
+
+    def _readable_rows(self, rows):
+        result, legacy, durable = {}, [], {}
+        committed = {str(self.root / f"committed-{fmt}.git") for fmt in ("sha1", "sha256")}
+        for sha, directory, oid, size, content in rows:
+            if self.managed:
+                if directory not in durable:
+                    durable[directory] = Path(directory).is_relative_to(self.root.parent.parent)
+                if not durable[directory]:
+                    legacy.append((sha, directory, oid, size, content))
                     continue
-                sql = (
-                    "SELECT sha256,git_dir,oid,size,content_sha256 FROM objects WHERE sha256 IN ("
-                    + ",".join("?" for _ in batch)
-                    + ")"
-                )
-                for sha, directory, oid, size, content in db.execute(sql, batch):
-                    result[sha] = (directory, oid, size, require_content(content))
+            if not self.managed or sha not in result or directory in committed:
+                result[sha] = (directory, oid, size, require_content(content))
+        return result, legacy
+
+    def known(self, hashes: list[str]) -> dict[str, tuple[str, str, int, str]]:
+        result, legacy = self._readable_rows(self._lookup("sha256", hashes))
+        unresolved = [row for row in legacy if row[0] not in result]
+        if unresolved and self.legacy_sources is not None:
+            # A generation can be retired between listing old rows and taking a
+            # lease. The retirement path publishes durable rows before unlinking it.
+            with self.legacy_sources() as sources:
+                shadows = (str(path) for path in (self.shared_root() / "shadow").glob("*") if path.is_dir())
+                self._seal_rows(unresolved, chain(sources, shadows))
+            recovered, _ = self._readable_rows(self._lookup("sha256", list({row[0] for row in unresolved})))
+            result.update(recovered)
         return result
 
     def register(self, entries: list[tuple[str, str, str, str, int]]) -> None:
@@ -146,18 +167,9 @@ class GitObjects:
         """Batch-read only previously unseen immutable Git blobs."""
         wanted = {(item["git_dir"], item["oid"]): item for item in entries}
         mapped, mapped_known, pending, reused, registered = {}, {}, {}, [], set()
-        with self.connect() as db:
-            oids = list({oid for _, oid in wanted})
-            for offset in range(0, len(oids), 400):
-                batch = oids[offset : offset + 400]
-                sql = (
-                    "SELECT git_dir,oid,sha256,size,content_sha256 FROM objects WHERE oid IN ("
-                    + ",".join("?" for _ in batch)
-                    + ")"
-                )
-                for directory, oid, sha, size, content in db.execute(sql, batch):
-                    mapped_known[oid] = (sha, size, require_content(content))
-                    registered.add((directory, oid))
+        for sha, directory, oid, size, content in self._lookup("oid", list({oid for _, oid in wanted})):
+            mapped_known[oid] = (sha, size, require_content(content))
+            registered.add((directory, oid))
         for (directory, oid), item in wanted.items():
             known = mapped_known.get(oid)
             if known is None:
@@ -184,6 +196,105 @@ class GitObjects:
         if reused or new_rows:
             self.register([*reused, *new_rows])
         return mapped, {"hashed_blobs": len(new_rows), "hashed_bytes": bytes_read}
+
+    def export_committed(self, entries: list[dict]) -> dict:
+        if not self.managed:
+            return self.export(entries)[0]
+        stored = self._persist_committed(entries)
+        return {(item["git_dir"], item["oid"]): stored[item["oid"]] for item in entries}
+
+    def _persist_committed(self, entries, run=git_store.shadow_git):
+        groups = {}
+        for item in entries:
+            oid = item["oid"]
+            if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", oid):
+                raise ValueError("Invalid collaboration Git object ID")
+            groups.setdefault("sha1" if len(oid) == 40 else "sha256", {})[oid] = item
+        result = {}
+        for algorithm, wanted in groups.items():
+            target = self.root / f"committed-{algorithm}.git"
+            directory = str(target)
+            with files.store_lock(directory):
+                missing = set(wanted) - {
+                    oid for _, source, oid, _, _ in self._lookup("oid", list(wanted)) if source == directory
+                }
+                if missing:
+                    if not (target / "objects").is_dir():
+                        git_store.git(directory, ["init", "--bare", f"--object-format={algorithm}", "."])
+                    sources = {}
+                    for oid in sorted(missing):
+                        sources.setdefault(wanted[oid]["git_dir"], []).append(oid)
+                    for source, oids in sources.items():
+                        run(
+                            source,
+                            [
+                                "-c",
+                                "core.fsync=all",
+                                "--no-replace-objects",
+                                "pack-objects",
+                                "--non-empty",
+                                "--window=0",
+                                str(target / "objects" / "pack" / "pack"),
+                            ],
+                            ("\n".join(oids) + "\n").encode(),
+                        )
+                    # The tree and ref keep every copied blob reachable in this
+                    # task-owned store, independently of Git worktrees and undo.
+                    tree = (
+                        run(
+                            directory,
+                            ["-c", "core.fsync=all", "mktree"],
+                            "".join(f"100644 blob {oid}\t{oid}\n" for oid in sorted(missing)).encode(),
+                        )
+                        .decode()
+                        .strip()
+                    )
+                    run(directory, ["-c", "core.fsync=all", "update-ref", "refs/traceforge-review/" + tree, tree])
+                mapped, _ = self.export([{**item, "git_dir": directory} for item in wanted.values()])
+                result.update((oid, value) for (_, oid), value in mapped.items())
+        return result
+
+    def seal_generation(self, source: Path, run) -> None:
+        """Save old baseline index entries while their common Git store still exists."""
+        prefix = source.as_posix()
+        with self.connect() as db:
+            rows = list(
+                db.execute(
+                    "SELECT sha256,git_dir,oid,size,content_sha256 FROM objects "
+                    "WHERE git_dir=? OR (git_dir>=? AND git_dir<?)",
+                    (prefix, prefix + "/", prefix + "0"),
+                )
+            )
+        self._seal_rows(rows, (str(source),), run)
+
+    def _seal_rows(self, rows, sources, run=git_store.shadow_git):
+        sizes = {oid: size for _, _, oid, size, _ in rows}
+        entries = []
+        for directory in sources:
+            if not sizes:
+                break
+            available = (
+                run(
+                    directory,
+                    ["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+                    ("\n".join(sizes) + "\n").encode(),
+                )
+                .decode()
+                .splitlines()
+            )
+            for line in available:
+                oid, kind, *size = line.split()
+                if kind == "blob" and oid in sizes and int(size[0]) == sizes[oid]:
+                    entries.append({"git_dir": directory, "oid": oid, "size": sizes.pop(oid)})
+        stored = self._persist_committed(entries, run)
+        sealed = []
+        for sha, directory, oid, size, content in rows:
+            if oid in stored:
+                if stored[oid] != (sha, content, size):
+                    raise ValueError("Collaboration baseline object identity differs")
+                sealed.append((directory, oid))
+        with self.connect() as db:
+            db.executemany("DELETE FROM objects WHERE git_dir=? AND oid=?", sealed)
 
     def put(self, raw: bytes, sha256: str) -> None:
         if sha256 in self.known([sha256]):

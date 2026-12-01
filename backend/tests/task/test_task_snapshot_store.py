@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.domains.task.services import task_git_snapshot_store as git_store
 from app.domains.task.services import task_session_snapshot_service as snapshots
 from app.domains.task.services import task_snapshot_store as store
 
@@ -31,11 +32,14 @@ def init_repo(root):
 
 
 def checkpoint(root, destination, repos=None):
-    return snapshots._create_worktree_checkpoint_sync(str(root), repos or [], str(destination))
-
-
-def objects(root):
-    return {p for p in (root / "objects").glob("*/*") if p.is_file()}
+    with store.store_lock(str(destination.parent)):
+        return git_store.capture(
+            snapshots._task_root(str(root)),
+            repos or [],
+            str(destination),
+            str(destination.parent),
+            snapshots._snapshot_policy(),
+        )
 
 
 def test_deduplicates_raw_bytes_and_only_restores_changes(tmp_path):
@@ -43,9 +47,9 @@ def test_deduplicates_raw_bytes_and_only_restores_changes(tmp_path):
     path = write(task, "src/main.py")
     stable = write(task, "README.md", b"unchanged")
     first = checkpoint(task, tmp_path / "turn-1")
-    initial = {p: p.stat().st_mtime_ns for p in objects(tmp_path)}
-    checkpoint(task, tmp_path / "turn-2")
-    assert {p: p.stat().st_mtime_ns for p in objects(tmp_path)} == initial
+    second = checkpoint(task, tmp_path / "turn-2")
+    assert first["partitions"][0]["tree"] == second["partitions"][0]["tree"]
+    assert git_store.entries(first) == git_store.entries(second)
     assert not (tmp_path / "turn-1/worktree").exists()
     path.write_bytes(b"after")
     write(task, "new.txt")
@@ -54,7 +58,8 @@ def test_deduplicates_raw_bytes_and_only_restores_changes(tmp_path):
     assert path.read_bytes() == b"before\r\n\x00\xff"
     assert stable.stat().st_mtime_ns == stable_time
     assert not (task / "new.txt").exists()
-    assert first["manifest"]["src/main.py"]["sha256"] == store.capture_file(str(path), None)["sha256"]
+    entry = git_store.entries(first)["src/main.py"]
+    assert next(git_store.read_blobs(entry["git_dir"], [(entry["oid"], entry["size"])]))[1] == path.read_bytes()
 
 
 @pytest.mark.parametrize("directory", ["node_modules", "dist", ".next", "target", ".gradle", ".venv", "__pycache__"])
@@ -62,16 +67,10 @@ def test_excluded_directories_are_not_read_or_removed(tmp_path, directory):
     task = tmp_path / "task"
     write(task, "src/main.txt")
     excluded = write(task, f"nested/{directory}/data.bin")
-    original = store.capture_file
-
-    def checked_capture(path, object_store):
-        assert directory not in Path(path).parts
-        return original(path, object_store)
-
-    with patch.object(store, "capture_file", side_effect=checked_capture):
-        checkpoint(task, tmp_path / "turn-1")
-        excluded.write_bytes(b"keep current cache")
-        snapshots._restore_worktree_sync(str(tmp_path / "turn-1"), str(task), str(tmp_path / "turn-1/current-worktree"))
+    saved = checkpoint(task, tmp_path / "turn-1")
+    assert set(git_store.entries(saved)) == {"src/main.txt"}
+    excluded.write_bytes(b"keep current cache")
+    snapshots._restore_worktree_sync(str(tmp_path / "turn-1"), str(task), str(tmp_path / "turn-1/current-worktree"))
     assert excluded.read_bytes() == b"keep current cache"
 
 
@@ -98,34 +97,22 @@ def test_tracked_generated_files_override_exclusion_and_env_is_protected(tmp_pat
 def test_gc_preserves_other_turns_and_compensation_then_reclaims(tmp_path):
     task = tmp_path / "task"
     path = write(task, "main.py", b"one")
-    checkpoint(task, tmp_path / "turn-1")
-    checkpoint(task, tmp_path / "turn-2")
+    first = checkpoint(task, tmp_path / "turn-1")["partitions"][0]
+    second = checkpoint(task, tmp_path / "turn-2")["partitions"][0]
     snapshots._cleanup_checkpoint_sync(str(tmp_path / "turn-1"))
-    assert len(objects(tmp_path)) == 1
+    assert first["ref"].encode() not in git(first["git_dir"], "for-each-ref", "--format=%(refname)")
+    assert git(second["git_dir"], "rev-parse", second["ref"]).strip().decode() == second["tree"]
     path.write_bytes(b"two")
     snapshots._restore_worktree_sync(str(tmp_path / "turn-2"), str(task), str(tmp_path / "turn-2/current-worktree"))
     with store.store_lock(str(tmp_path)):
-        store.collect(str(tmp_path))
-    assert len(objects(tmp_path)) == 2
+        git_store.collect(str(tmp_path))
     # A later orchestration failure can restore the live pre-undo state.
     snapshots._restore_worktree_sync(
         str(tmp_path / "turn-2/current-worktree"), str(task), str(tmp_path / "turn-2/current-recovery-worktree")
     )
     assert path.read_bytes() == b"two"
     snapshots._cleanup_checkpoint_sync(str(tmp_path / "turn-2"))
-    assert not objects(tmp_path)
-
-
-def test_corrupt_object_fails_before_modifying_live_files(tmp_path):
-    task = tmp_path / "task"
-    path = write(task, "main.py")
-    checkpoint(task, tmp_path / "turn-1")
-    next(iter(objects(tmp_path))).write_bytes(b"corrupt")
-    path.write_bytes(b"live")
-    with pytest.raises(ValueError, match="corrupt"):
-        snapshots._restore_worktree_sync(str(tmp_path / "turn-1"), str(task), str(tmp_path / "turn-1/current-worktree"))
-    assert path.read_bytes() == b"live"
-    assert not (tmp_path / "turn-1/current-worktree/worktree.json").exists()
+    assert not git(second["git_dir"], "for-each-ref", "--format=%(refname)")
 
 
 def test_multi_repo_branch_index_and_excluded_data(tmp_path):
@@ -167,7 +154,7 @@ def test_configurable_hierarchy_and_name_sanitization(tmp_path, monkeypatch):
     assert (root.parent / "shadow").is_dir()
     assert result["worktree"]["version"] == 4
     snapshots._cleanup_checkpoint_sync(str(root))
-    assert not objects(root.parent)
+    assert not root.exists()
 
 
 def test_policy_is_frozen_and_untracked_files_survive_roundtrip(tmp_path, monkeypatch):
@@ -187,11 +174,11 @@ def test_policy_is_frozen_and_untracked_files_survive_roundtrip(tmp_path, monkey
 def test_gc_aborts_on_invalid_manifest(tmp_path):
     task = tmp_path / "task"
     write(task, "main.txt")
-    checkpoint(task, tmp_path / "turn-1")
+    saved = checkpoint(task, tmp_path / "turn-1")
     (tmp_path / "turn-1/worktree.json").write_text("invalid", encoding="utf-8")
     with pytest.raises(json.JSONDecodeError):
-        store.collect(str(tmp_path))
-    assert objects(tmp_path)
+        git_store.collect(str(tmp_path))
+    assert set(git_store.entries(saved)) == {"main.txt"}
 
 
 def test_file_directory_transitions(tmp_path):
@@ -235,7 +222,8 @@ def test_failed_creation_reclaims_unpublished_objects(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match="provider failure"):
             snapshots._create_checkpoint_sync(str(task), [], "none", None, "ws", "workspace", "task", "task")
     assert not list((tmp_path / "snapshots").rglob("worktree.json"))
-    assert not list((tmp_path / "snapshots").glob("*/*/objects/*/*"))
+    for shadow in (tmp_path / "snapshots").glob("*/*/shadow/*"):
+        assert not git(shadow, "for-each-ref", "--format=%(refname)")
 
 
 def test_rejects_missing_worktree_and_snapshot_inside_worktree(tmp_path, monkeypatch):
@@ -270,12 +258,12 @@ def test_store_lock_serializes_publication_and_gc(tmp_path):
         worker.start()
         assert entered.wait(2)
         assert not completed.wait(0.1)
-        store.collect(str(tmp_path))
+        git_store.collect(str(tmp_path))
     worker.join(5)
     assert completed.is_set()
     assert not failures
     assert (tmp_path / "turn-1/worktree.json").exists()
-    assert len(objects(tmp_path)) == 1
+    assert set(git_store.entries(git_store.read_manifest(tmp_path / "turn-1/worktree.json"))) == {"main.py"}
 
 
 def test_task_below_repository_does_not_capture_ancestor_git_state(tmp_path):
@@ -287,4 +275,29 @@ def test_task_below_repository_does_not_capture_ancestor_git_state(tmp_path):
     write(task, "main.txt")
     metadata = checkpoint(task, tmp_path / "turn-1")
     assert metadata["repositories"] == []
-    assert set(metadata["manifest"]) == {"main.txt"}
+    assert set(git_store.entries(metadata)) == {"main.txt"}
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_restore_rejects_old_manifest_before_mutating_worktree(tmp_path, version):
+    task, saved = tmp_path / "task", tmp_path / "turn-1"
+    live = write(task, "main.txt", b"live")
+    write(saved, "worktree.json", json.dumps({"version": version}).encode())
+    with pytest.raises(snapshots.TaskSessionSnapshotError) as error:
+        snapshots._restore_worktree_sync(str(saved), str(task), str(saved / "current-worktree"))
+    assert error.value.code == "WORKTREE_CHECKPOINT_VERSION"
+    assert live.read_bytes() == b"live"
+    assert not (saved / "current-worktree").exists()
+
+
+def test_restore_rejects_unsupported_compensation_before_mutating_worktree(tmp_path):
+    task, saved = tmp_path / "task", tmp_path / "turn-1"
+    live = write(task, "main.txt", b"before")
+    checkpoint(task, saved)
+    live.write_bytes(b"live")
+    backup = saved / "current-worktree"
+    write(backup, "worktree.json", b'{"version": 3}')
+    with pytest.raises(snapshots.TaskSessionSnapshotError) as error:
+        snapshots._restore_worktree_sync(str(saved), str(task), str(backup), preserve_backup=True)
+    assert error.value.code == "WORKTREE_CHECKPOINT_VERSION"
+    assert live.read_bytes() == b"live"

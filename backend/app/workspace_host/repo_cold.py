@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 
 from app.domains.task.services.git_worktree_service import GitWorktreeError, task_branch_name
+from app.domains.task.services.task_git_snapshot_store import VERSION
+from app.domains.task.services.task_session_snapshot_service import _sha256_file
 
 from . import cold
 from . import repo_generations as generations
@@ -35,6 +37,10 @@ def transferred_branches(host, source: Path) -> set[str]:
 def refs_at(repo, prefixes, run=git_bytes) -> dict[str, str]:
     out = run(repo, "for-each-ref", "--format=%(refname) %(objectname)", *prefixes)
     return dict(line.split(" ", 1) for line in out.decode("utf-8", "surrogateescape").splitlines())
+
+
+def commit_anchors(refs):
+    return {oid for name, oid in refs.items() if name.startswith(("refs/heads/", "refs/remotes/", "refs/tags/"))}
 
 
 def _ref_transaction(refs, existing, previous):
@@ -104,20 +110,22 @@ def _checkpoints(host, task_id):
 
 
 def _index_objects(host, source, checkpoint, repo, run):
-    if not (value := repo.get("index_copy")):
-        return set()
-    index = inside(host.layout.scoped("snapshots", checkpoint), value)
+    index = inside(host.layout.scoped("snapshots", checkpoint), repo["index_copy"])
+    if _sha256_file(str(index)) != repo.get("index_sha256"):
+        raise Deferred("snapshot index checksum differs")
     rows = run(source, "ls-files", "--stage", "--sparse", "-z", env={"GIT_INDEX_FILE": str(index)})
     headers = (row.split(b"\t", 1)[0].split() for row in rows.split(b"\0") if row)
     return {oid.decode() for mode, oid, _ in headers if mode != b"160000"}
 
 
 def _snapshot_roots(host, task_id, source, worktree, entry, run):
-    roots = set()
+    roots, seen_indexes = set(), set()
     parents = generations.previous_admin_dirs(host.layout, source, entry) | {str(source / "worktrees")}
     for checkpoint in _checkpoints(host, task_id):
         manifest = host.layout.scoped("snapshots", checkpoint / "worktree.json")
         saved = read_json(manifest, {})
+        if saved.get("version") != VERSION:
+            continue
         for repo in saved.get("repositories", ()):
             if Path(repo["repo_path"]) != worktree:
                 continue
@@ -125,7 +133,12 @@ def _snapshot_roots(host, task_id, source, worktree, entry, run):
                 raise Deferred("snapshot Git directory is outside this task's generation history")
             if repo.get("head"):
                 roots.add(repo["head"])
-            roots.update(_index_objects(host, source, checkpoint, repo, run))
+            if not repo.get("index_copy"):
+                continue
+            digest = repo["index_sha256"]
+            if digest not in seen_indexes:
+                roots.update(_index_objects(host, source, checkpoint, repo, run))
+                seen_indexes.add(digest)
     return roots
 
 
@@ -167,7 +180,8 @@ def _move_binding(host, path, source, destination, linked, run):
         version = _version(path)
     with host._use_repositories([source, destination]):
         refs, roots, original_branch = _task_objects(host, task_id, state, entry, source, root, run)
-        copy_missing(source, destination, roots, run)
+        installed = refs_at(destination, ("refs/heads", "refs/remotes", "refs/tags"), run)
+        copy_missing(source, destination, roots, run, anchors=commit_anchors(installed))
         # The foreground acquires the task lock first. This recheck is a try
         # lock so a wake-up can always complete while the pack is being copied.
         with layout.lock("task", task_id, timeout=0):

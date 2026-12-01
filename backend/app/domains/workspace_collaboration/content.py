@@ -110,7 +110,7 @@ def manifest_exceeds_limit(store, files: int, size: int) -> bool:
 
 
 class ObjectStore:
-    def __init__(self, task_id, *, root: str | None = None, managed: bool = False):
+    def __init__(self, task_id, *, root: str | None = None, managed: bool = False, legacy_sources=None):
         from app.workspace_host import client as workspace_host
 
         from .git_objects import GitObjects
@@ -134,7 +134,7 @@ class ObjectStore:
             self.root = workspace_host.path_type(self.host)(
                 self.host["data_root"], "snapshots", "collaboration", task_id
             )
-        self.git_objects = None if self.host else GitObjects(self.root)
+        self.git_objects = None if self.host else GitObjects(self.root, managed=managed, legacy_sources=legacy_sources)
         self._verified_input: dict[str, bytes] = {}
 
     def execute(self, action, **data):

@@ -1,5 +1,6 @@
 """Real Git smoke and regression checks for managed workspace nodes."""
 
+import base64
 import hashlib
 import os
 import time
@@ -14,11 +15,11 @@ from pydantic import SecretStr
 
 from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
-from app.workspace_host import cold, preview, reflink, repo_cold, repo_gc, repo_generations
+from app.workspace_host import cold, collaboration, preview, reflink, repo_cold, repo_gc, repo_generations
 from app.workspace_host.host import RepositorySpec, WorkspaceHost
 from app.workspace_host.layout import read_json, write_json
 from app.workspace_host.operations import dispatch
-from app.workspace_host.repository import LFS_ERROR, SUBMODULE_ERROR, git, git_bytes, git_result, revision
+from app.workspace_host.repository import LFS_ERROR, SUBMODULE_ERROR, fetch_ref, git, git_bytes, git_result, revision
 
 
 def commit(repo, message):
@@ -663,6 +664,211 @@ def test_xfs_cold_task_survives_two_generation_retirements_and_undo(host, monkey
     assert git(checkout, "rev-parse", ":README.md") == staged
     assert (checkout / "README.md").read_text() == "unstaged at Undo checkpoint"
     assert not (checkout / "cold-only.txt").exists()
+
+
+def rotate_repository(host, source, base, monkeypatch):
+    key = repo_generations.key_for(base.name)
+    host.collect(bound_urls=[str(source)], repo_pins={})
+    with monkeypatch.context() as config:
+        config.setattr(settings, "WORKSPACE_REPO_GC_HEAVY_PACKS", 1)
+        config.setattr(settings, "WORKSPACE_REPO_GC_MIN_FREE_MIB", 0)
+        timer = host.layout.root / "state" / "repo-gc" / f"{key}.json"
+        write_json(timer, {**read_json(timer, {}), "next_at": 0, "last_heavy": 0})
+        repo_gc.run_once(host, Event(), IdleNode())
+    assert repo_generations.route(host.layout, key)["retired"] == base.name
+    return repo_generations.current(host.layout, key)
+
+
+def drain_repository(host, monkeypatch):
+    with monkeypatch.context() as config:
+        config.setattr(settings, "WORKSPACE_REPO_GC_INTERVAL_HOURS", 0)
+        write_json(host.layout.root / "state" / "repo-gc" / "cleanup.json", {"next": 0})
+        repo_gc.run_once(host, Event(), IdleNode())
+
+
+def test_xfs_cold_migration_only_packs_missing_objects_and_reads_each_index_once(host, monkeypatch):
+    if not host.pool:
+        pytest.skip("generation migration is specific to XFS")
+    source = repository(host)
+    main = revision(source, "HEAD")
+    git(source, "switch", "-c", "feature")
+    (source / "feature.txt").write_bytes(b"feature content\n")
+    feature = commit(source, "feature before squash")
+    checkout = task(host, source, "cold", "feature")
+    entry = host.require_state("cold")["entries"][0]
+    old = Path(entry["base"])
+    git(checkout, "config", "user.email", "test@example.test")
+    git(checkout, "config", "user.name", "Migration test")
+    (checkout / "extra.txt").write_bytes(b"task content\n")
+    task_head = commit(checkout, "private task commit")
+    args = {
+        "task_id": "cold",
+        "workspace_id": "workspace",
+        "workspace_name": "Workspace",
+        "task_name": "Task",
+        "provider": "none",
+    }
+    first = dispatch(host, "task.snapshot_create", args)
+    git(checkout, "commit", "--allow-empty", "-m", "second checkpoint head")
+    second_head = revision(checkout, "HEAD")
+    second = dispatch(host, "task.snapshot_create", args)
+    assert first["worktree"]["repositories"][0]["index_sha256"] == second["worktree"]["repositories"][0]["index_sha256"]
+    # An identical index can also be referenced from an undo compensation.
+    compensation = Path(second["root"]) / "current-worktree"
+    compensation.mkdir()
+    metadata = second["worktree"]
+    saved_repo = metadata["repositories"][0]
+    index = compensation / "index.bin"
+    index.write_bytes(Path(saved_repo["index_copy"]).read_bytes())
+    write_json(compensation / "worktree.json", {**metadata, "repositories": [{**saved_repo, "index_copy": str(index)}]})
+
+    assert dispatch(host, "task.hibernate", {"task_id": "cold"})
+    git(source, "switch", "main")
+    git(source, "branch", "-D", "feature")
+    git(old, "update-ref", "-d", "refs/heads/feature")
+    git(old, "update-ref", "-d", "refs/remotes/origin/feature")
+    (host.layout.root / "templates" / old.stem / feature / ".ready").unlink()
+    current = rotate_repository(host, source, old, monkeypatch)
+    (source / "squashed.txt").write_bytes(b"another published change\n")
+    advanced = commit(source, "squash result")
+    fetch_ref(current, "main", "BRANCH", layout=host.layout)
+    assert git_result(old, "cat-file", "-e", advanced).returncode != 0
+    assert all(git_result(current, "cat-file", "-e", oid).returncode for oid in (feature, task_head, second_head))
+    # This loose blob is present but unreachable from all destination refs.
+    git_bytes(current, "hash-object", "-w", "--stdin", data=b"feature content\n")
+    before = set(git(current, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").splitlines())
+    assert main in before
+
+    scans = []
+    scan_index = repo_cold._index_objects
+
+    def count_index(*args):
+        scans.append(args[2])
+        return scan_index(*args)
+
+    copy_missing = repo_cold.copy_missing
+
+    def copy_using_destination_tips(source, destination, roots, run, *, anchors):
+        assert advanced in anchors
+        copy_missing(source, destination, roots, run, anchors=anchors)
+
+    monkeypatch.setattr(repo_cold, "_index_objects", count_index)
+    monkeypatch.setattr(repo_cold, "copy_missing", copy_using_destination_tips)
+    drain_repository(host, monkeypatch)
+    assert len(scans) == 1
+    assert not old.exists()
+    assert host.require_state("cold")["entries"][0]["base"] == str(current)
+    packed = {
+        line.split()[0]
+        for index in (current / "objects" / "pack").glob("cold-*.idx")
+        for line in git(current, "verify-pack", "-v", str(index)).splitlines()
+        if line.partition(" ")[2].startswith(("commit ", "tree ", "blob ", "tag "))
+    }
+    assert {feature, task_head, second_head} <= packed
+    assert packed.isdisjoint(before)
+    git(current, "fsck", "--connectivity-only", "--no-dangling")
+
+
+def test_xfs_retirement_preserves_divergent_user_refs_across_next_rotation(host, monkeypatch):
+    if not host.pool:
+        pytest.skip("generation migration is specific to XFS")
+    source = repository(host)
+    checkout = task(host, source, "old")
+    old = Path(host.require_state("old")["entries"][0]["base"])
+    main = revision(checkout, "HEAD")
+    current = rotate_repository(host, source, old, monkeypatch)
+    author = ("-c", "user.name=Test", "-c", "user.email=test@example.test")
+    old_tip = git(old, *author, "commit-tree", main + "^{tree}", "-p", main, "-m", "old-only tip")
+    git(old, *author, "tag", "-a", "release", "-m", "old annotated tag", old_tip)
+    old_tag = git(old, "rev-parse", "refs/tags/release")
+    git(source, *author, "tag", "-a", "release", "-m", "replacement tag", main)
+    fetch_ref(current, "release", "TAG", layout=host.layout)
+    current_tag = git(current, "rev-parse", "refs/tags/release")
+    for ref in ("refs/heads/manual", "refs/heads/nested"):
+        git(old, "update-ref", ref, old_tip)
+    git(current, "update-ref", "refs/heads/manual", main)
+    git(current, "update-ref", "refs/heads/nested/new", main)
+    assert git_result(current, "cat-file", "-e", old_tip).returncode
+    dispatch(host, "task.release", {"task_id": "old"})
+    drain_repository(host, monkeypatch)
+    assert not old.exists()
+    assert not repo_generations.route(host.layout, old.stem)["retired"]
+    archive = repo_cold.refs_at(current, ("refs/traceforge/retired",))
+    assert sorted(archive.values()) == sorted([old_tip, old_tip, old_tag])
+    assert revision(current, "refs/heads/manual") == main
+    assert revision(current, "refs/heads/nested/new") == main
+    assert git(current, "rev-parse", "refs/tags/release") == current_tag != old_tag
+    next_base = rotate_repository(host, source, current, monkeypatch)
+    drain_repository(host, monkeypatch)
+    assert not current.exists()
+    assert repo_cold.refs_at(next_base, ("refs/traceforge/retired",)) == archive
+    assert revision(next_base, old_tag) == old_tip
+
+
+def test_managed_review_objects_can_be_read_without_rehydrating_task(host, monkeypatch):
+    source = repository(host)
+    task_id = "review"
+    checkout = task(host, source, task_id)
+    old = Path(host.require_state(task_id)["entries"][0]["base"])
+    worktree_git_dir = git(checkout, "rev-parse", "--absolute-git-dir")
+    store = collaboration.object_store(host, task_id).git_objects
+    raw = {
+        "legacy.txt": b"cached when the linked Git directory still existed\n",
+        "old-only.txt": b"cached and only present in the retired object database\n",
+    }
+    legacy = {}
+    for name, data in raw.items():
+        oid = git_bytes(checkout, "hash-object", "-w", "--stdin", data=data).decode().strip()
+        sha = hashlib.sha256(data).hexdigest()
+        store.register([(worktree_git_dir, oid, sha, sha, len(data))])
+        legacy[name] = (sha, oid)
+
+    args = {
+        "task_id": task_id,
+        "action": "committed",
+        "data": {"repositories": [{"rel_path": "example", "base_commit_sha": revision(checkout, "HEAD")}]},
+    }
+    inventory = dispatch(host, "task.collaboration", args)
+    with monkeypatch.context() as cache:
+
+        def no_rehash(*_args, **_kwargs):
+            pytest.fail("unchanged committed inventory must reuse durable object mappings")
+
+        cache.setattr("app.domains.task.services.task_git_snapshot_store.read_blobs", no_rehash)
+        assert dispatch(host, "task.collaboration", args) == inventory
+    sha = next(f["sha256"] for f in inventory[0]["files"] if f["path"] == "README.md")
+    assert Path(store.known([sha])[sha][0]).is_relative_to(store.root)
+    assert dispatch(host, "task.hibernate", {"task_id": task_id})
+    assert not Path(worktree_git_dir).exists()
+
+    def check_read(expected_sha, expected):
+        found = dispatch(
+            host, "task.collaboration", {"task_id": task_id, "action": "read", "data": {"sha256": expected_sha}}
+        )
+        assert base64.b64decode(found) == expected
+        with collaboration.open_file(host, task_id, expected_sha) as output:
+            assert output.read() == expected
+        with collaboration.download(host, task_id, expected_sha) as download:
+            assert download.size == len(expected)
+            assert b"".join(download.body) == expected
+        assert not checkout.exists()
+
+    check_read(sha, b"baseline\n")
+    check_read(legacy["legacy.txt"][0], raw["legacy.txt"])
+    if host.pool:
+        current = rotate_repository(host, source, old, monkeypatch)
+        assert git_result(current, "cat-file", "-e", legacy["old-only.txt"][1]).returncode
+        drain_repository(host, monkeypatch)
+        assert not old.exists()
+        with monkeypatch.context() as config:
+            config.setattr(settings, "WORKSPACE_TRASH_TTL_HOURS", 0)
+            drain_repository(host, monkeypatch)
+        assert not list((host.layout.root / "trash").glob(f"repo-{old.name}-*"))
+        assert git_result(current, "cat-file", "-e", legacy["old-only.txt"][1]).returncode
+    check_read(sha, b"baseline\n")
+    check_read(legacy["old-only.txt"][0], raw["old-only.txt"])
+    with store.connect() as db:
+        assert all(Path(row[0]).is_relative_to(store.root) for row in db.execute("SELECT git_dir FROM objects"))
 
 
 def test_xfs_cold_migration_can_retry_after_destination_refs_were_written(host, monkeypatch):

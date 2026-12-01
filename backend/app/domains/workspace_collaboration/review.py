@@ -109,7 +109,7 @@ def committed_inventory(task_root, repositories, store):
         exported.append((repo, scoped, crlf_paths))
     if content.manifest_exceeds_limit(store, len(public), sum(item["size"] for item in public)):
         raise ValueError("Review snapshot exceeds limits")
-    mapped, _ = store.git_objects.export(public)
+    mapped = store.git_objects.export_committed(public)
     return [
         {
             **repo,
@@ -153,7 +153,10 @@ def _ignored_at_checkpoint(names, entries, untracked):
 
 def _checkpoint_inventory(path, task, repositories, store):
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if payload.get("version") != 4 or Path(payload["task_root"]).resolve() != Path(task.project_path).resolve():
+    if (
+        payload.get("version") != git_store.VERSION
+        or Path(payload["task_root"]).resolve() != Path(task.project_path).resolve()
+    ):
         service._fail("REVIEW_BASELINE_UNAVAILABLE", "This task has no compatible Git baseline for comparison")
     entries = git_store.entries(payload, paths=snapshot_files.validate_relative_path)
     tracked = set(payload.get("tracked", []))

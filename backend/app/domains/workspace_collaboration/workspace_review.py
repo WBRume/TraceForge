@@ -87,8 +87,8 @@ def _checkpoint(db, task, scope):
 def _baseline(path, root, store, policy, repository_paths) -> dict:
     if not path or not path.is_file():
         return {}
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("version") != git_store.VERSION or Path(payload["task_root"]).resolve() != root:
+    payload = git_store.read_manifest(path)
+    if Path(payload["task_root"]).resolve() != root:
         return {}
     # Other partitions belong to repository worktrees. Skip them before Git reads.
     payload["partitions"] = [part for part in payload["partitions"] if part["relative"] == "."]

@@ -22,6 +22,7 @@ from typing import Any
 from loguru import logger
 
 from app.config import settings
+from app.domains.task.services import task_git_snapshot_store
 from app.domains.task.services import task_snapshot_store as store
 
 
@@ -172,7 +173,7 @@ def _git_state(task_root: str, repo_path: str, metadata_dir: str) -> dict[str, A
         "git_dir": git_dir,
         "index_path": index_path,
         "index_copy": index_copy,
-        "index_sha256": _sha256_file(index_path) if os.path.isfile(index_path) else None,
+        "index_sha256": _sha256_file(index_copy) if index_copy else None,
     }
 
 
@@ -183,7 +184,6 @@ def _write_json(path: str, payload: dict[str, Any]) -> None:
 def _tracked_paths(task_root: str, repositories: list[str]) -> set[str]:
     tracked: set[str] = set()
     for repo in repositories:
-        # NUL separators preserve spaces, tabs, and newlines in filenames.
         output = _run_git(repo, ["ls-files", "--cached", "-z"]).stdout
         for name in output.split("\0"):
             if name:
@@ -196,38 +196,6 @@ def _snapshot_policy() -> dict[str, Any]:
         "excluded_dirs": list(settings.TASK_SESSION_SNAPSHOT_EXCLUDED_DIRS),
         "excluded_suffixes": list(store.DEFAULT_EXCLUDED_SUFFIXES),
     }
-
-
-def _capture_worktree(
-    task_root: str,
-    repo_rel_paths: list[str],
-    checkpoint_root: str,
-    object_store: str,
-    policy: dict[str, Any],
-    extra_tracked: set[str] | None = None,
-) -> dict[str, Any]:
-    metadata_dir = os.path.join(checkpoint_root, "git")
-    os.makedirs(metadata_dir, exist_ok=True)
-    repo_paths = _candidate_repo_paths(task_root, repo_rel_paths)
-    tracked = _tracked_paths(task_root, repo_paths) | (extra_tracked or set())
-    payload = {
-        "version": 2,
-        "task_root": task_root,
-        "object_store": object_store,
-        "policy": policy,
-        "tracked": sorted(tracked),
-        "manifest": store.capture(task_root, policy, tracked, object_store),
-        "repositories": [_git_state(task_root, path, metadata_dir) for path in repo_paths],
-    }
-    _write_json(os.path.join(checkpoint_root, "worktree.json"), payload)
-    return payload
-
-
-def _create_worktree_checkpoint_sync(task_root: str, repo_rel_paths: list[str], checkpoint_root: str) -> dict[str, Any]:
-    task_root = _task_root(task_root)
-    object_store = os.path.abspath(os.path.dirname(checkpoint_root))
-    with store.store_lock(object_store):
-        return _capture_worktree(task_root, repo_rel_paths, checkpoint_root, object_store, _snapshot_policy())
 
 
 def _claude_store_dir(project_path: str) -> str:
@@ -406,76 +374,17 @@ def _restore_worktree_sync(
     previous_git_dirs: dict[str, set[str]] | None = None,
     preserve_backup: bool = False,
 ) -> None:
-    task_root = _task_root(task_root)
-    with open(os.path.join(checkpoint_root, "worktree.json"), encoding="utf-8") as handle:
-        metadata = json.load(handle)
-    if metadata.get("version") == 4:
-        from app.domains.task.services import task_git_snapshot_store
-
+    try:
         task_git_snapshot_store.restore(
             checkpoint_root,
-            task_root,
+            _task_root(task_root),
             current_backup_path,
             managed_git_dirs=managed_git_dirs,
             previous_git_dirs=previous_git_dirs,
             preserve_backup=preserve_backup,
         )
-        return
-    if metadata.get("version") != 2:
-        raise TaskSessionSnapshotError("Unsupported checkpoint version", code="WORKTREE_CHECKPOINT_VERSION")
-    object_store = metadata["object_store"]
-    with store.store_lock(object_store):
-        # Validate before any destructive action, including compensation backup.
-        for relative in metadata["manifest"]:
-            store.safe_path(task_root, relative)
-        store.validate_objects(object_store, metadata["manifest"])
-        if previous_git_dirs:
-            from app.domains.task.services.task_git_snapshot_store import _restore_and_validate_git_controls
-
-            _restore_and_validate_git_controls(
-                checkpoint_root, task_root, metadata, managed_git_dirs, previous_git_dirs
-            )
-        repo_rels = [repo["repo_rel_path"] for repo in metadata["repositories"]]
-        current = _capture_worktree(
-            task_root,
-            repo_rels,
-            current_backup_path,
-            object_store,
-            metadata["policy"],
-            set(metadata["tracked"]),
-        )
-        store.restore(task_root, object_store, current["manifest"], metadata["manifest"])
-        # Restore only Git metadata. checkout/reset --hard/clean would modify
-        # excluded paths and destroy dependencies that were intentionally omitted.
-        for repo in metadata["repositories"]:
-            repo_path = repo["repo_path"]
-            branch, head = repo.get("branch"), repo.get("head")
-            if branch:
-                ref = f"refs/heads/{branch}"
-                _run_git(repo_path, ["symbolic-ref", "HEAD", ref])
-                _run_git(repo_path, ["update-ref", ref, head] if head else ["update-ref", "-d", ref])
-            elif head:
-                _run_git(repo_path, ["update-ref", "--no-deref", "HEAD", head])
-            index_copy, index_path = repo.get("index_copy"), repo.get("index_path")
-            if index_copy:
-                _atomic_copy_file(index_copy, index_path)
-            elif index_path and os.path.isfile(index_path):
-                os.remove(index_path)
-        # Scope is frozen at creation; ignored/build files are not verified.
-        actual = store.capture(task_root, metadata["policy"], set(metadata["tracked"]), None)
-        if actual != metadata["manifest"]:
-            raise TaskSessionSnapshotError("Restored files differ from checkpoint", code="WORKTREE_VERIFY_FAILED")
-        for repo in metadata["repositories"]:
-            actual_head = _run_git(repo["repo_path"], ["rev-parse", "--verify", "HEAD"], check=False)
-            head = actual_head.stdout.strip() if actual_head.returncode == 0 else None
-            branch_result = _run_git(repo["repo_path"], ["symbolic-ref", "--quiet", "--short", "HEAD"], check=False)
-            branch = branch_result.stdout.strip() if branch_result.returncode == 0 else None
-            if head != repo["head"] or branch != repo["branch"]:
-                raise TaskSessionSnapshotError("Restored Git identity differs", code="WORKTREE_VERIFY_FAILED")
-            index_path = repo.get("index_path")
-            index_hash = _sha256_file(index_path) if index_path and os.path.isfile(index_path) else None
-            if index_hash != repo["index_sha256"]:
-                raise TaskSessionSnapshotError("Restored Git index differs", code="WORKTREE_VERIFY_FAILED")
+    except task_git_snapshot_store.UnsupportedSnapshotVersion as exc:
+        raise TaskSessionSnapshotError(str(exc), code="WORKTREE_CHECKPOINT_VERSION") from exc
 
 
 def _restore_git_metadata(repositories: list[dict]) -> None:
@@ -515,9 +424,6 @@ def _cleanup_checkpoint_sync(path: str) -> None:
     with store.store_lock(object_store):
         if os.path.isdir(path):
             shutil.rmtree(path)
-        store.collect(object_store)
-        from app.domains.task.services import task_git_snapshot_store
-
         task_git_snapshot_store.collect(object_store)
 
 
@@ -544,9 +450,8 @@ def _checkpoint_store_root(
         initial_checkpoint = os.path.abspath(initial_checkpoint)
         if os.path.commonpath([os.path.normcase(root), os.path.normcase(initial_checkpoint)]) != os.path.normcase(root):
             raise TaskSessionSnapshotError("Initial checkpoint is outside snapshot root", code="SNAPSHOT_PATH_INVALID")
-        with open(os.path.join(initial_checkpoint, "worktree.json"), encoding="utf-8") as handle:
-            initial = json.load(handle)
-        if initial.get("version") != 4 or os.path.normcase(initial["task_root"]) != os.path.normcase(task_root):
+        initial = task_git_snapshot_store.read_manifest(os.path.join(initial_checkpoint, "worktree.json"))
+        if os.path.normcase(initial["task_root"]) != os.path.normcase(task_root):
             raise TaskSessionSnapshotError("Initial checkpoint identity differs", code="SNAPSHOT_IDENTITY_CHANGED")
         root = os.path.dirname(initial_checkpoint)
         if os.path.normcase(initial["object_store"]) != os.path.normcase(root):
@@ -598,8 +503,6 @@ def _create_checkpoint_sync(
     os.makedirs(root, exist_ok=True)
     operation_root = tempfile.mkdtemp(prefix="turn-", dir=root)
     try:
-        from app.domains.task.services import task_git_snapshot_store
-
         with store.store_lock(root):
             if pinned_worktree is None:
                 worktree = task_git_snapshot_store.capture(

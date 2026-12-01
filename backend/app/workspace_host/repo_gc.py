@@ -1,6 +1,7 @@
 """Durable, node-local maintenance for XFS shared Git repositories."""
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -14,12 +15,12 @@ from app.config import settings
 from app.core.filesystem import remove_owned_directory
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
-from . import repo_cold
+from . import collaboration, repo_cold
 from . import repo_generations as generations
 from .layout import inside, read_json, write_json
 from .repo_objects import OID, append_pack, commits, copy_missing, sync_directory
 from .repo_process import Deferred, GitJob, Load
-from .repository import git, repo_key
+from .repository import repo_key
 
 logger = logging.getLogger(__name__)
 _MIB = 1024**2
@@ -274,16 +275,36 @@ def _owned(host, base):
     return worktrees.is_dir() and next(worktrees.iterdir(), None) is not None
 
 
+def _ref_parents(name):
+    while "/" in name:
+        name = name.rpartition("/")[0]
+        yield name
+
+
+def _pending_refs(host, base, source, installed):
+    transferred = repo_cold.transferred_branches(host, base)
+    occupied_parents = {parent for name in installed for parent in _ref_parents(name)}
+    pending = {}
+    for name, oid in source.items():
+        if (
+            name.startswith((*_PRIVATE, "refs/remotes/origin/"))
+            or installed.get(name) == oid
+            or f"{oid} {name}" in transferred
+        ):
+            continue
+        digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()
+        archive = f"refs/traceforge/retired/{base.stem}/{digest}/{oid}"
+        if installed.get(archive) == oid:
+            continue
+        # Keep both tips when the destination already uses this name or prefix.
+        if name in installed or name in occupied_parents or any(parent in installed for parent in _ref_parents(name)):
+            name = archive
+        pending[name] = oid
+    return pending
+
+
 def _orphaned_refs(host, base, current):
-    # Retain user-created refs if their exact tips were not transferred. The
-    # remote-tracking tips are a cache and are fetched on subsequent admission.
-    args = ("for-each-ref", "--format=%(objectname) %(refname)")
-    carried = set(git(current, *args).splitlines())
-    carried.update(repo_cold.transferred_branches(host, base))
-    return any(
-        line not in carried and not line.partition(" ")[2].startswith((*_PRIVATE, "refs/remotes/origin/"))
-        for line in git(base, *args).splitlines()
-    )
+    return bool(_pending_refs(host, base, repo_cold.refs_at(base, ()), repo_cold.refs_at(current, ())))
 
 
 def _has_pins(source, destination, pins):
@@ -291,7 +312,7 @@ def _has_pins(source, destination, pins):
     return commits(destination, available) == available
 
 
-def _retire(host, key, base, request_path=None, references=None, *, unused=False):
+def _retire(host, key, base, request_path=None, references=None, *, unused=False, job=None):
     layout = host.layout
     value = generations.route(layout, key)
     if unused and (value["current"] != base.name or value["retired"]):
@@ -305,6 +326,7 @@ def _retire(host, key, base, request_path=None, references=None, *, unused=False
         if unused and pins:
             return False
         if not unused and base.is_dir():
+            collaboration.preserve_generation(host, base, job)
             current = generations.current(layout, key)
             with layout.repository_use(current):
                 if not _has_pins(base, current, pins) or _orphaned_refs(host, base, current):
@@ -422,24 +444,14 @@ def _drain_retired(host, key, old, current, references, request_path, job):
     with host._use_repositories([old, current]):
         pins = set(references["pins"].get(key, [])) | generations.workspace_pins(host.layout, key)
         installed = repo_cold.refs_at(current, (), job)
-        transferred = repo_cold.transferred_branches(host, old)
-        refs = {
-            name: oid
-            for name, oid in _refs(host, old, job).items()
-            if name not in installed
-            and f"{oid} {name}" not in transferred
-            and not name.startswith("refs/remotes/origin/")
-        }
+        refs = _pending_refs(host, old, _refs(host, old, job), installed)
         existing = commits(old, pins, job)
         refs.update({_PIN + oid: oid for oid in existing - commits(current, existing, job)})
         if refs:
-            anchors = {
-                oid for name, oid in installed.items() if name.startswith(("refs/heads/", "refs/remotes/origin/"))
-            }
-            copy_missing(old, current, set(refs.values()), job, anchors=anchors)
+            copy_missing(old, current, set(refs.values()), job, anchors=repo_cold.commit_anchors(installed))
             repo_cold.publish_refs(host.layout, current, refs)
     repo_cold.migrate_batch(host, old, current, job)
-    _retire(host, key, old, request_path, references)
+    _retire(host, key, old, request_path, references, job=job)
 
 
 def _collect_repositories(host, bound, references, request_path, stop, lock_fd, load):
@@ -450,14 +462,14 @@ def _collect_repositories(host, bound, references, request_path, stop, lock_fd, 
         try:
             if retired := value["retired"]:
                 physical = generations.generation(host.layout, key, retired)
-                if not _retire(host, key, physical, request_path, references) and not load.busy():
-                    job = GitJob(host.layout.transfers, stop, lock_fd, load, heavy=True)
+                job = GitJob(host.layout.transfers, stop, lock_fd, load, heavy=True)
+                if not _retire(host, key, physical, request_path, references, job=job) and not load.busy():
                     _drain_retired(host, key, physical, base, references, request_path, job)
             elif key not in bound and base.is_dir():
                 cutoff = time.time() - settings.WORKSPACE_UNUSED_REPO_TTL_HOURS * 3600
                 if base.stat().st_mtime < cutoff:
                     _retire(host, key, base, request_path, references, unused=True)
-        except (Deferred, GitWorktreeError, OSError) as error:
+        except (Deferred, GitWorktreeError, OSError, ValueError) as error:
             if getattr(error, "status_code", None) != 503:
                 logger.warning("Repository retirement deferred for %s: %s", key, error)
 

@@ -24,12 +24,17 @@ def commits(repo, oids, run=git_bytes):
     return {oid for oid, kind in object_types(repo, oids, run).items() if kind == "commit"}
 
 
-def append_pack(source: Path, destination: Path, roots: set[str], known: set[str], run, *, prefix="pack"):
+def append_pack(source: Path, destination: Path, roots: set[str], known: set[str], run, *, incremental=False):
     if not roots:
         return
     if any(not isinstance(oid, str) or not OID.fullmatch(oid) for oid in roots):
         raise GitWorktreeError("Repository transfer contains invalid object IDs")
     data = "\n".join([*sorted(roots), *("^" + oid for oid in sorted(known))]) + "\n"
+    options = {}
+    if incremental:
+        # Git's C quoting preserves path separators inside an alternate path.
+        alternate = (destination / "objects").as_posix().replace("\\", "\\\\").replace('"', '\\"')
+        options["env"] = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": f'"{alternate}"'}
     run(
         source,
         "-c",
@@ -38,8 +43,10 @@ def append_pack(source: Path, destination: Path, roots: set[str], known: set[str
         "pack-objects",
         "--revs",
         "--non-empty",
-        str(destination / "objects" / "pack" / prefix),
+        *(["--local"] if incremental else []),
+        str(destination / "objects" / "pack" / ("cold" if incremental else "pack")),
         data=data.encode(),
+        **options,
     )
     sync_directory(destination / "objects" / "pack")
 
@@ -54,13 +61,17 @@ def sync_directory(path: Path) -> None:
 
 def copy_missing(source: Path, destination: Path, roots: set[str], run, *, anchors=()):
     """Copy the closure of missing objects without duplicating known history."""
+    if any((repo / "objects" / "info" / "alternates").exists() for repo in (source, destination)):
+        raise GitWorktreeError("Repository generation transfer requires independent object stores")
     present = object_types(destination, roots, run)
     missing = roots - present.keys()
     if not missing:
         return
-    known = commits(source, {*anchors, *(oid for oid, kind in present.items() if kind == "commit")}, run)
     if set(object_types(source, missing, run)) != missing:
         raise GitWorktreeError("Source generation is missing required task objects")
-    append_pack(source, destination, missing, known, run, prefix="cold")
+    known = commits(destination, anchors, run) | {oid for oid, kind in present.items() if kind == "commit"}
+    # Pack traversal sees the destination's commit tips and skips every object
+    # it already owns, including objects outside those commits' histories.
+    append_pack(source, destination, missing, known, run, incremental=True)
     if set(object_types(destination, missing, run)) != missing:
         raise GitWorktreeError("Destination generation is missing required task objects")
