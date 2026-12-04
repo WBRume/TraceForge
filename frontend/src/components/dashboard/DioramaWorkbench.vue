@@ -582,6 +582,8 @@ onBeforeUnmount(() => {
 }
 
 .diorama-stage.is-shell {
+  /* Keep the loading mask below workspace dialogs. */
+  isolation: isolate;
   cursor: default;
 }
 
