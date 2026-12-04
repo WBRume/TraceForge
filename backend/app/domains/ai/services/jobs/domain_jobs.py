@@ -164,7 +164,8 @@ def report(
             .model_dump(exclude_unset=True)
         )
     if progress is not None:
-        job.progress = max(0, min(100, int(progress)))
+        limit = 95 if job.queue_source == "provision" and job.job_type == "CREATE_WORKSPACE" else 100
+        job.progress = max(0, min(limit, int(progress)))
     if stage is not None:
         job.stage = stage
     if message is not None:

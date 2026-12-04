@@ -707,6 +707,25 @@ def _apply_job_interrupt(job, request, reason, now):
     _clear_ownership_fields(job)
 
 
+def _apply_final_progress(
+    job: SddAiJob,
+    final_status: AiJobStatus,
+    requested_progress: int | None,
+) -> None:
+    """写入终态进度；工作区创建失败或取消时保留最后一次准备进度。"""
+    if final_status == AiJobStatus.PENDING:
+        return
+    if (
+        job.queue_source == "provision"
+        and job.job_type == "CREATE_WORKSPACE"
+        and final_status in {AiJobStatus.FAILED, AiJobStatus.CANCELLED}
+    ):
+        if final_status == AiJobStatus.FAILED:
+            job.stage = "FAILED"
+        return
+    job.progress = 100 if requested_progress is None else max(0, min(100, int(requested_progress)))
+
+
 def _apply_business_status_in_txn(
     db: Session,
     job: SddAiJob,
@@ -734,7 +753,6 @@ def _apply_business_status_in_txn(
         _apply_job_interrupt(job, request, reason, now)
     else:
         job.status = final_status
-        job.progress = 100
         job.stage = {AiJobStatus.SUCCESS: "COMPLETED", AiJobStatus.CANCELLED: "CANCELLED"}.get(final_status, job.stage)
         if final_status == AiJobStatus.CANCELLED:
             job.message = request.message or "Job cancelled by user"
@@ -758,8 +776,7 @@ def _apply_business_status_in_txn(
             job.agent_backend = request.agent_backend
         job.finished_at = now
         _clear_ownership_fields(job)
-    if request.progress is not None and final_status != AiJobStatus.PENDING:
-        job.progress = max(0, min(100, int(request.progress)))
+    _apply_final_progress(job, final_status, request.progress)
     if (
         not termination_like and final_status in {AiJobStatus.FAILED, AiJobStatus.INTERRUPTED}
     ) and request.evidence.failure_code:

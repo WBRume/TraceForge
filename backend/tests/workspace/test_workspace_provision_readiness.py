@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+from app.domains.ai.models.job_history import JobEvent
 from app.domains.auth.models.user import User, Workspace
 from app.domains.management.models.management import SddManagementRepository
 from app.domains.task.services import git_worktree_service as git
@@ -14,6 +15,7 @@ from app.domains.workflow.models.provision_job import ProvisionJobStatus, Provis
 from app.domains.workflow.services import provision_job_service as provision
 from app.domains.workspace.models.workspace_repository import WorkspaceRepositoryState
 from app.domains.workspace.services import workspace_service
+from app.workspace_host import client as workspace_host
 from tests.ai.jobs.domain_job_test_utils import run_provision_job
 
 
@@ -49,7 +51,7 @@ def workspace_job(db, tmp_path, monkeypatch):
             )
         )
     db.commit()
-    monkeypatch.setattr(provision, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    monkeypatch.setattr(provision, "SessionLocal", sessionmaker(bind=db.get_bind(), autoflush=False))
     job = provision.create_job(
         db,
         job_type=ProvisionJobType.CREATE_WORKSPACE,
@@ -117,6 +119,57 @@ def test_workspace_published_only_after_all_clones_succeed(db, workspace_job, mo
         assert row["state"] == "READY"
         assert row["base_commit_sha"] == _git(Path(row["base_dir"]), "rev-parse", "HEAD")
         assert (Path(row["base_dir"]) / "code.txt").read_text() == "selected"
+
+
+@pytest.mark.parametrize("batch_fails", [False, True])
+def test_hosted_workspace_progress_waits_for_repository_batch(db, workspace_job, monkeypatch, batch_fails):
+    user, job = workspace_job
+    profile = {"node_id": "test-host", "strategy": "xfs_reflink", "data_root": "/workspace-data", "path_style": "posix"}
+    job.context_json = {**job.context_json, "project_path": "/workspace-data/workspaces/two-repos"}
+    db.commit()
+    monkeypatch.setattr(workspace_host, "current_profile", lambda: profile)
+
+    def prepare_batch(action, **kwargs):
+        assert action == "workspace.prepare_batch"
+        assert len(kwargs["repositories"]) == 2
+        with provision.SessionLocal() as read_db:
+            snapshot = provision.get_job(read_db, job.id)
+            assert snapshot.status == ProvisionJobStatus.RUNNING
+            assert snapshot.stage == "MATERIALIZE_REPOS"
+            assert snapshot.progress == 40
+            assert snapshot.execution.completion_json is None
+            workspace = read_db.get(Workspace, snapshot.workspace_id)
+            assert len(workspace.repositories) == 2
+            assert all(
+                row.base_dir is None and row.state == WorkspaceRepositoryState.PENDING for row in workspace.repositories
+            )
+        if batch_fails:
+            raise git.GitWorktreeError("Repository fixture is unavailable")
+        return [
+            {"relative": row["relative"], "sha": str(index) * 40} for index, row in enumerate(kwargs["repositories"], 1)
+        ]
+
+    monkeypatch.setattr(workspace_host, "call", prepare_batch)
+    asyncio.run(run_provision_job(provision, job.id))
+    db.refresh(job)
+    history = db.query(JobEvent).filter_by(job_id=job.id).order_by(JobEvent.version).all()
+    snapshots = [entry.payload_json for entry in history]
+    progress = [snapshot["progress"] for snapshot in snapshots]
+    assert progress == sorted(progress)
+    assert all(value < 100 for value in progress[:-1])
+    if batch_fails:
+        assert job.status == ProvisionJobStatus.FAILED
+        assert job.stage == "FAILED"
+        assert job.progress == 40
+        assert "Repository fixture is unavailable" in job.error_message
+        assert not any(snapshot["stage"] == "RESULT_COMMITTED" for snapshot in snapshots)
+        assert workspace_service.list_user_workspaces(db, user) == []
+    else:
+        assert job.status == ProvisionJobStatus.SUCCESS
+        assert job.progress == 100
+        assert any(snapshot["stage"] == "RESULT_COMMITTED" and snapshot["progress"] == 95 for snapshot in snapshots)
+        assert [workspace.id for workspace in workspace_service.list_user_workspaces(db, user)] == [job.workspace_id]
+        assert all(repository["state"] == "READY" for repository in job.result_json["repositories"])
 
 
 def test_old_false_success_is_hidden_by_repository_state(db, workspace_job):

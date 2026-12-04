@@ -849,11 +849,11 @@ async def run_create_workspace_job(job_id: str) -> None:
             mark_progress(
                 job_id,
                 stage="WAITING_EXECUTION_QUEUE",
-                progress=1,
+                progress=5,
                 message="Waiting for provision execution slot",
             )
             async with queue_provision_jobs(queue_tag="create_workspace"):
-                mark_running(job_id, stage="VALIDATING_INPUT", progress=5, message="Validating workspace request")
+                mark_running(job_id, stage="VALIDATING_INPUT", progress=10, message="Validating workspace request")
                 if use_repo_lock or use_multi_repo:
                     mark_progress(job_id, stage="WAITING_REPO_LOCK", progress=15, message="Waiting for repository lock")
                     try:
@@ -875,7 +875,7 @@ async def run_create_workspace_job(job_id: str) -> None:
                                     job_id,
                                     stage="MATERIALIZE_REPOS",
                                     progress=40,
-                                    message="Materializing workspace repositories",
+                                    message="Preparing workspace repositories",
                                 )
                                 repo_result = await run_provision_io(
                                     _materialize_workspace_repos_sync,

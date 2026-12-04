@@ -16,6 +16,7 @@ import {
 } from '@/composables/queue/queueJobOperations'
 import {
   queueJobDescription,
+  queueJobMessage,
   queueJobTypeLabel,
   queueOpenActionLabel,
   queueScopeLabel,
@@ -374,7 +375,7 @@ watch(
                 </div>
                 <span>{{ Math.max(0, Math.min(100, Number(item.progress || 0))) }}%</span>
               </div>
-              <div class="queue-cell-secondary">{{ item.error_message || item.message || '-' }}</div>
+              <div class="queue-cell-secondary">{{ queueJobMessage(item) || '-' }}</div>
             </td>
             <td>
               <div class="queue-cell-main">

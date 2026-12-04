@@ -14,6 +14,7 @@ import {
 } from '@/composables/queue/queueJobOperations'
 import {
   queueJobDescription,
+  queueJobMessage,
   queueJobTypeLabel,
   queueOpenActionLabel,
   queueScopeLabel,
@@ -42,6 +43,8 @@ let disposed = false
 
 const source = computed(() => String(route.params.source || '').trim() as QueueSource)
 const jobId = computed(() => String(route.params.jobId || '').trim())
+const progress = computed(() => Math.max(0, Math.min(100, Number(job.value?.progress || 0))))
+const jobMessage = computed(() => job.value ? queueJobMessage(job.value) : '')
 
 const isSupportedSource = computed(() => ['provision', 'bootstrap', 'skill_analysis', 'agent'].includes(source.value))
 
@@ -154,13 +157,12 @@ const isActionLoading = (action: 'stop' | 'retry' | 'open') => {
 }
 
 onMounted(async () => {
-  await workspaceStore.fetchWorkspaces()
-  if (disposed) return
   if (!isSupportedSource.value) {
     errorMessage.value = t('queue_ops.invalid_source')
     loading.value = false
     return
   }
+  void workspaceStore.fetchWorkspaces().catch(() => {})
   await loadJob()
   startPolling()
 })
@@ -249,14 +251,14 @@ watch(
             </div>
 
             <div class="hero-progress">
-              <div class="progress-bar-wrap">
-                <div class="progress-fill" :style="{ width: `${Math.max(0, Math.min(100, Number(job.progress || 0)))}%` }"></div>
+              <div class="progress-bar-wrap" role="progressbar" :aria-label="t('workspaces.queue.columns.progress')" :aria-valuenow="progress">
+                <div class="progress-fill" :style="{ width: `${progress}%` }"></div>
               </div>
-              <div class="progress-text">{{ Math.max(0, Math.min(100, Number(job.progress || 0))) }}%</div>
+              <div class="progress-text">{{ progress }}%</div>
             </div>
 
-            <div v-if="job.error_message || job.message" class="hero-message" :class="{ 'is-error': !!job.error_message }">
-              <p>{{ job.error_message || job.message }}</p>
+            <div v-if="jobMessage" class="hero-message" :class="{ 'is-error': !!job.error_message }">
+              <p>{{ jobMessage }}</p>
             </div>
           </section>
 

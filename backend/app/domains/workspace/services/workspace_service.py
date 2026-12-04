@@ -507,9 +507,8 @@ def _create_custom_repository_workspace(
         slug = mgmt_repository_service.build_repo_slug(repo_row.name)
         candidate = _slugify_unique(slug, seen_slugs)
         base_dir = os.path.join(normalized_project_path or "", candidate)
-        db.add(
+        workspace.repositories.append(
             SddWorkspaceRepository(
-                workspace_id=workspace.id,
                 repository_id=repo_row.id,
                 repo_url=repo_row.git_url,
                 repo_name=repo_row.name,
@@ -576,9 +575,8 @@ def _create_project_workspace(
             sequence += 1
         seen_slugs.add(candidate)
         base_dir = os.path.join(normalized_project_path or "", candidate)
-        db.add(
+        workspace.repositories.append(
             SddWorkspaceRepository(
-                workspace_id=workspace.id,
                 repository_id=item["repository_id"],
                 repo_url=item["git_url"],
                 repo_name=item["repository_name"],
@@ -728,7 +726,8 @@ def create_workspace(
         job.workspace_id = workspace.id
         job.execution.workspace_id = workspace.id
         db.flush()
-        if not workspace.repositories:
+        # Project and multi-repository workspaces prepare their directory in the next phase.
+        if not project_id and not repositories:
             from app.domains.workflow.services.provision_job_service import complete_workspace_in_txn
 
             complete_workspace_in_txn(db, job.id, workspace)

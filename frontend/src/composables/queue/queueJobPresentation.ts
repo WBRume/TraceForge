@@ -51,6 +51,7 @@ const STAGE_KEY_MAP: Record<string, string> = {
   VALIDATING_INPUT: 'workspaces.queue.stage.validating_input',
   WAITING_REPO_LOCK: 'workspaces.queue.stage.waiting_repo_lock',
   CLONING_REPOSITORY: 'workspaces.queue.stage.cloning_repository',
+  MATERIALIZE_REPOS: 'workspaces.queue.stage.materialize_repos',
   CREATING_WORKSPACE: 'workspaces.queue.stage.creating_workspace',
   PREPARING_TASK: 'workspaces.queue.stage.preparing_task',
   WAITING_TASK_QUEUE: 'workspaces.queue.stage.waiting_task_queue',
@@ -70,6 +71,8 @@ const STAGE_KEY_MAP: Record<string, string> = {
 }
 
 const normalizeCode = (value: unknown): string => String(value || '').trim().toUpperCase()
+const isWorkspaceCreation = (item: QueueJobItem): boolean =>
+  item.source === 'provision' && normalizeCode(item.job_type) === 'CREATE_WORKSPACE'
 
 export const queueSourceLabel = (source: string, t: TranslateFn): string => {
   if (source === 'provision') return t('workspaces.queue.source_provision')
@@ -112,12 +115,25 @@ export const queueStageLabel = (item: QueueJobItem, t: TranslateFn): string => {
     return t('workspaces.queue.stage.api_mock')
   }
   const stageCode = normalizeCode(item.stage || item.status)
+  if (isWorkspaceCreation(item)) {
+    if (item.status === 'SUCCESS') return t('workspaces.queue.stage.workspace_created')
+    if (item.status === 'FAILED') return t('workspaces.queue.stage.workspace_create_failed')
+    if (stageCode === 'RESULT_COMMITTED') return t('workspaces.queue.stage.finalizing_workspace')
+  }
   const key = STAGE_KEY_MAP[stageCode]
   if (key) return t(key)
 
   const rawStage = String(item.stage || '').trim()
   if (rawStage) return rawStage.replace(/[_-]+/g, ' ')
   return t('workspaces.queue.stage.unknown')
+}
+
+export const queueJobMessage = (item: QueueJobItem): string => {
+  if (item.error_message) return item.error_message
+  if (isWorkspaceCreation(item) && (item.status === 'SUCCESS' || normalizeCode(item.stage) === 'RESULT_COMMITTED')) {
+    return ''
+  }
+  return item.message || ''
 }
 
 export const shortQueueId = (value: string, size = 8): string => {
