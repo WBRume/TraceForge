@@ -4953,7 +4953,6 @@
     "features": {
       "speech": "Speech input",
       "search": "Global search",
-      "diagnosis": "Diagnostic procedure execution",
       "oauth": "Third-party login",
       "agent": "Agent engine"
     },
@@ -4963,7 +4962,6 @@
       "retrieval": "Retrieval service",
       "remote_search": "Remote search engine",
       "vectors": "Vector model",
-      "execution": "Execution policy",
       "github": "GitHub authentication",
       "callbacks": "Callbacks and authorization",
       "engine": "Default engine",
@@ -5006,9 +5004,6 @@
       "semantic": "Semantic / vector search",
       "lexical": "Remote keyword search",
       "github": "GitHub",
-      "ADVISORY_GUARD": "Prompt constraints (default)",
-      "WORKTREE_BROKER": "Working directory isolation",
-      "CONTAINER_SANDBOX": "Container environment isolation",
       "claude-code": "Claude Code",
       "opencode": "OpenCode Server",
       "dsh": "DSH Web Host",

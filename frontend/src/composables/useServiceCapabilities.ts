@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { featureConfigApi, type Capability, type FeatureConfig, type FeatureId } from '@/services/featureConfigApi'
 import { formatApiError } from '@/utils/error'
 
-export const serviceFeatures: FeatureId[] = ['speech', 'search', 'diagnosis', 'oauth', 'agent']
+export const serviceFeatures: FeatureId[] = ['speech', 'search', 'oauth', 'agent']
 
 // 模块级单例缓存：跨路由导航共享探测状态，避免重复缓慢探测
 const sharedConfigs = shallowRef<FeatureConfig[]>([])
@@ -18,13 +18,13 @@ let globalTimer: number | undefined
 export function useServiceCapabilities() {
   const { t } = useI18n()
 
-  const readyCount = computed(() => sharedCapabilities.value.filter(item => item.status === 'READY').length)
   const services = computed(() => serviceFeatures.map(feature => ({
     feature,
     title: t('feature_config.features.' + feature),
     config: sharedConfigs.value.find(item => item.feature === feature),
     capability: sharedCapabilities.value.find(item => item.feature === feature),
   })))
+  const readyCount = computed(() => services.value.filter(item => item.capability?.status === 'READY').length)
 
   const refresh = async (reloadConfigs = false, force = false): Promise<void> => {
     // 缓存有效性检查：已有探测结果且在 60 秒有效期内，非强制请求直接复用内存数据

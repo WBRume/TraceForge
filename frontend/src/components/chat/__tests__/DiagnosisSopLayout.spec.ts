@@ -9,7 +9,7 @@ const guide = (): GuideSession => ({ task_id: 'task', version: 3, session_genera
   hypotheses: [{ id: 'H1', claim: '锁顺序相反', prediction: '互相等待', falsifier: '单向等待', evidence: [{ reference: 'log:14', observation: '事务互锁' }], state: 'PROPOSED', verdict: 'SUPPORTED', verdict_reason: '日志与预测一致' }],
   reports: { HYPOTHESIZE: { phase: 'HYPOTHESIZE', findings: '两个事务互锁', evidence: [{ reference: 'log:14', observation: '事务互锁' }], code: 'assert deadlock()', language: 'python', outcome: 'NOT_RUN', ready_for_review: true, job_id: 'job' } },
 })
-const props = () => ({ enabled: true, guide: guide(), run: null, busy: false, running: false, error: '', tail: '', canContinue: false })
+const props = () => ({ enabled: true, guide: guide(), busy: false, running: false, error: '' })
 it('links navigation, real evidence and human approval while preserving chat input', async () => {
   const wrapper = mount(DiagnosisSopLayout, { props: props(), slots: { default: '<textarea aria-label="发送消息" />' } })
   expect(wrapper.find('.sop-conversation textarea').exists()).toBe(true)

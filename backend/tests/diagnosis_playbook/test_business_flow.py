@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies import get_current_user, get_db
 from app.domains.case_center.models.case import SddCase
-from app.domains.diagnosis_playbook import analysis_guide, router, service
+from app.domains.diagnosis_playbook import analysis_guide, router
 from app.domains.diagnosis_playbook.contracts import PlaybookError
 from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, PlaybookSpec
 from app.domains.task.models.task import SddTask
@@ -119,14 +119,6 @@ def test_missing_or_cross_workspace_selection_cannot_create_task(db):
             diagnosis_playbook_spec_id="missing",
         )
     assert db.query(SddTask).count() == before
-
-
-def test_analysis_guide_never_enters_physical_runner(db):
-    user, _, task, case = seed_case(db)
-    task.task_type = "DIAGNOSIS"
-    promoted = analysis_guide.promote_case(db, case)
-    with pytest.raises(PlaybookError, match="ANALYSIS_GUIDE_USE_TASK_CREATION"):
-        service.attach(db, task, promoted["spec"]["id"], {}, "key", user.id, "no-fixture")
 
 
 def test_recommendations_rank_matches_and_only_include_current_workspace(db):

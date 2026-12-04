@@ -300,75 +300,9 @@ async def probe_oauth(values, app, draft):
     )
 
 
-async def probe_diagnosis(values, app, draft):
-    level = values["enforcement"]
-    if not values["worker_enabled"]:
-        return result("diagnosis", "DISABLED", level, "诊断工作进程已停用")
-    runtime = getattr(app.state, "feature_runtime", None)
-    online = bool(
-        runtime
-        and runtime.playbook_task
-        and not runtime.playbook_task.done()
-        and runtime.playbook_worker
-        and time.monotonic() - runtime.playbook_worker.last_poll_at < 15
-    )
-    if level != "ADVISORY_GUARD":
-        from app.agents.runtime_control import BackendRuntimeControl
-        from app.domains.diagnosis_playbook.models import PlaybookRun
-
-        agent_values = {field.key: getattr(feature_settings, field.env) for field in CATALOG["agent"][1]}
-        backend = make_agent(agent_values)
-        control = BackendRuntimeControl(backend)
-
-        def environments(db):
-            rows = db.query(PlaybookRun).order_by(PlaybookRun.updated_at.desc()).limit(100).all()
-            return [row.data_json.get("environment", {}) for row in rows if row.data_json]
-
-        try:
-            candidates = await run_db_txn(environments)
-            candidate = next(
-                (
-                    env
-                    for env in candidates
-                    if env
-                    and env.get("backend_isolation_verified") is True
-                    and env.get("backend_host_identity") == control.host_identity
-                    and env.get("enforcement") == level
-                ),
-                None,
-            )
-            verified = bool(candidate)
-            if candidate:
-                await control.negotiate(candidate, configured_enforcement=level)
-        finally:
-            await backend.close()
-        return result(
-            "diagnosis",
-            "READY" if verified and (online or draft) else "DEGRADED",
-            level,
-            "已找到匹配的隔离执行环境，每次执行前仍需重新核验" if verified else "尚无满足所选执行约束方式的已验证环境",
-            "请接入并验证匹配当前 Agent 的隔离执行环境；条件不满足将拒绝执行，不会自动降为提示词约束",
-            worker_online=online,
-            sandbox_verified=verified,
-            per_run_verification_required=True,
-        )
-    return result(
-        "diagnosis",
-        "READY" if online or draft else "DEGRADED",
-        level,
-        "提示词约束可用；Agent 仍可使用原有工具，不强制阻止文件修改或命令执行"
-        if online or draft
-        else "诊断工作进程尚未在线",
-        "日常日志排查、代码分析可使用提示词约束；需要限制操作范围时，先配置工作目录隔离或容器环境隔离所需的执行环境",
-        worker_online=online,
-        sandbox_enforced=False,
-    )
-
-
 PROBES = {
     "speech": probe_speech,
     "search": probe_search,
-    "diagnosis": probe_diagnosis,
     "oauth": probe_oauth,
     "agent": probe_agent,
 }

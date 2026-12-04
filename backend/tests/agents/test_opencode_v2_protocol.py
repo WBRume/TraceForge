@@ -370,43 +370,21 @@ def test_native_v2_delta_keeps_whitespace():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tier", ["READONLY", "WORKSPACE_WRITE"])
-async def test_v2_dedicated_mcp_policy_denies_native_tools_before_prompt(tier):
+async def test_v2_dispatches_diagnosis_to_agent_with_its_own_tools():
     calls = []
 
     def handler(request):
         calls.append(request)
-        if request.url.path == "/api/mcp":
-            return httpx.Response(
-                200, json={"data": [{"name": "diagnosis_playbook", "status": {"status": "connected"}}]}
-            )
-        if request.url.path.endswith("/prompt"):
-            return httpx.Response(200, json={"data": {"id": "msg_user"}})
-        return httpx.Response(204)
+        return httpx.Response(200, json={"data": {"id": "msg_user"}})
 
     adapter = OpenCodeAdapter("http://agent")
     adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
         await adapter._send_prompt(
             "ses_test",
-            AgentRunRequest(
-                project_path="/work",
-                provider_options={
-                    "dedicated_backend_host": True,
-                    "execution_policy": {
-                        "tier": tier,
-                        "mcp_config": {"url": "http://mcp", "headers": {"Authorization": "Bearer test"}},
-                    },
-                },
-            ),
+            AgentRunRequest(project_path="/work", prompt="Run the reproduction and report the evidence"),
         )
-        assert [call.method for call in calls] == ["PUT", "GET", "PATCH", "POST"]
-        assert json.loads(calls[0].content)["config"]["codemode"] is False
-        rules = json.loads(calls[2].content)["permissions"]
-        assert rules[0] == {"action": "*", "resource": "*", "effect": "deny"}
-        assert any(rule["action"] == "diagnosis_playbook_propose_patch" for rule in rules) is (
-            tier == "WORKSPACE_WRITE"
-        )
-        assert all(rule["action"].startswith("diagnosis_playbook_") for rule in rules[1:])
+        assert [(call.method, call.url.path) for call in calls] == [("POST", "/api/session/ses_test/prompt")]
+        assert json.loads(calls[0].content)["text"] == "Run the reproduction and report the evidence"
     finally:
         await adapter.close()

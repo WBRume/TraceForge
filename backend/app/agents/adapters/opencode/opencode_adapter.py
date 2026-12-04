@@ -70,11 +70,6 @@ class OpenCodeAdapter(AgentBackend):
             ) as scoped:
                 yield scoped
 
-    def get_runtime_control(self):
-        from app.agents.runtime_control import runtime_control_for
-
-        return runtime_control_for(self)
-
     name = "opencode"
     capabilities = AgentCapabilities(
         supports_resume=True,
@@ -322,11 +317,6 @@ class OpenCodeAdapter(AgentBackend):
                 "[只读会话约束] 只能分析、读取和总结；禁止创建、修改、删除文件，"
                 "禁止执行会改变项目或外部系统状态的命令。\n\n" + prompt_text
             )
-        policy = request.provider_options.get("execution_policy")
-        if (policy is not None and policy.get("enforcement") != "ADVISORY_GUARD") and request.provider_options.get(
-            "dedicated_backend_host"
-        ) is not True:
-            raise AgentError("SOP_DEDICATED_BACKEND_HOST_REQUIRED")
         if request.model:
             response = await client.post(
                 self._session_url(session_id, "/model"), json={"model": self._model_ref(request.model)}
@@ -335,42 +325,6 @@ class OpenCodeAdapter(AgentBackend):
         if normalized_mode == "plan":
             response = await client.post(self._session_url(session_id, "/agent"), json={"agent": "plan"})
             self._check_response(response, "switch agent")
-        if policy is not None and policy.get("enforcement") != "ADVISORY_GUARD":
-            from app.agents.tool_transports.protocol import MCP_VERSION
-
-            # Runtime MCP credentials remain restricted to a dedicated host.
-            location = {"location[directory]": request.project_path} if request.project_path else {}
-            configured = await client.put(
-                f"{self.server_url}/api/experimental/mcp/diagnosis_playbook",
-                params=location,
-                json={
-                    "config": {
-                        "type": "remote",
-                        "url": policy["mcp_config"]["url"],
-                        "headers": policy["mcp_config"]["headers"],
-                        "oauth": False,
-                        "codemode": False,
-                        "protocol": MCP_VERSION,
-                    },
-                },
-            )
-            self._check_response(configured, "configure MCP")
-            listed = await client.get(f"{self.server_url}/api/mcp", params=location)
-            self._check_response(listed, "MCP status")
-            if not any(
-                item.get("name") == "diagnosis_playbook" and item.get("status", {}).get("status") == "connected"
-                for item in listed.json().get("data", [])
-            ):
-                raise AgentError("SOP_MCP_NOT_CONNECTED")
-            allowed = ["read_source", "propose_hypotheses", "propose_experiment"]
-            if policy["tier"] == "WORKSPACE_WRITE":
-                allowed.append("propose_patch")
-            permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
-            permissions.extend(
-                {"action": f"diagnosis_playbook_{tool}", "resource": "*", "effect": "allow"} for tool in allowed
-            )
-            configured = await client.patch(self._session_url(session_id), json={"permissions": permissions})
-            self._check_response(configured, "session permissions")
         if request.provider_options.get("domain_mcp"):
             permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
             permissions.extend(

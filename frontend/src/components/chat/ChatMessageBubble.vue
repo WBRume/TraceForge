@@ -206,7 +206,6 @@ function openDiagnosisCase(caseId: string) {
       <!-- 问题定位结果：AI 会话反填的结构化卡片（对话内展示，替代独立面板） -->
       <DiagnosisResultCard
         :payload="diagnosisPayload"
-        :playbook-provenance="msg.metadata?.playbook_provenance"
         :status="diagnosisStatus"
         :extracted-from-ai="diagnosisExtractedFromAi"
         :case-link="String(vm.diagnosisCaseLink || '')"

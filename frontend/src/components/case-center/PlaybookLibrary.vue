@@ -5,11 +5,8 @@ import { useI18n } from 'vue-i18n'
 import {
   Search,
   Plus,
-  CheckCircle2,
   AlertCircle,
   ShieldCheck,
-  Clock,
-  Activity,
   X,
   Loader2,
   Sparkles,
@@ -25,18 +22,11 @@ import DeleteActionButton from '@/components/DeleteActionButton.vue'
 import LibraryPagination from './LibraryPagination.vue'
 
 const ERROR_MESSAGES: Record<string, string> = {
-  SHELL_OR_BUNDLE_INVALID: '规程必须声明 execution.bundle（可信执行包地址）且 execution.shell 必须为 false',
+  AGENT_DIAGNOSIS_REQUIRED: '请导入 execution.mode 为 ANALYSIS_GUIDE 的 Agent 排查指引。',
   INVALID_YAML: 'YAML 语法格式错误，请检查缩进与标记',
   INVALID_SPEC: '规程文档内容为空或非有效映射结构',
   INVALID_SPEC_VERSION: '规程版本不匹配（必须为 troubleshooting/v1 / TroubleshootingPlaybook）',
-  ALL_GATES_REQUIRED: '规程必须声明 completion.requireAllStageGates: true',
   INVALID_STAGES: '阶段 stages 必须定义 1~32 个有效阶段',
-  INVALID_DAG: '阶段流转 DAG 存在环路或未以 completed 终结',
-  UNREACHABLE_STAGE: '存在不可达的规程阶段',
-  PATCH_WITHOUT_REPRODUCTION: '补丁阶段（PATCH）必须在复现阶段（REPRODUCE）成功后才能进入',
-  INVALID_VERIFICATION: '阶段验证配置不完整（必须包含 command, expectExitCodes, artifacts, passWhen）',
-  INVALID_PERMISSION_TIER: '阶段权限级别不合法（PATCH 必须为 WORKSPACE_WRITE，其余阶段必须为 READONLY）',
-  INVALID_COMMAND: '命令配置不完整（必须包含 argv, cwd, timeoutSeconds, effect）',
   CONCURRENT_WRITE: '存在并发写入冲突，请重试',
 }
 
@@ -238,14 +228,6 @@ const loadDemoYaml = () => {
             <h3 class="card-title"><button class="pl-title-link" @click="goToDetail(item)">{{ item.title }}</button></h3>
             <span class="version-badge">v{{ item.version }}</span>
           </div>
-          <span
-            class="status-pill"
-            :class="item.validation_state === 'VERIFIED_ON_ENVIRONMENT' ? 'verified' : 'unverified'"
-          >
-            <ShieldCheck v-if="item.validation_state === 'VERIFIED_ON_ENVIRONMENT'" :size="13" />
-            <AlertCircle v-else :size="13" />
-            <span>{{ item.validation_state === 'VERIFIED_ON_ENVIRONMENT' ? '已验证' : '待演练' }}</span>
-          </span>
         </div>
 
         <!-- 规程描述与元信息 -->
@@ -274,22 +256,6 @@ const loadDemoYaml = () => {
               >
                 {{ key }} = {{ val }}
               </span>
-            </div>
-          </div>
-
-          <!-- 实测统计看板 -->
-          <div v-if="item.statistics && item.statistics.run_count > 0" class="stats-box">
-            <div class="stat-item">
-              <Activity :size="13" class="stat-icon" />
-              <span>排查 <strong>{{ item.statistics.run_count }}</strong> 次</span>
-            </div>
-            <div class="stat-item">
-              <CheckCircle2 :size="13" class="stat-icon text-emerald" />
-              <span>通过 <strong>{{ item.statistics.verified_runs }}</strong> 次</span>
-            </div>
-            <div v-if="item.statistics.average_verified_duration_seconds !== null" class="stat-item">
-              <Clock :size="13" class="stat-icon" />
-              <span>均耗 <strong>{{ Math.round(item.statistics.average_verified_duration_seconds) }}s</strong></span>
             </div>
           </div>
 
@@ -335,7 +301,7 @@ const loadDemoYaml = () => {
         <div class="modal-header">
           <div>
             <h3>导入故障诊断规程</h3>
-            <p class="modal-sub">支持标准的 TroubleshootingPlaybook (v1) YAML 规范</p>
+            <p class="modal-sub">导入供 Agent 使用的 ANALYSIS_GUIDE 规程</p>
           </div>
           <button class="modal-close" @click="showImportModal = false"><X :size="18" /></button>
         </div>
@@ -344,7 +310,7 @@ const loadDemoYaml = () => {
           <div class="import-toolbar">
             <span class="text-muted">粘贴您的规程定义：</span>
             <button type="button" class="btn-text-action" @click="loadDemoYaml">
-              <Sparkles :size="13" /> 填入 MySQL 死锁官方示例
+              <Sparkles :size="13" /> 填入 Agent 排查示例
             </button>
           </div>
           <textarea
@@ -584,29 +550,6 @@ const loadDemoYaml = () => {
   border-radius: 6px;
 }
 
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 9999px;
-  flex-shrink: 0;
-}
-
-.status-pill.verified {
-  background: #ecfdf5;
-  color: #059669;
-  border: 1px solid #a7f3d0;
-}
-
-.status-pill.unverified {
-  background: #f8fafc;
-  color: #64748b;
-  border: 1px solid #e2e8f0;
-}
-
 .card-body {
   display: flex;
   flex-direction: column;
@@ -657,28 +600,6 @@ const loadDemoYaml = () => {
   border: 1px solid #bae6fd;
   padding: 2px 6px;
   border-radius: 4px;
-}
-
-.stats-box {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: #f8fafc;
-  border-radius: 8px;
-  padding: 8px 12px;
-  margin-top: 4px;
-}
-
-.stat-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.78rem;
-  color: #64748b;
-}
-
-.stat-icon {
-  color: #94a3b8;
 }
 
 .text-emerald {

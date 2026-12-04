@@ -53,7 +53,7 @@ Tolfane 把需求、代码仓库、Agent 会话、文档和执行记录放到一
 2. **逐步排查**：Agent 分析证据、提出假说和验证办法。绑定规程后可逐阶段确认，也可开启自动推进；证据不足或执行失败时暂停。
 3. **保留经验**：把现象、证据、根因和解决办法整理为案例，再从案例提炼诊断规程。提炼任务在后台运行，生成草案后由人确认，供后续任务复用。
 
-普通日志分析无需搭建实验环境；要做真实复现与回归验证，再配置专用环境。[诊断规程说明](backend/app/domains/diagnosis_playbook/README.md)
+Agent 在其执行环境中使用已有工具进行分析、复现与回归验证，平台派发任务、记录审批和归档证据。[诊断规程说明](backend/app/domains/diagnosis_playbook/README.md)
 
 ## 任务之外的常用能力
 
@@ -100,7 +100,6 @@ Tolfane 把需求、代码仓库、Agent 会话、文档和执行记录放到一
 | [Docker 部署](deploy/docker/README.md) | 启动整套服务、配置容器连接和持久化目录 |
 | [全局搜索部署](deploy/search/README.md) | 配置 PostgreSQL 全文与向量检索、Elasticsearch、回填和恢复 |
 | [诊断规程](backend/app/domains/diagnosis_playbook/README.md) | 案例复用、分阶段排查、真实实验和执行边界 |
-| [DSH 诊断守卫插件](integrations/dsh-playbook/README.md) | 为专用诊断 Host 配置工具执行限制 |
 | [OpenCode 真实恢复验收](backend/tests/live_opencode/README.md) | 验证断流、进程重启和后端恢复；会调用真实服务 |
 | [数据库迁移](backend/alembic/README.md) | 更新数据库结构或新增 Alembic 迁移 |
 

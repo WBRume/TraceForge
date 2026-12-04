@@ -47,16 +47,7 @@ class Settings(BaseSettings):
     LOCAL_RESOURCES_ENCRYPTION_KEY: str = ""
     LOCAL_RESOURCES_ALLOWED_NETWORKS: str = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128"
 
-    DIAGNOSIS_PLAYBOOK_WORKER_ENABLED: bool = False
-    DIAGNOSIS_PLAYBOOK_ENFORCEMENT_LEVEL: Literal["ADVISORY_GUARD", "WORKTREE_BROKER", "CONTAINER_SANDBOX"] = (
-        "ADVISORY_GUARD"
-    )
-    DIAGNOSIS_PLAYBOOK_EVIDENCE_ROOT: str = str(_BACKEND_ROOT / "tmp" / "playbook_evidence")
     DIAGNOSIS_PLAYBOOK_PROMOTION_ROOT: str = str(_BACKEND_ROOT / "data" / "playbook-promotion")
-    DIAGNOSIS_PLAYBOOK_TOOL_URL: str = "http://127.0.0.1:8000/api/playbook-tools"
-    # Trusted deployment modules only; never populated from an API/spec input.
-    DIAGNOSIS_PLAYBOOK_BUNDLE_FACTORIES: list[str] = Field(default_factory=list)
-    DIAGNOSIS_PLAYBOOK_MYSQL_ENVIRONMENTS_FILE: str = ""
 
     # PostgreSQL provides lexical search and optional semantic retrieval.
     SEARCH_ENABLED: bool = True

@@ -9,7 +9,7 @@ from app.domains.asset.models.asset import AssetType, SddAsset, SddAssetVersion
 from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 from app.domains.auth.routers.auth import router as auth_router
 from app.domains.case_center.models.case import SddCase
-from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
+from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, PlaybookSpec, TaskPlaybookBinding
 from app.domains.task.models.task import SddTask, TaskStatus, TaskType
 from app.domains.workspace_asset.models.workspace_asset import (
     SddRequirement,
@@ -493,10 +493,13 @@ def test_quarter_task_branch_filters_and_cursors_resume_after_an_empty_window(db
     assert client.get("branches", headers=owner, params={**params, "slice": "M9"}).status_code == 422
 
 
-def test_canvas_projects_real_document_and_diagnosis_provenance(db):
+def test_canvas_projects_real_document_and_agent_diagnosis_provenance(db):
     client = _canvas_client(db)
     owner = {"x-actor": "owner"}
     member = {"x-actor": "member"}
+    legacy_task = db.get(SddTask, "task")
+    legacy_task.task_type = TaskType.DIAGNOSIS.value
+    legacy_task.task_meta_json = {"playbook_run_id": "retired-run"}
     db.add_all(
         [
             SddRequirement(id="parent", workspace_id="workspace", title="Parent"),
@@ -506,6 +509,7 @@ def test_canvas_projects_real_document_and_diagnosis_provenance(db):
                 creator_id="owner",
                 name="Investigate",
                 task_type=TaskType.DIAGNOSIS.value,
+                task_meta_json={"diagnosis_playbook_guide": {"spec_id": "procedure"}},
             ),
             PlaybookSpec(
                 id="procedure",
@@ -549,6 +553,23 @@ def test_canvas_projects_real_document_and_diagnosis_provenance(db):
     db.flush()
     for case_id in ("case-one", "case-two"):
         db.add(CasePlaybookLink(case_id=case_id, spec_id="procedure", revision_json={"kind": "CASE_PROMOTION"}))
+    db.add(
+        PlaybookRun(
+            id="retired-run",
+            workspace_id="workspace",
+            task_id=legacy_task.id,
+            spec_id="procedure",
+            creator_id="owner",
+            idempotency_key="old-run",
+            request_digest="historical",
+            phase="PROBE",
+            state="VERIFYING",
+            active_step="probe",
+            data_json={},
+        )
+    )
+    db.flush()
+    db.add(TaskPlaybookBinding(task_id=legacy_task.id, active_run_id="retired-run"))
     db.commit()
     asset_url = "http://testserver/workspaces/workspace/workspace-assets"
     documents_url = f"{asset_url}/requirements/leaf/documents"
@@ -578,6 +599,7 @@ def test_canvas_projects_real_document_and_diagnosis_provenance(db):
         ("requirement", "parent"),
         ("requirement", "leaf"),
         ("task", "diagnosis"),
+        ("task", legacy_task.id),
         ("case", "case-one"),
     ):
         page = client.get("window", params={"kind": kind, "id": identifier, "visible": visible}, headers=owner).json()
@@ -593,6 +615,7 @@ def test_canvas_projects_real_document_and_diagnosis_provenance(db):
         ("case-one", "diagnosis", "CASE_TASK"),
         ("case-one", "procedure", "CASE_PROMOTION"),
         ("case-two", "procedure", "CASE_PROMOTION"),
+        ("diagnosis", "procedure", "TASK_PLAYBOOK"),
         ("leaf", "parent", "SUB_REQUIREMENT"),
         ("leaf", "parent", "PREREQUISITE"),
     }

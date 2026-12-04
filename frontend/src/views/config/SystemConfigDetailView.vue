@@ -133,7 +133,6 @@ const targetIcon = computed(() => {
   switch (currentTarget.value) {
     case 'speech': return MicrophoneIcon
     case 'search': return MagnifyingGlassIcon
-    case 'diagnosis': return ShieldCheckIcon
     case 'oauth': return KeyIcon
     case 'agent': return CpuChipIcon
     case 'mgmt': return AdjustmentsHorizontalIcon

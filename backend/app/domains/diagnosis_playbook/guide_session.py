@@ -210,6 +210,7 @@ def prompt(task):
         + "\n本次 SOP 状态：\n"
         + json.dumps({k: v for k, v in state.items() if k != "guide"}, ensure_ascii=False)
         + "\n只处理当前 active_phase，不自动跳阶段。按已确认的假说进行后续复现与修复。"
+        "诊断、复现与回归验证均由本次 Agent 会话使用其工具执行。"
         "回复末尾输出一个 ```diagnosis-sop JSON 代码块，符合以下结构：\n"
         + json.dumps(schema, ensure_ascii=False)
         + "\nevidence 必须引用本次实际读到的文件、日志或执行输出；不得把历史案例作为本次验证证据。"

@@ -33,11 +33,8 @@ def page_specs(db, workspace_ids, *, page, page_size, keyword="", tags="", sympt
         .limit(page_size)
         .all()
     )
-    stats = {}
-    for ws_id in {row.workspace_id for row in rows}:
-        stats.update(service.spec_statistics(db, ws_id))
     return {
-        "items": [{**service.serialize_spec(row), "statistics": stats.get(row.id)} for row in rows],
+        "items": [service.serialize_spec(row) for row in rows],
         "page": page,
         "page_size": page_size,
         "total": total,

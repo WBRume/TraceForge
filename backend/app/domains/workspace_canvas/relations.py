@@ -5,7 +5,7 @@ from sqlalchemy import or_, true
 from sqlalchemy.orm import Session
 
 from app.domains.case_center.models.case import SddCase
-from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, TaskPlaybookBinding
+from app.domains.diagnosis_playbook.models import CasePlaybookLink
 from app.domains.task.models.task import SddTask, TaskType
 from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
 from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
@@ -88,21 +88,6 @@ def _diagnosis_relations(
                 SddTask.id.in_(diagnosis_tasks),
                 guide_id.in_(playbooks),
                 touches(("task", SddTask.id), ("playbook", guide_id)),
-            )
-            .limit(limit)
-        ):
-            connect("task", task_id, "playbook", spec_id, "TASK_PLAYBOOK")
-
-        run = PlaybookRun
-        binding = TaskPlaybookBinding
-        for task_id, spec_id in (
-            db.query(run.task_id, run.spec_id)
-            .join(binding, (binding.active_run_id == run.id) & (binding.task_id == run.task_id))
-            .filter(
-                run.workspace_id == workspace_id,
-                run.task_id.in_(diagnosis_tasks),
-                run.spec_id.in_(playbooks),
-                touches(("task", run.task_id), ("playbook", run.spec_id)),
             )
             .limit(limit)
         ):

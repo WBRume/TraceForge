@@ -789,12 +789,6 @@ class AgentBackend(ABC):
         """Return selectable models and the provider's configured default."""
         raise AgentError(f"{self.name} backend does not expose a model catalogue")
 
-    def get_runtime_control(self):
-        """Optional SOP control plane; old adapters retain their exact contract."""
-        from app.agents.runtime_control import UnsupportedRuntimeControl
-
-        return UnsupportedRuntimeControl()
-
     @abstractmethod
     async def run(
         self,

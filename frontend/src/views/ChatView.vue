@@ -29,7 +29,6 @@ import SpecSidebar from '@/components/chat/sections/spec/SpecSidebar.vue'
 import { useChatViewModel } from '@/composables/chat/useChatViewModel'
 import { useAutoHideHeader } from '@/composables/chat/useAutoHideHeader'
 import { useShareFlows } from '@/composables/chat/share/useShareFlows'
-import { useDiagnosisPlaybook } from '@/composables/chat/diagnosis/useDiagnosisPlaybook'
 import DiagnosisSopLayout from '@/components/chat/diagnosis-playbook/DiagnosisSopLayout.vue'
 import { useGuideSession } from '@/composables/chat/diagnosis/useGuideSession'
 import { consumeCollaborationIntent } from '@/components/task-create/lib/localCollaborationIntent'
@@ -74,19 +73,13 @@ function recallHeaderOnHover(event: PointerEvent) {
   }
   if (event.clientY >= bounds.top && event.clientY < bounds.bottom) revealHeader()
 }
-const playbook = proxyRefs(useDiagnosisPlaybook({
-  workspaceId: () => String(rawVm.route.params.wsId || ''),
-  taskId: () => String(rawVm.currentTask.value?.id || ''),
-  enabled: () => rawVm.currentTask.value?.task_type === 'DIAGNOSIS' && Boolean(rawVm.currentTask.value?.task_meta_json?.playbook_run_id),
-  eligible: () => rawVm.currentTask.value?.task_type === 'DIAGNOSIS',
-}))
+const sopEnabled = computed(() => Boolean(rawVm.currentTask.value?.task_meta_json?.diagnosis_playbook_guide))
 const guideSession = proxyRefs(useGuideSession({
   workspaceId: () => String(rawVm.route.params.wsId || ''), taskId: () => String(rawVm.currentTask.value?.id || ''),
-  enabled: () => Boolean(rawVm.currentTask.value?.task_meta_json?.diagnosis_playbook_guide),
+  enabled: () => sopEnabled.value,
   sessionGeneration: () => Number(rawVm.currentTask.value?.session_generation || 0),
 }))
-rawVm.registerPlaybookEvent((type, payload) => { playbook.onEvent(type, payload); guideSession.onEvent(type, payload) })
-const sopEnabled = computed(() => Boolean(vm.currentTask?.task_meta_json?.diagnosis_playbook_guide || vm.currentTask?.task_meta_json?.playbook_run_id))
+rawVm.registerPlaybookEvent(guideSession.onEvent)
 // SOP 三栏较挤，任务列表默认收起；用户选择持久化，跨任务与会话保持
 const SOP_TASKLIST_KEY = 'sdd_sop_tasklist_expanded'
 const showSopTasks = ref(localStorage.getItem(SOP_TASKLIST_KEY) === '1')
@@ -111,10 +104,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown)
   window.removeEventListener('resize', clearRecallBounds)
 })
-const retryDiagnosis = () => {
-  guideSession.reload()
-  playbook.reload()
-}
 const investigate = (text: string) => {
   if (vm.isChatLocked || vm.engineRunning) return
   if (vm.chatInput?.trim()) { vm.chatInput += '\n\n' + text; return }
@@ -295,11 +284,10 @@ watch(
       <SpecBootstrapTip :vm="vm" />
 
       <template v-if="vm.chatWorkbenchMode === 'platform'">
-      <DiagnosisSopLayout :enabled="sopEnabled" :guide="guideSession.state" :run="playbook.run as any"
-        :busy="guideSession.busy || playbook.busy || vm.isChatLocked" :running="!vm.suggestionOnly && vm.engineRunning" :error="guideSession.error || playbook.error"
-        :tail="playbook.tail" :can-continue="playbook.canContinue" :agent-text="playbook.agentText"
-        @guide-command="guideSession.command" @command="playbook.command" @investigate="investigate"
-        @retry="retryDiagnosis">
+      <DiagnosisSopLayout :enabled="sopEnabled" :guide="guideSession.state"
+        :busy="guideSession.busy || vm.isChatLocked" :running="!vm.suggestionOnly && vm.engineRunning" :error="guideSession.error"
+        @guide-command="guideSession.command" @investigate="investigate"
+        @retry="guideSession.reload">
       <!-- ─ 顶部置顶卡片区（仅专职 AI 思考面板，解耦 HITL） ─ -->
       <PinnedCardsArea
         :show-thinking="vm.showThinking"
@@ -392,7 +380,7 @@ watch(
         @add-images="vm.addChatImages" @remove-image="vm.removeChatImage"
         :models-loading="vm.agentModelsLoading" :models-error="vm.agentModelsError"
         @update:selected-model="vm.selectAgentModel" @reload-models="vm.reloadAgentModels"
-        :disabled="vm.initializingTask || vm.sendingChat || (!vm.suggestionOnly && (vm.isChatLocked || Boolean(playbook.run && !['COMPLETED', 'CANCELLED'].includes(playbook.run.state))))"
+        :disabled="vm.initializingTask || vm.sendingChat || (!vm.suggestionOnly && vm.isChatLocked)"
         :send-blocked="vm.collaboration?.blocked.value || vm.agentSessionSendBlocked"
         :submission-blocked="vm.submissionBlocked"
         :running="!vm.suggestionOnly && vm.engineRunning && vm.currentTask?.status === 'RUNNING'"

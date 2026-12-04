@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -14,7 +14,7 @@ from app.domains.workspace_canvas.events import notify_canvas_changed
 
 from . import service
 from .contracts import PlaybookError
-from .models import CasePlaybookLink, PlaybookRun, PlaybookSpec
+from .models import CasePlaybookLink, PlaybookSpec
 from .promotion import PromotionResult
 
 router = APIRouter(prefix="/workspaces/{ws_id}", tags=["Diagnosis Playbooks"])
@@ -23,24 +23,6 @@ global_router = APIRouter(prefix="/cases", tags=["Diagnosis Playbooks (Global)"]
 
 class StrictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class AttachRequest(StrictRequest):
-    spec_id: str
-    inputs: dict[str, Any] = Field(default_factory=dict)
-    environment_ref: str = Field(min_length=1, max_length=200)
-    idempotency_key: str = Field(min_length=1, max_length=120)
-    advisory_ack: bool = False
-
-
-class CommandRequest(StrictRequest):
-    action: Literal["continue", "cancel", "replace_input", "exclude", "restore", "validate", "select_case"]
-    expected_state_version: int = Field(ge=1)
-    idempotency_key: str = Field(min_length=1, max_length=120)
-    inputs: dict[str, Any] = Field(default_factory=dict)
-    hypothesis_id: str | None = None
-    case_id: str | None = None
-    reason: str = ""
 
 
 class SpecRequest(StrictRequest):
@@ -381,7 +363,9 @@ def read_spec(ws_id: str, spec_id: str, db: Session = Depends(get_db), user: Use
     from .library import detail, get_spec
 
     result = commit(db, lambda: detail(get_spec(db, ws_id, spec_id)))
-    result["can_edit"] = workspace_service.user_has_permission(db, ws_id, user.id, WorkspacePermission.CREATE_TASK)
+    result["can_edit"] = result["execution_mode"] == "ANALYSIS_GUIDE" and workspace_service.user_has_permission(
+        db, ws_id, user.id, WorkspacePermission.CREATE_TASK
+    )
     return result
 
 
@@ -506,158 +490,10 @@ def delete_global_spec(
 
 @router.post("/tasks/{task_id}/playbook-recommendations")
 def recommendations(ws_id: str, task_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from .analysis_guide import recommend
+
     task = access(db, ws_id, user, task_id)
-    text = (task.description or "") + task.name
-    rows = db.query(PlaybookSpec).filter_by(workspace_id=ws_id).all()
-    items = []
-    for row in rows:
-        item = service.serialize_spec(row)
-        matches = [symptom for symptom in item["match"].get("symptoms", []) if symptom.lower() in text.lower()]
-        item.update(reasons=matches, requires_environment_probe=True)
-        items.append(item)
-    return {
-        "items": sorted(
-            items, key=lambda x: (x["validation_state"] == "VERIFIED_ON_ENVIRONMENT", len(x["reasons"])), reverse=True
-        )
-    }
-
-
-@router.post("/tasks/{task_id}/playbook-runs")
-def attach(
-    ws_id: str,
-    task_id: str,
-    body: AttachRequest,
-    background: BackgroundTasks,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    task = access(db, ws_id, user, task_id, write=True)
-    result = commit(
-        db,
-        lambda: service.attach(
-            db, task, body.spec_id, body.inputs, body.idempotency_key, user.id, body.environment_ref, body.advisory_ack
-        ),
-    )
-    from .worker import PlaybookWorker
-
-    background.add_task(PlaybookWorker.publish, result["id"])
-    return result
-
-
-@router.get("/tasks/{task_id}/playbook-runs")
-def list_runs(ws_id: str, task_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    access(db, ws_id, user, task_id)
-    return {
-        "items": [
-            service.snapshot(r)
-            for r in db.query(PlaybookRun)
-            .filter_by(workspace_id=ws_id, task_id=task_id)
-            .order_by(PlaybookRun.created_at.desc())
-            .limit(20)
-            .all()
-        ]
-    }
-
-
-@router.get("/tasks/{task_id}/playbook-runs/{run_id}")
-def read_run(
-    ws_id: str,
-    task_id: str,
-    run_id: str,
-    response: Response,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    access(db, ws_id, user, task_id)
-    result = commit(db, lambda: service.snapshot(service.get_run(db, ws_id, task_id, run_id)))
-    response.headers["ETag"] = f'"{result["state_version"]}"'
-    return result
-
-
-@router.post("/tasks/{task_id}/playbook-runs/{run_id}/commands")
-def command(
-    ws_id: str,
-    task_id: str,
-    run_id: str,
-    body: CommandRequest,
-    background: BackgroundTasks,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    access(db, ws_id, user, task_id, write=True)
-    result = commit(
-        db, lambda: service.command(db, service.get_run(db, ws_id, task_id, run_id), body.model_dump(), user.id)
-    )
-    from .worker import PlaybookWorker
-
-    background.add_task(PlaybookWorker.publish, run_id)
-    return result
-
-
-@router.get("/tasks/{task_id}/playbook-runs/{run_id}/events")
-def events(
-    ws_id: str,
-    task_id: str,
-    run_id: str,
-    after_seq: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    access(db, ws_id, user, task_id)
-
-    def read():
-        run = service.get_run(db, ws_id, task_id, run_id)
-        return {
-            "events": [
-                {k: v for k, v in e.items() if k != "delivered"}
-                for e in run.data_json["events"]
-                if e["event_seq"] > after_seq
-            ],
-            "snapshot": service.snapshot(run),
-            "event_seq": run.event_seq,
-        }
-
-    return commit(db, read)
-
-
-@router.get("/tasks/{task_id}/playbook-runs/{run_id}/evidence/{execution_id}")
-def evidence(
-    ws_id: str,
-    task_id: str,
-    run_id: str,
-    execution_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    access(db, ws_id, user, task_id)
-
-    def read():
-        run = service.get_run(db, ws_id, task_id, run_id)
-        receipt = next((r for r in run.data_json["evidence"] if r["execution_id"] == execution_id), None)
-        if receipt is None:
-            raise PlaybookError("EVIDENCE_NOT_FOUND", status=404)
-        return receipt
-
-    return commit(db, read)
-
-
-@router.get("/cases/{case_id}/technical-revisions")
-def revisions(ws_id: str, case_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    access(db, ws_id, user)
-    from app.domains.case_center.models.case import SddCase
-
-    case = db.query(SddCase).filter_by(id=case_id, workspace_id=ws_id).first()
-    if case is None:
-        raise HTTPException(404, "Case not found")
-    return {
-        "items": [
-            {**r.revision_json, "linked_spec_id": r.spec_id}
-            for r in db.query(CasePlaybookLink)
-            .filter_by(case_id=case_id)
-            .order_by(CasePlaybookLink.created_at.desc())
-            .all()
-        ]
-    }
+    return {"items": recommend(db, ws_id, (task.description or "") + " " + task.name)}
 
 
 @router.post("/cases/{case_id}/playbook-extractions")
@@ -671,6 +507,7 @@ def extract_case(
     access(db, ws_id, user, write=True)
     from app.domains.case_center.models.case import SddCase
 
+    from .analysis_guide import case_guide_document, source_snapshot
     from .contracts import digest
 
     def extract():
@@ -696,18 +533,19 @@ def extract_case(
                 if candidate.get("source_digest") != source_digest:
                     raise PlaybookError("IDEMPOTENCY_PAYLOAD_CONFLICT", status=409)
                 return candidate
-            if candidate.get("source_digest") == source_digest:
+            if candidate.get("source_digest") == source_digest and (
+                candidate.get("spec_candidate", {}).get("execution", {}).get("mode") == "ANALYSIS_GUIDE"
+            ):
                 return candidate
-        from .extraction import draft_from_case
-
-        spec_candidate, unresolved = draft_from_case(db, case, source_digest)
+        version = "draft-" + source_digest.split(":")[1][:12]
+        spec_candidate = case_guide_document(case, source_snapshot(case), source_digest, version)
         candidate = {
             "case_id": case_id,
             "source_digest": source_digest,
             "source": source,
             "idempotency_key": body.idempotency_key,
             "validation_state": "UNVERIFIED",
-            "unresolved_inputs": unresolved,
+            "unresolved_inputs": [],
             "spec_candidate": spec_candidate,
             "hypothesis_candidate": {"claim": case.root_cause, "falsifiers": [], "predictions": []},
             "spec_id": None,
@@ -755,38 +593,3 @@ def save_extracted_spec(
     result = commit(db, save)
     background.add_task(notify_canvas_changed, ws_id)
     return result
-
-
-@router.get("/tasks/{task_id}/playbook-runs/{run_id}/evidence/{execution_id}/artifacts/{name:path}")
-def artifact(
-    ws_id: str,
-    task_id: str,
-    run_id: str,
-    execution_id: str,
-    name: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    access(db, ws_id, user, task_id)
-    from pathlib import Path
-
-    from fastapi.responses import FileResponse
-
-    from app.config import settings
-    from app.runtime.evidence_runner.supervisor import EvidenceRunner
-
-    from .contracts import ExecutionEnvelope
-
-    def read():
-        run = service.get_run(db, ws_id, task_id, run_id)
-        attempt = next((a for a in run.data_json["attempts"] if a["envelope"]["execution_id"] == execution_id), None)
-        if attempt is None or not any(r["execution_id"] == execution_id for r in run.data_json["evidence"]):
-            raise PlaybookError("EVIDENCE_NOT_FOUND", status=404)
-        runner = EvidenceRunner(Path(settings.DIAGNOSIS_PLAYBOOK_EVIDENCE_ROOT))
-        receipt = runner.inspect(ExecutionEnvelope(**attempt["envelope"]))
-        if receipt is None or name not in {a["name"] for a in receipt["artifacts"]}:
-            raise PlaybookError("ARTIFACT_NOT_FOUND", status=404)
-        return runner.directory(execution_id) / name
-
-    path = commit(db, read)
-    return FileResponse(path, filename=path.name, media_type="application/octet-stream")

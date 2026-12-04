@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
 from typing import Any
 
 
@@ -25,22 +24,3 @@ class PlaybookError(ValueError):
             "recoverable": status == 409,
             "current_state_version": version,
         }
-
-
-@dataclass(frozen=True)
-class ExecutionEnvelope:
-    execution_id: str
-    run_id: str
-    run_epoch: int
-    step_id: str
-    step_attempt_id: str
-    branch_id: str
-    contract_digest: str
-    environment_digest: str
-    source_snapshot_digest: str
-    policy_epoch: int
-    bundle_digest: str
-    argv: tuple[str, ...]
-    cwd: str
-    timeout_seconds: int
-    enforcement: str

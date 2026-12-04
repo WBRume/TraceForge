@@ -123,7 +123,7 @@ export function createTaskWsEventRouter(deps: {
     if (generation != null && Number(generation) < deps.task.getCurrentSessionGeneration()
       && ['status', 'result', 'ask_question', 'request_approval', 'confirmation', 'task_interrupted', 'task_resumed', 'chat_job_update', 'chat_job_done', 'chat_job_failed', 'chat_message_stream'].includes(type)) return
 
-    if (typeof type === 'string' && (type.startsWith('playbook.') || type.startsWith('runner.'))) {
+    if (typeof type === 'string' && type.startsWith('playbook.')) {
       deps.playbookEvent?.(type, payload)
       return
     }

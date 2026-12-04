@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset
 from app.domains.case_center.models.case import SddCase
-from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, TaskPlaybookBinding
+from app.domains.diagnosis_playbook.models import CasePlaybookLink
 from app.domains.task.models.task import SddTask, TaskType
 from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
 from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
@@ -115,14 +115,6 @@ class Nearby:
             "playbook",
             guide,
             self.db.query(SddTask).filter(SddTask.id == tid, SddTask.workspace_id == self.workspace_id),
-        )
-        run = PlaybookRun
-        self.add(
-            "playbook",
-            run.spec_id,
-            self.db.query(run)
-            .join(TaskPlaybookBinding, TaskPlaybookBinding.active_run_id == run.id)
-            .filter(run.task_id == tid, run.workspace_id == self.workspace_id),
         )
 
     def document(self, did: str, native: bool):

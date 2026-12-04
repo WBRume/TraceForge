@@ -1,14 +1,15 @@
 import { mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { expect, it, vi } from 'vitest'
 import ChatView from '../ChatView.vue'
 
 const undoMessage = vi.fn()
+const currentTask = ref<{ id: string; task_meta_json?: Record<string, unknown> }>({ id: 'task' })
 
 vi.mock('@/composables/chat/useChatViewModel', () => ({
   useChatViewModel: () => ({
     route: { params: { wsId: 'workspace', taskId: 'task' } },
-    currentTask: ref({ id: 'task' }),
+    currentTask,
     activePreInput: ref(null),
     activeHitlCards: [],
     taskListContainer: ref(null),
@@ -37,10 +38,6 @@ vi.mock('@/composables/chat/share/useShareFlows', () => ({
   }),
 }))
 
-vi.mock('@/composables/chat/diagnosis/useDiagnosisPlaybook', () => ({
-  useDiagnosisPlaybook: () => ({ run: null, busy: false, error: '', tail: '', canContinue: false }),
-}))
-
 vi.mock('@/composables/chat/diagnosis/useGuideSession', () => ({
   useGuideSession: () => ({ state: null, busy: false, error: '' }),
 }))
@@ -48,10 +45,8 @@ vi.mock('@/composables/chat/diagnosis/useGuideSession', () => ({
 vi.mock('@/components/task-create/NewTaskModal.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/chat/sections/spec/SpecSidebar.vue', () => ({ default: { template: '<div />' } }))
 
-it('waits for confirmation before undoing a message and closes the dialog while undo runs', async () => {
-  let finishUndo!: () => void
-  undoMessage.mockImplementation(() => new Promise<void>(resolve => { finishUndo = resolve }))
-  const wrapper = mount(ChatView, {
+function mountChatView() {
+  return mount(ChatView, {
     shallow: true,
     global: {
       mocks: { $t: (key: string) => key },
@@ -69,6 +64,27 @@ it('waits for confirmation before undoing a message and closes the dialog while 
       },
     },
   })
+}
+
+it('opens the diagnosis workspace only for an Agent guide', async () => {
+  currentTask.value = { id: 'task', task_meta_json: { playbook_run_id: 'retired-run' } }
+  const wrapper = mountChatView()
+
+  try {
+    expect(wrapper.get('.chat-main').classes()).not.toContain('is-sop')
+    currentTask.value = { id: 'task', task_meta_json: { diagnosis_playbook_guide: { spec_id: 'guide' } } }
+    await nextTick()
+    expect(wrapper.get('.chat-main').classes()).toContain('is-sop')
+  } finally {
+    wrapper.unmount()
+    currentTask.value = { id: 'task' }
+  }
+})
+
+it('waits for confirmation before undoing a message and closes the dialog while undo runs', async () => {
+  let finishUndo!: () => void
+  undoMessage.mockImplementation(() => new Promise<void>(resolve => { finishUndo = resolve }))
+  const wrapper = mountChatView()
 
   try {
     const undo = wrapper.findAll('button').find(button => button.text() === '撤销')!

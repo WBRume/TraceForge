@@ -39,18 +39,11 @@ let generation = 0
 let backupDocument: any = null
 
 const ERROR_MESSAGES: Record<string, string> = {
-  SHELL_OR_BUNDLE_INVALID: '规程必须声明 execution.bundle（可信执行包地址）且 execution.shell 必须为 false',
+  AGENT_DIAGNOSIS_REQUIRED: '请保存 execution.mode 为 ANALYSIS_GUIDE 的 Agent 排查指引。',
   INVALID_YAML: 'YAML 语法格式错误，请检查缩进与标记',
   INVALID_SPEC: '规程文档内容为空或非有效映射结构',
   INVALID_SPEC_VERSION: '规程版本不匹配（必须为 troubleshooting/v1 / TroubleshootingPlaybook）',
-  ALL_GATES_REQUIRED: '规程必须声明 completion.requireAllStageGates: true',
   INVALID_STAGES: '阶段 stages 必须定义 1~32 个有效阶段',
-  INVALID_DAG: '阶段流转 DAG 存在环路或未以 completed 终结',
-  UNREACHABLE_STAGE: '存在不可达的规程阶段',
-  PATCH_WITHOUT_REPRODUCTION: '补丁阶段（PATCH）必须在复现阶段（REPRODUCE）成功后才能进入',
-  INVALID_VERIFICATION: '阶段验证配置不完整（必须包含 command, expectExitCodes, artifacts, passWhen）',
-  INVALID_PERMISSION_TIER: '阶段权限级别不合法（PATCH 必须为 WORKSPACE_WRITE，其余阶段必须为 READONLY）',
-  INVALID_COMMAND: '命令配置不完整（必须包含 argv, cwd, timeoutSeconds, effect）',
   CONCURRENT_WRITE: '存在并发写入冲突，请重试',
 }
 
@@ -207,13 +200,6 @@ const copyId = () => {
 
             <div class="pd-badges">
               <span class="badge-version">v{{ document.metadata.version }}</span>
-              <span
-                v-if="document.execution?.mode"
-                class="badge-mode"
-                :class="document.execution.mode.toLowerCase()"
-              >
-                {{ document.execution.mode === 'ANALYSIS_GUIDE' ? '排查指引' : '物理验证' }}
-              </span>
               <button
                 class="badge-id-btn"
                 :title="copied ? '已复制标识' : '点击复制规程标识'"
@@ -552,26 +538,6 @@ const copyId = () => {
   background: #f1f5f9;
   color: #475569;
   border: 1px solid #e2e8f0;
-}
-
-.badge-mode {
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-}
-
-.badge-mode.analysis_guide {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border-color: #bfdbfe;
-}
-
-.badge-mode.physical_verification {
-  background: #ecfdf5;
-  color: #047857;
-  border-color: #a7f3d0;
 }
 
 .badge-id-btn {

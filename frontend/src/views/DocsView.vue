@@ -394,7 +394,7 @@ watch(activeTab, async (newTab) => {
                 <div class="step-num">7.1</div>
                 <div class="step-content">
                   <h3>异常感知与现场立卷 (Incident Capture)</h3>
-                  <p>监控告警或 CI 测试失败触发异常捕获，自动提取报错堆栈、入参 Payload、失败用例及环境快照，在案例中心立卷归档并关联基准版本。专用排查场景还可通过 <code>dsh-playbook</code> 守卫插件限制工具执行边界。</p>
+                  <p>监控告警或 CI 测试失败触发异常捕获，自动提取报错堆栈、入参 Payload、失败用例及环境快照，在案例中心立卷归档并关联基准版本。Agent 使用其工具进行诊断、复现和验证，平台记录阶段审批和证据。</p>
                 </div>
               </div>
               <div class="step">

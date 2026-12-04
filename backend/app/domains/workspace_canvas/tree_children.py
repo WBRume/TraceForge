@@ -5,7 +5,7 @@ from sqlalchemy.orm import aliased
 
 from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset
 from app.domains.case_center.models.case import SddCase
-from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookRun, PlaybookSpec, TaskPlaybookBinding
+from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
 from app.domains.task.models.task import SddTask, TaskType
 from app.domains.workspace_asset.models.requirement_document import SddRequirementDocumentLink
 from app.domains.workspace_asset.models.workspace_asset import SddRequirement, SddTaskRequirement
@@ -95,14 +95,6 @@ def _task_queries(db, workspace_id, identifier, dates, diagnosis):
         db.query(PlaybookSpec)
         .join(owner, guide == PlaybookSpec.id)
         .filter(owner.id == identifier, owner.workspace_id == workspace_id, PlaybookSpec.workspace_id == workspace_id),
-    )
-    run = PlaybookRun
-    yield (
-        "playbook",
-        run.spec_id,
-        db.query(run)
-        .join(TaskPlaybookBinding, TaskPlaybookBinding.active_run_id == run.id)
-        .filter(run.workspace_id == workspace_id, run.task_id == identifier, TaskPlaybookBinding.task_id == identifier),
     )
 
 

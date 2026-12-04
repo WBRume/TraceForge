@@ -1,4 +1,4 @@
-"""Reusable case knowledge for ordinary task conversations, without a Runner."""
+"""Reusable case knowledge for ordinary Agent task conversations."""
 
 import json
 import re
@@ -31,13 +31,7 @@ def keywords(text):
     return set(words)
 
 
-def promote_case(db, case):
-    from .service import register_spec, serialize_spec
-
-    source = source_snapshot(case)
-    source_digest = digest(source)
-    # A distinct version namespace keeps historical physical extraction drafts intact.
-    version = "analysis-" + source_digest.split(":")[1][:20]
+def case_guide_document(case, source, source_digest, version):
     detail = source["diagnosis_detail_json"] or {}
     chain = detail.get("call_chain", []) if isinstance(detail, dict) else []
     if not isinstance(chain, list):
@@ -77,7 +71,7 @@ def promote_case(db, case):
         )
     if chain_steps:
         steps[2:2] = chain_steps
-    spec = {
+    return {
         "apiVersion": "troubleshooting/v1",
         "kind": "TroubleshootingPlaybook",
         "metadata": {
@@ -92,6 +86,15 @@ def promote_case(db, case):
         "context": context,
         "stages": steps,
     }
+
+
+def promote_case(db, case):
+    from .service import register_spec, serialize_spec
+
+    source = source_snapshot(case)
+    source_digest = digest(source)
+    version = "analysis-" + source_digest.split(":")[1][:20]
+    spec = case_guide_document(case, source, source_digest, version)
     row = register_spec(db, case.workspace_id, spec)
     link = db.query(CasePlaybookLink).filter_by(case_id=case.id, spec_id=row.id, source_run_id=None).first()
     if not link:
@@ -185,5 +188,5 @@ def prompt_suffix(task):
         + json.dumps(methodology, ensure_ascii=False)
         + "\n将规程的方法应用于当前任务，从多个角度提出可证伪的根因假说。"
         "根据当前日志、代码和观察取证，区分已知证据、推断和待验证项。"
-        "规程不是当前故障的既定答案；分析指引不会自动启动物理实验或采纳修复。"
+        "在当前 Agent 会话使用可用工具执行诊断、复现和验证，并提交本次证据供审核。"
     )

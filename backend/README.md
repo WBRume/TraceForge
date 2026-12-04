@@ -181,7 +181,7 @@ python -m benchmarks.workspace_reflink --root /path/on/xfs
 - **协同快照**：在 `.env` 设置 `COLLABORATION_SNAPSHOT_ROOT=G:/workspace-data/collaboration`，重启后端后，新建存储使用该目录；留空则使用 `TASK_SESSION_SNAPSHOT_ROOT/collaboration`。已有任务会保留原存储位置，配置修改不搬迁或删除旧数据。Git 文件内容复用 `TASK_SESSION_SNAPSHOT_ROOT` 下的会话快照，备份时需要同时保留两个目录与数据库。
 - **配置密钥**：`FEATURE_CONFIG_MASTER_KEY` 用于保存功能配置中的密钥；未单独设置时从 JWT 密钥派生。与数据库一起备份相关密钥，避免换密钥后无法解密既有配置。
 - **计划文档**：在“设置 → 工作区设置 → 计划文档目录”配置相对任务根目录的路径。未配置时不扫描；历史任务缺少初始快照时会提示，不展示全部存量文档。
-- **可选能力**：[搜索与向量检索](../deploy/search/README.md)、[语音输入](../frontend/README.md#语音输入构建时选择-api--离线--关闭)、[诊断规程与实验环境](app/domains/diagnosis_playbook/README.md)分别配置。
+- **可选能力**：[搜索与向量检索](../deploy/search/README.md)、[语音输入](../frontend/README.md#语音输入构建时选择-api--离线--关闭)、[Agent 诊断规程](app/domains/diagnosis_playbook/README.md)分别配置。
 
 ## 数据库迁移
 
@@ -193,7 +193,7 @@ python -m alembic upgrade head
 
 新增迁移和检查要求见 [Alembic 说明](alembic/README.md)。应用升级前先完成迁移，不通过重建数据库处理版本差异。
 
-业务并发测试通过 `TEST_POSTGRES_URL` 连接 PostgreSQL。设置该变量后，相关测试在连接指定的数据库内自动创建并清理独立 schema，账号需要该库的 `CREATE` 权限。Git 资源准备测试另用 `PROVISION_LIVE_TEST=1` 启用真实 PostgreSQL 和 Redis。MySQL 诊断测试使用独立的诊断连接配置。[诊断规程验证说明](app/domains/diagnosis_playbook/README.md#验证)
+业务并发测试通过 `TEST_POSTGRES_URL` 连接 PostgreSQL。设置该变量后，相关测试在连接指定的数据库内自动创建并清理独立 schema，账号需要该库的 `CREATE` 权限。Git 资源准备测试另用 `PROVISION_LIVE_TEST=1` 启用真实 PostgreSQL 和 Redis。[诊断流程验证说明](app/domains/diagnosis_playbook/README.md#验证)
 
 ## 开发检查
 

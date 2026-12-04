@@ -200,7 +200,6 @@ class SubprocessCliBridge(CliBridgeBase):
         permission_mode: str = "default",
         on_process_started: Callable[[Any], Any] | None = None,
         process_attach_timeout_seconds: float | None = None,
-        runtime_policy: dict | None = None,
         model: str | None = None,
         domain_mcp: dict | None = None,
     ) -> str:
@@ -214,8 +213,6 @@ class SubprocessCliBridge(CliBridgeBase):
 
         cli_permission_args = resolve_claude_permission_args(permission_mode)
         if domain_mcp is not None:
-            if runtime_policy is not None:
-                raise ValueError("Domain tools and playbook execution policy cannot share one invocation")
             cli_permission_args = ["--permission-mode", "default"]
             args.extend(
                 [
@@ -241,29 +238,6 @@ class SubprocessCliBridge(CliBridgeBase):
                 "--verbose",
             ]
         )
-        if runtime_policy is not None and runtime_policy.get("enforcement") != "ADVISORY_GUARD":
-            tier = runtime_policy.get("tier")
-            if tier not in {"READONLY", "WORKSPACE_WRITE"} or not runtime_policy.get("dispatch_ticket"):
-                raise ValueError("Invalid SOP execution policy")
-            expected = "read-only" if tier == "READONLY" else "default"
-            if permission_mode != expected:
-                raise ValueError("Conflicting legacy permission mode and SOP policy")
-            # All mutations are proposals materialized by the platform broker.
-            tools = ""
-            args.extend(
-                [
-                    "--tools",
-                    tools,
-                    "--strict-mcp-config",
-                    "--mcp-config",
-                    json.dumps({"mcpServers": {"diagnosis_playbook": runtime_policy["mcp_config"]}}),
-                    "--allowedTools",
-                    "mcp__diagnosis_playbook__propose_hypotheses,mcp__diagnosis_playbook__propose_experiment,mcp__diagnosis_playbook__propose_patch,mcp__diagnosis_playbook__read_source",
-                    "--setting-sources",
-                    "",
-                ]
-            )
-
         # 恢复已有会话
         if session_id:
             args.extend(["--resume", session_id])

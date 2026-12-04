@@ -222,7 +222,7 @@ const isDiffCode = computed(() => {
           <svg class="header-icon icon-indigo" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8Z"/><path d="M12 6a6 6 0 0 0-6 6c0 1.66.67 3.16 1.76 4.24"/><path d="M12 10a2 2 0 0 0-2 2c0 .55.22 1.05.59 1.41"/></svg>
           本次证据
         </span>
-        <span class="panel-badge-pill">{{ report.evidence.length }} 项物证</span>
+        <span class="panel-badge-pill">{{ report.evidence.length }} 条 Agent 证据</span>
       </h3>
 
       <div class="evidence-list-wrap">

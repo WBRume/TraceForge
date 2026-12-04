@@ -7,7 +7,6 @@ import {
   AdjustmentsHorizontalIcon,
   MicrophoneIcon,
   MagnifyingGlassIcon,
-  ShieldCheckIcon,
   KeyIcon,
   CpuChipIcon,
   ArrowPathIcon,
@@ -30,7 +29,6 @@ const getServiceIcon = (feature: (typeof serviceFeatures)[number]) => {
   switch (feature) {
     case 'speech': return MicrophoneIcon
     case 'search': return MagnifyingGlassIcon
-    case 'diagnosis': return ShieldCheckIcon
     case 'oauth': return KeyIcon
     case 'agent': return CpuChipIcon
     default: return AdjustmentsHorizontalIcon

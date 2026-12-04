@@ -10,7 +10,6 @@ from app.domains.notification.services import task_awareness_worker
 from app.domains.system_config.services import feature_runtime
 from app.domains.task.services.task_records import deletion as task_deletion
 from app.engine.session.turn_setup import build_env_overrides
-from app.runtime.evidence_runner import registry
 
 
 def test_retired_api_mock_routes_are_unmounted():
@@ -30,8 +29,6 @@ def test_retired_api_mock_is_not_advertised_to_agent():
 def services(monkeypatch):
     feature = Mock(initialize=AsyncMock(), refresh=AsyncMock(), close=AsyncMock())
     monkeypatch.setattr(feature_runtime, "FeatureRuntime", Mock(return_value=feature))
-    monkeypatch.setattr(registry, "load_configured_bundles", Mock())
-    monkeypatch.setattr(main.settings, "DIAGNOSIS_PLAYBOOK_MYSQL_ENVIRONMENTS_FILE", "")
 
     mocks = Mock()
     for module, attr in (

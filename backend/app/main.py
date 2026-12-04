@@ -42,7 +42,6 @@ from app.domains.diagnosis_playbook.router import (
 from app.domains.diagnosis_playbook.router import (
     router as diagnosis_playbook_router,
 )
-from app.domains.diagnosis_playbook.tool_server import router as playbook_tool_router
 from app.domains.local_resource.client import ResourceError
 from app.domains.local_resource.router import router as local_resource_router
 from app.domains.management.routers import (
@@ -124,7 +123,6 @@ async def lifespan(app: FastAPI):
     from app.domains.notification.services import task_awareness_worker
     from app.domains.system_config.services.feature_runtime import FeatureRuntime
     from app.domains.task.services.task_records import deletion as task_deletion
-    from app.runtime.evidence_runner.registry import load_configured_bundles
     from app.workspace_host import client as workspace_host
 
     await asyncio.to_thread(workspace_host.identity)
@@ -152,11 +150,6 @@ async def lifespan(app: FastAPI):
         app.state.feature_runtime = feature_runtime
         producers.push_async_callback(_shutdown, "feature runtime", feature_runtime.close)
         await feature_runtime.initialize()
-        load_configured_bundles(settings.DIAGNOSIS_PLAYBOOK_BUNDLE_FACTORIES)
-        if settings.DIAGNOSIS_PLAYBOOK_MYSQL_ENVIRONMENTS_FILE:
-            from app.runtime.evidence_runner.bundles.mysql_deadlock.bundle import install
-
-            install(settings.DIAGNOSIS_PLAYBOOK_MYSQL_ENVIRONMENTS_FILE)
         # Search setup and AI recovery can acquire resources before returning.
         services.push_async_callback(_shutdown, "search runtime", search_router.stop, app)
         await search_router.start(app)
@@ -227,7 +220,6 @@ app.include_router(public_session_shares.ws_router)
 app.include_router(task_closeout.router, prefix="/api")
 app.include_router(diagnosis_playbook_router, prefix="/api")
 app.include_router(diagnosis_playbook_global_router, prefix="/api")
-app.include_router(playbook_tool_router, prefix="/api")
 app.include_router(case_center_router.router, prefix="/api")
 app.include_router(case_center_router.global_router, prefix="/api")
 app.include_router(decision.router, prefix="/api")

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.domains.asset.models.asset import DOCUMENT_ASSET_TYPES, SddAsset
 from app.domains.case_center.models.case import SddCase
-from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec, TaskPlaybookBinding
+from app.domains.diagnosis_playbook.models import CasePlaybookLink, PlaybookSpec
 from app.domains.task.models.task import SddTask, TaskStatus, TaskType
 from app.domains.workspace_asset.models.requirement_document import (
     SddRequirementDocument,
@@ -121,12 +121,7 @@ def _markers(db, workspace_id, kinds, dates, kind):
         if "playbook" in kinds:
             linked.append(
                 (task.task_type == TaskType.DIAGNOSIS)
-                & or_(
-                    task.task_meta_json["diagnosis_playbook_guide"]["spec_id"].as_string().is_not(None),
-                    db.query(TaskPlaybookBinding.task_id)
-                    .filter(TaskPlaybookBinding.task_id == task.id, TaskPlaybookBinding.active_run_id.is_not(None))
-                    .exists(),
-                )
+                & task.task_meta_json["diagnosis_playbook_guide"]["spec_id"].as_string().is_not(None)
             )
         return root_if_absent(local, "requirement"), or_(*linked)
     if kind == "case":

@@ -20,7 +20,6 @@ def load_runtime(db):
     disabled = {
         "speech": {"mode": "off"},
         "search": {"enabled": False},
-        "diagnosis": {"worker_enabled": False},
         "oauth": {"enabled": False},
         "agent": {"backend": "unavailable"},
     }
@@ -40,8 +39,6 @@ class FeatureRuntime:
         self.app = app
         self.lock = asyncio.Lock()
         self.task = None
-        self.playbook_task = None
-        self.playbook_worker = None
         self.applied = {}
         self.errors = {}
         self.search_target = None
@@ -61,7 +58,6 @@ class FeatureRuntime:
             # Old ENV-only installations may not have run this additive migration.
             feature_settings.replace({})
             logger.warning("Runtime feature store unavailable; using startup environment")
-        await self._set_diagnosis(feature_settings.DIAGNOSIS_PLAYBOOK_WORKER_ENABLED)
 
     async def refresh(self):
         async with self.lock:
@@ -70,7 +66,6 @@ class FeatureRuntime:
             if "search" not in errors:
                 effective["search"] = await run_db_txn(lambda db: configs.read(db, "search")[0])
             search_changed = effective["search"] != self.applied.get("search")
-            diagnosis_changed = effective["diagnosis"] != self.applied.get("diagnosis")
             if search_changed and self.applied:
                 from .search_configuration import bind_existing_targets
 
@@ -99,23 +94,7 @@ class FeatureRuntime:
                 self.search_target = None
                 # Existing ENV-only search/index administration remains authoritative.
                 self.search_pending = effective["search"]["enabled"]
-            if diagnosis_changed:
-                await self._set_diagnosis(effective["diagnosis"]["worker_enabled"])
             self.applied = effective
-
-    async def _set_diagnosis(self, enabled):
-        if enabled and self.playbook_task is not None and not self.playbook_task.done():
-            return
-        if self.playbook_task is not None:
-            self.playbook_task.cancel()
-            await asyncio.gather(self.playbook_task, return_exceptions=True)
-            self.playbook_task = None
-            self.playbook_worker = None
-        if enabled:
-            from app.domains.diagnosis_playbook.worker import PlaybookWorker
-
-            self.playbook_worker = PlaybookWorker(feature_settings.DIAGNOSIS_PLAYBOOK_EVIDENCE_ROOT)
-            self.playbook_task = asyncio.create_task(self.playbook_worker.run(), name="diagnosis-worker")
 
     def start(self):
         self.task = asyncio.create_task(self._watch(), name="feature-config-refresh")
@@ -126,10 +105,6 @@ class FeatureRuntime:
                 await self.refresh()
                 if self.search_pending and (self.search_task is None or self.search_task.done()):
                     self.search_task = asyncio.create_task(self._maintain_search(), name="dynamic-search-index")
-                if self.applied.get("diagnosis", {}).get("worker_enabled") and (
-                    self.playbook_task is None or self.playbook_task.done()
-                ):
-                    await self._set_diagnosis(True)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -162,4 +137,3 @@ class FeatureRuntime:
         if self.search_task:
             self.search_task.cancel()
             await asyncio.gather(self.search_task, return_exceptions=True)
-        await self._set_diagnosis(False)

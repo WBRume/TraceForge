@@ -372,15 +372,13 @@ def test_oauth_and_agent_parameters_resolve_dynamic_settings(db, monkeypatch):
     assert not GitHubProvider().is_configured()
 
 
-def test_stronger_diagnosis_policy_is_enforced_at_execution_boundary(db):
-    from app.agents.errors import AgentConfigurationError
-    from app.agents.runtime_control import BackendRuntimeControl
-
-    save(db, "diagnosis", {"enforcement": "CONTAINER_SANDBOX"})
-    publish(db)
-    control = BackendRuntimeControl(SimpleNamespace(name="opencode", probe=AsyncMock(return_value="2.0")))
-    with pytest.raises(AgentConfigurationError, match="ENFORCEMENT_UNAVAILABLE"):
-        asyncio.run(control.negotiate({"enforcement": "ADVISORY_GUARD"}))
+def test_retired_diagnosis_configuration_is_ignored(feature_api, db):
+    client, _, _, _ = feature_api
+    db.add(FeatureConfig(feature="diagnosis", encrypted_values="retired-config"))
+    db.commit()
+    overrides, errors = feature_runtime.load_runtime(db)
+    assert "diagnosis" not in overrides and "diagnosis" not in errors
+    assert client.get("/api/system-configs/features/diagnosis").status_code == 404
 
 
 def test_runtime_refresh_rebuilds_search_and_respects_disable(feature_api, db, monkeypatch):

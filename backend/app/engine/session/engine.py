@@ -110,13 +110,11 @@ class TaskAgentEngine:
         on_error: Callable[[str, str], Any] | None = None,
         on_process_started: Callable[[Any, AgentAttemptContext | None], Any] | None = None,
         attempt: AgentAttemptContext | None = None,
-        execution_profile=None,
     ):
         self.task_id = task_id
         self.ws_id = ws_id
         self.user_id = user_id
-        self.execution_profile = execution_profile
-        self.scope_id = execution_profile.scope.scope_id if execution_profile is not None else "main"
+        self.scope_id = "main"
 
         # 指定 backend（任务粘性/工作区配置）；为空回退全局 .env
         self.backend_name = backend_name
@@ -446,10 +444,6 @@ class TaskAgentEngine:
         主入口：将用户 prompt 发送给 agent backend 并处理事件流
         支持首次启动和恢复会话
         """
-        if self.execution_profile is not None:
-            from app.engine.session.execution_profile import run_profiled_turn
-
-            return await run_profiled_turn(self, prompt)
         self._run_task = asyncio.current_task()
         with (
             bind_task_context(task_id=self.task_id, workspace_id=self.ws_id, user_id=self.user_id),
@@ -672,8 +666,6 @@ class TaskAgentEngine:
         返回统一停止结果（AgentStopResult）或旧 bridge 的 TerminationResult；
         远程停止结果同时写入 attempt runtime 供 runner 收敛消费。
         """
-        if self.execution_profile is not None:
-            return await self.execution_profile.cancel(self)
         with (
             bind_task_context(task_id=self.task_id, workspace_id=self.ws_id, user_id=self.user_id),
             bind_ai_context(
@@ -698,10 +690,6 @@ class TaskAgentEngine:
 
     async def stop(self):
         """停止引擎"""
-        if self.execution_profile is not None:
-            result = await self.execution_profile.cancel(self)
-            unregister_engine(self.task_id, self.scope_id)
-            return result
         with (
             bind_task_context(task_id=self.task_id, workspace_id=self.ws_id, user_id=self.user_id),
             bind_ai_context(
@@ -727,7 +715,6 @@ class TaskAgentEngine:
                     raise RuntimeError("Agent run did not exit after cancellation") from exc
             unregister_engine(self.task_id, self.scope_id)
             logger.info(f"TaskAgentEngine stopped: {self.task_id}")
-        return None
 
     # ─────────────── 事件入口 ───────────────
 
