@@ -52,7 +52,7 @@ async def report_heartbeat(kind):
 
         async with asyncio.timeout(1):
             redis = await get_redis_client()
-            await redis.set("traceforge:feature:search-worker:" + kind, heartbeat_binding(), ex=30)
+            await redis.set("features:search-worker:" + kind, heartbeat_binding(), ex=30)
     except Exception:
         pass
 

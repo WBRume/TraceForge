@@ -78,7 +78,7 @@ function makeWorkspaces(count: number) {
     id: `ws-${index + 1}`,
     name: `工作区-${index + 1}`,
     project: { name: index === 0 ? '核心平台' : `项目-${index + 1}` },
-    repositories: index === 0 ? [{ repo_name: 'traceforge-web' }, { repo_name: 'traceforge-api' }] : [],
+    repositories: index === 0 ? [{ repo_name: 'workspace-web' }, { repo_name: 'workspace-api' }] : [],
   }))
 }
 

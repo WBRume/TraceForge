@@ -11,7 +11,7 @@ export function registerSpeechIpc() {
   service = new OfflineSpeechService({
     available: typeof __OFFLINE_SPEECH__ !== 'undefined' && __OFFLINE_SPEECH__,
     temp: app.getPath('temp'),
-    bundledAssets: process.env.TRACEFORGE_SPEECH_ASSETS || join(speechResourcesPath(), 'offline-speech'),
+    bundledAssets: process.env.SPEECH_ASSETS_DIR || join(speechResourcesPath(), 'offline-speech'),
   })
   const speech = service
   ipcMain.handle('sdd:speech:status', () => speech.status())

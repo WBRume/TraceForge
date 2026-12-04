@@ -66,7 +66,7 @@ describe('serialized WebSocket consumer', () => {
   })
 
   it('resyncs from a stored cursor and consumes deferred events without reconnecting', async () => {
-    window.sessionStorage.setItem('traceforge.ws.cursors', JSON.stringify({
+    window.sessionStorage.setItem('ws.cursors', JSON.stringify({
       'task:resync': {
         epoch: 'epoch-resync',
         lastAppliedSequence: 10,
@@ -109,7 +109,7 @@ describe('serialized WebSocket consumer', () => {
   })
 
   it('continues rendering AI replies after a same-epoch cursor-ahead recovery', async () => {
-    window.sessionStorage.setItem('traceforge.ws.cursors', JSON.stringify({
+    window.sessionStorage.setItem('ws.cursors', JSON.stringify({
       'task:ahead': { epoch: 'server', lastAppliedSequence: 500, recentEventIds: ['old'] },
     }))
     const replies: string[] = [], failures: unknown[] = []

@@ -1,4 +1,4 @@
-"""Real Git + job orchestration; opt into PostgreSQL and Redis with TF_LIVE_PROVISION=1."""
+"""Real Git + job orchestration; opt into PostgreSQL and Redis with PROVISION_LIVE_TEST=1."""
 
 import asyncio
 import json
@@ -38,7 +38,7 @@ def command(directory, *args):
 
 @pytest.fixture(scope="module")
 def provision_engine(tmp_path_factory):
-    if os.getenv("TF_LIVE_PROVISION") == "1":
+    if os.getenv("PROVISION_LIVE_TEST") == "1":
         with temporary_postgres_schema() as engine:
             Base.metadata.create_all(engine)
             yield engine
@@ -59,7 +59,7 @@ def scenario(provision_engine, tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "SessionLocal", factory)
     monkeypatch.setattr(settings, "TASK_SESSION_SNAPSHOT_ROOT", str(tmp_path / "snapshots"))
     monkeypatch.setattr(settings, "PROVISION_QUEUE_MAX_CONCURRENT", 2)
-    if os.getenv("TF_LIVE_PROVISION") == "1":
+    if os.getenv("PROVISION_LIVE_TEST") == "1":
         from dotenv import dotenv_values
 
         config = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
@@ -73,7 +73,7 @@ def scenario(provision_engine, tmp_path, monkeypatch):
         # along with the provider rather than reuse a lock bound by contention.
         monkeypatch.setattr(locks, "_PROVIDER_LOCK", asyncio.Lock())
     source, base = tmp_path / "source", tmp_path / "base"
-    upstream = os.getenv("TF_PROVISION_SOURCE")
+    upstream = os.getenv("PROVISION_TEST_SOURCE")
     if upstream:
         command(tmp_path, "clone", "--no-hardlinks", upstream, str(source))
         command(source, "checkout", "-B", "main", "HEAD")
@@ -83,7 +83,7 @@ def scenario(provision_engine, tmp_path, monkeypatch):
     command(source, "config", "user.name", "Provision test")
     command(source, "config", "user.email", "test@example.com")
     command(source, "config", "core.autocrlf", "false")
-    count = int(os.getenv("TF_PROVISION_FILES", "200"))
+    count = int(os.getenv("PROVISION_TEST_FILES", "200"))
     if not upstream:
         for index in range(count):
             (source / f"file-{index}.txt").write_text(f"{index}:" + "content\n" * 128, encoding="utf-8")
@@ -130,7 +130,7 @@ def scenario(provision_engine, tmp_path, monkeypatch):
         return asyncio.run(execute())
 
     yield factory, workspace, source, base, create, run
-    if os.getenv("TF_LIVE_PROVISION") == "1":
+    if os.getenv("PROVISION_LIVE_TEST") == "1":
         import redis
 
         prefix = settings.DISTRIBUTED_LOCK_KEY_PREFIX
@@ -204,7 +204,7 @@ def test_fixed_commits_checkout_and_snapshots_overlap(scenario, monkeypatch, tmp
     assert marker.read_text() == "user edit"
     report = {
         "database": provision_engine_name(factory),
-        "files": int(os.getenv("TF_PROVISION_FILES", "200")),
+        "files": int(os.getenv("PROVISION_TEST_FILES", "200")),
         "events": events,
     }
     (tmp_path / "concurrency.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -341,11 +341,11 @@ def test_coroutine_cancellation_drains_checkout_before_removing_worktree(scenari
         assert jobs.get_job(db, job.id).stage == "CANCELLED"
 
 
-@pytest.mark.skipif(os.getenv("TF_PROVISION_BENCHMARK") != "1", reason="opt-in real creation timing")
+@pytest.mark.skipif(os.getenv("PROVISION_TEST_BENCHMARK") != "1", reason="opt-in real creation timing")
 def test_creation_batch_timing(scenario):
     factory, workspace, source, base, create, run = scenario
     measurements = {
-        "source": os.getenv("TF_PROVISION_SOURCE", "generated"),
+        "source": os.getenv("PROVISION_TEST_SOURCE", "generated"),
         "commit": command(source, "rev-parse", "HEAD"),
         "tracked_files": len(command(source, "ls-files", "-z").split("\0")) - 1,
     }

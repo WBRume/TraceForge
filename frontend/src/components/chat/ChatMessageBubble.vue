@@ -76,7 +76,7 @@ const relatedMessages = computed(() => (
 const displayContent = computed(() => {
   const content = String(props.msg?.content || '')
   return msgRole.value === 'assistant' && props.vm.currentTask?.task_meta_json?.diagnosis_playbook_guide
-    ? content.replace(/```traceforge-sop[\s\S]*?(?:```|$)/g, '').trim() : content
+    ? content.replace(/```diagnosis-sop[\s\S]*?(?:```|$)/g, '').trim() : content
 })
 
 function handleOpenPopover() {

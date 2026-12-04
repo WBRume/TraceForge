@@ -48,8 +48,8 @@ def create_adaptation(source: Path, destination: Path, target: str) -> None:
         "fetch",
         "--no-tags",
         str(source),
-        "+refs/traceforge/task:refs/traceforge/task",
-        "+refs/traceforge/base:refs/traceforge/base",
+        "+refs/workspace/task:refs/workspace/task",
+        "+refs/workspace/base:refs/workspace/base",
     )
     git.git(destination, "checkout", "--detach", target)
 

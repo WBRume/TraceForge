@@ -20,7 +20,7 @@ const SAFE_NAME = /[\\/:*?"<>|]+/g
 const downloadFilters = (suggestedName: string) => {
   const ext = extname(suggestedName || '').toLowerCase()
   const diagramFormats: Record<string, string> = {
-    '.tfdiagram': 'TraceForge 绘图',
+    '.diagram': 'Tolfane 绘图',
     '.svg': 'SVG 矢量图',
     '.png': 'PNG 图片',
   }

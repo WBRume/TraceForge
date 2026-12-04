@@ -11,7 +11,7 @@ describe('native webhook transport', () => {
     let received: any
     const server = createServer((request, response) => {
       let content = ''; request.on('data', part => { content += part }); request.on('end', () => {
-        received = { body: JSON.parse(content), id: request.headers['x-traceforge-event-id'] }
+        received = { body: JSON.parse(content), id: request.headers['x-webhook-event-id'] }
         response.writeHead(204); response.end()
       })
     })

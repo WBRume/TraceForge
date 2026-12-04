@@ -26,14 +26,14 @@ logger = logging.getLogger(__name__)
 _MIB = 1024**2
 _PACK = re.compile(r"(?:pack|loose|cold)-[a-f0-9]{40,64}\.pack")
 _PRIVATE = (
-    "refs/traceforge/hibernated/",
-    "refs/traceforge/initialize/",
-    "refs/traceforge/fetch/",
-    "refs/traceforge/maintenance/",
-    "refs/traceforge/templates/",
+    "refs/workspace/hibernated/",
+    "refs/workspace/initialize/",
+    "refs/workspace/fetch/",
+    "refs/workspace/maintenance/",
+    "refs/workspace/templates/",
 )
-_PIN = "refs/traceforge/maintenance/"
-_TEMPLATE = "refs/traceforge/templates/"
+_PIN = "refs/workspace/maintenance/"
+_TEMPLATE = "refs/workspace/templates/"
 _FRESH_REFERENCES_SECONDS = 7200
 
 
@@ -293,7 +293,7 @@ def _pending_refs(host, base, source, installed):
         ):
             continue
         digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()
-        archive = f"refs/traceforge/retired/{base.stem}/{digest}/{oid}"
+        archive = f"refs/workspace/retired/{base.stem}/{digest}/{oid}"
         if installed.get(archive) == oid:
             continue
         # Keep both tips when the destination already uses this name or prefix.

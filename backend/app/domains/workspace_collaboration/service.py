@@ -753,9 +753,9 @@ def _validate_manifest(
                 _fail("PATH_CONFLICT", "Duplicate or case-colliding input path")
             seen.add(folded)
             total += entry["size"]
+            content.validate_path(entry["path"])
             if identity.same_file(old_files.get(entry["path"]), entry):
                 continue
-            content.validate_path(entry["path"])
             name = Path(entry["path"]).name
             if (name == ".env" or name.startswith(".env.")) and entry["path"] not in tracked:
                 _fail("PATH_EXCLUDED", "Untracked environment files cannot be included in collaboration input")

@@ -48,7 +48,7 @@ pub async fn prepare(app: &AppHandle, request: &Value) -> Result<Value, String> 
     let title = request["title"]
         .as_str()
         .filter(|title| !title.is_empty())
-        .unwrap_or("TraceForge 会话");
+        .unwrap_or("Tolfane 会话");
     let size = |key: &str| {
         request["size"][key]
             .as_f64()

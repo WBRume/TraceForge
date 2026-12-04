@@ -144,7 +144,7 @@ def build_test_request(db, user_id, body, ws_id):
         "task": {"id": None, "title": "连接测试", "url": settings.FRONTEND_BASE_URL},
         "initiator": {"id": user.id, "name": user.display_name},
         "run": None,
-        "summary": "Webhook 已收到 TraceForge 测试消息。",
+        "summary": "Webhook 已收到 Tolfane 测试消息。",
     }
     request = {"url": body.url, "body": payload, "event_id": event_id}
     return request

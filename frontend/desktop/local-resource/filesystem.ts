@@ -130,7 +130,7 @@ export function provision(root: string, taskId: string, repos: Repository[], roo
     git(info.repo_root, 'check-ref-format', '--branch', repo.branch_name)
     git(info.repo_root, 'fetch', '--no-tags', info.matched_remote, repo.branch_name)
     let sha = git(info.repo_root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')
-    const target = child(root, repo.rel_path), branch = `traceforge/task/${taskId}/${repo.repository_id}`
+    const target = child(root, repo.rel_path), branch = `workspace/task/${taskId}/${repo.repository_id}`
     if (fs.existsSync(target)) {
       if (git(target, 'branch', '--show-current') !== branch || resolved(path.resolve(target, git(target, 'rev-parse', '--git-common-dir'))) !== info.common_git_dir) fail('WORKTREE_OWNERSHIP_CONFLICT')
       sha = git(target, 'rev-parse', 'HEAD')

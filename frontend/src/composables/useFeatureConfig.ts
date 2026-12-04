@@ -70,7 +70,7 @@ export function useFeatureConfig(config: () => FeatureConfig) {
       const response = (await featureConfigApi.save(config().feature, body)).data
       // Never retain entered plaintext after a successful save.
       config().fields.filter(field => field.kind === 'secret').forEach(field => setSecretAction(field.key, 'keep'))
-      window.dispatchEvent(new Event('traceforge-features-changed'))
+      window.dispatchEvent(new Event('features:changed'))
       return response
     } finally { busy.value = '' }
   }

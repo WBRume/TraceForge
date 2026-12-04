@@ -145,7 +145,7 @@ def _snapshot_roots(host, task_id, source, worktree, entry, run):
 def _task_objects(host, task_id, state, entry, source, root, run):
     branch = "refs/heads/" + task_branch_name(task_id)
     worktree = inside(root, root / entry["relative"], equal=True)
-    initialize = "refs/traceforge/initialize/" + hashlib.sha256(os.fsencode(worktree)).hexdigest()
+    initialize = "refs/workspace/initialize/" + hashlib.sha256(os.fsencode(worktree)).hexdigest()
     saved = state["cold"][entry["relative"]]
     checkpoint = saved if isinstance(saved, str) else saved["commit"]
     ref = branch if isinstance(saved, str) else saved.get("ref")

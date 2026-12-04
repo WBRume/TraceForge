@@ -7,13 +7,13 @@ import type { DiagramFormat } from './diagramModel'
 const props = defineProps<{ saving: boolean; hasArtwork: boolean }>()
 const emit = defineEmits<{ close: []; submit: [format: DiagramFormat] }>()
 const { t } = useI18n()
-const format = shallowRef<DiagramFormat>('tfdiagram')
+const format = shallowRef<DiagramFormat>('diagram')
 const formId = useId()
-const types = ['tfdiagram', 'png', 'svg'] as const
+const types = ['diagram', 'png', 'svg'] as const
 const options = computed(() => types.map(value => ({
-  value, label: t('diagram.file.formats.' + value), disabled: value !== 'tfdiagram' && !props.hasArtwork,
+  value, label: t('diagram.file.formats.' + value), disabled: value !== 'diagram' && !props.hasArtwork,
 })))
-const canSubmit = computed(() => !props.saving && (format.value === 'tfdiagram' || props.hasArtwork))
+const canSubmit = computed(() => !props.saving && (format.value === 'diagram' || props.hasArtwork))
 
 function submit() {
   if (canSubmit.value) emit('submit', format.value)

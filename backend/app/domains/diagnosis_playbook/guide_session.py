@@ -210,7 +210,7 @@ def prompt(task):
         + "\n本次 SOP 状态：\n"
         + json.dumps({k: v for k, v in state.items() if k != "guide"}, ensure_ascii=False)
         + "\n只处理当前 active_phase，不自动跳阶段。按已确认的假说进行后续复现与修复。"
-        "回复末尾输出一个 ```traceforge-sop JSON 代码块，符合以下结构：\n"
+        "回复末尾输出一个 ```diagnosis-sop JSON 代码块，符合以下结构：\n"
         + json.dumps(schema, ensure_ascii=False)
         + "\nevidence 必须引用本次实际读到的文件、日志或执行输出；不得把历史案例作为本次验证证据。"
         "未执行实验时 outcome=NOT_RUN；只有实际观察到目标现象/回归结果才使用 OBSERVED。"
@@ -229,7 +229,7 @@ def prompt(task):
 def parse_report(text):
     if len(text) > 200000:
         raise ValueError("报告超过长度限制")
-    blocks = re.findall(r"```traceforge-sop\s*\n(.*?)```", text, re.DOTALL)
+    blocks = re.findall(r"```diagnosis-sop\s*\n(.*?)```", text, re.DOTALL)
     if len(blocks) != 1:
         raise ValueError("缺少完整的阶段报告，或出现多个阶段报告")
     return StageReport.model_validate_json(blocks[0]).model_dump()

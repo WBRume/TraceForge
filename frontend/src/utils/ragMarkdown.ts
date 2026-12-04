@@ -1,7 +1,7 @@
 /**
  * RAG 可导入 Markdown 构建工具。
  *
- * TraceForge 推荐使用统一的 Markdown 结构导入知识库 / RAG：
+ * Tolfane 推荐使用统一的 Markdown 结构导入知识库 / RAG：
  * - 文件头部携带 YAML front-matter，方便 RAG 平台按 metadata 过滤（分类、产品、版本、项目、仓库等）。
  * - 正文使用统一的二级标题，便于切块与检索。
  *

@@ -2,7 +2,7 @@ import type { RepositoryMapping } from './useLocalResources'
 import type { SddDesktopApi } from '@/types/sddDesktop'
 import { remoteUrlsMatch } from './local-agent/localAgentUtils'
 const key = (workspaceId: string, userId: string) => `local-repo-mappings:${location.origin}:${userId}:${workspaceId}`
-const changedEvent = 'traceforge:repo-mappings-changed'
+const changedEvent = 'repo-mappings:changed'
 export function readRepoPreferences(workspaceId: string, userId: string): RepositoryMapping[] {
   try { const value = JSON.parse(localStorage.getItem(key(workspaceId, userId)) || '[]'); return Array.isArray(value) ? value : [] }
   catch { return [] }

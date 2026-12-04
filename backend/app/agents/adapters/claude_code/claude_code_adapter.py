@@ -384,7 +384,7 @@ class ClaudeCodeAdapter(AgentBackend):
                 "workspace_id": str((env_overrides or {}).get("WORKSPACE_ID") or "").strip() or None,
                 "user_id": str((env_overrides or {}).get("USER_ID") or "").strip() or None,
                 "ai_job_id": str((env_overrides or {}).get("AI_JOB_ID") or "").strip() or None,
-                "run_token": str((env_overrides or {}).get("TRACEFORGE_RUN_TOKEN") or "").strip() or None,
+                "run_token": str((env_overrides or {}).get("AGENT_RUN_TOKEN") or "").strip() or None,
                 "worker_boot_id": str((env_overrides or {}).get("WORKER_BOOT_ID") or "").strip() or None,
             },
             timeout_seconds=float(settings.agent_max_runtime_seconds),

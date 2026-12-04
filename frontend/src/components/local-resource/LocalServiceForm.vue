@@ -372,7 +372,7 @@ const steps = [
     <div v-if="!desktop" class="state-banner warning" role="status">
       <Info class="w-5 h-5 flex-shrink-0" />
       <div>
-        <strong>请使用 TraceForge 客户端</strong>
+        <strong>请使用 Tolfane 客户端</strong>
         <p>本地资源服务由客户端内置管理，浏览器仅支持创建服务器资源任务。</p>
       </div>
     </div>

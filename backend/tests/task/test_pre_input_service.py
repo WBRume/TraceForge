@@ -270,17 +270,17 @@ def test_replace_span_box_selection(db_session):
     created = _create(mentioned_user_ids=["u-expert"], edit_permission="EXPERTS")
     pre_input_id = created["pre_input_id"]
 
-    # 框选 "world" 替换为 "traceforge"：与原文等长的 "trace" 保留原作者，多出的 "forge" 归专家
-    _replace_span(pre_input_id, "u-expert", True, 6, 11, "world", "traceforge")
+    # 框选 "world" 替换为 "rainforest"：与原文等长的 "rainf" 保留原作者，多出的 "orest" 归专家
+    _replace_span(pre_input_id, "u-expert", True, 6, 11, "world", "rainforest")
     pre_input = _get(db, pre_input_id)
     segments = pre_input_service._document_segments(pre_input)
-    assert pre_input_service._document_text(segments) == "hello traceforge"
+    assert pre_input_service._document_text(segments) == "hello rainforest"
     head = segments[0]
     assert head["text"] == "hello " and head["created_by"] == "u-owner" and head["updated_by"] == "u-owner"
-    trace = next(s for s in segments if s["text"] == "trace")
+    trace = next(s for s in segments if s["text"] == "rainf")
     assert trace["created_by"] == "u-owner"
     assert trace["updated_by"] == "u-expert"
-    forge = next(s for s in segments if s["text"] == "forge")
+    forge = next(s for s in segments if s["text"] == "orest")
     assert forge["created_by"] == "u-expert"
     assert forge["updated_by"] == "u-expert"
 
@@ -414,7 +414,7 @@ def test_submit_content_and_segment_metadata(db_session):
 
     created = _create(mentioned_user_ids=[], edit_permission="ALL")
     pre_input_id = created["pre_input_id"]
-    _replace_span(pre_input_id, "u-member", False, 6, 11, "world", "traceforge")
+    _replace_span(pre_input_id, "u-member", False, 6, 11, "world", "rainforest")
     result = asyncio.run(
         pre_input_service.submit_pre_input(
             pre_input_id=pre_input_id,
@@ -429,18 +429,18 @@ def test_submit_content_and_segment_metadata(db_session):
     message = db.query(ChatMessage).filter(ChatMessage.task_id == task.id).one()
     assert message.role == "user"
     # 提交给 agent / 展示的内容 = 最终文档原文（无拼接标签）
-    assert message.content == "hello traceforge"
+    assert message.content == "hello rainforest"
     metadata = message.metadata_json
     assert metadata["pre_input_id"] == pre_input_id
     segments = metadata["segments"]
     joined = "".join(s["text"] for s in segments)
-    assert joined == "hello traceforge"
-    trace = next(s for s in segments if s["text"] == "trace")
+    assert joined == "hello rainforest"
+    trace = next(s for s in segments if s["text"] == "rainf")
     assert trace["created_by"] == "u-owner"
     assert trace["created_by_name"] == "Owner"
     assert trace["updated_by"] == "u-member"
     assert trace["modified"] is True
-    forge = next(s for s in segments if s["text"] == "forge")
+    forge = next(s for s in segments if s["text"] == "orest")
     assert forge["created_by"] == "u-member"
     contributed = {p["user_id"] for p in metadata["participants"]}
     assert {"u-owner", "u-member"} <= contributed
@@ -561,18 +561,18 @@ def test_serialize_document_segments_attribution(db_session):
     _seed(db)
     created = _create(mentioned_user_ids=["u-member", "u-expert"], edit_permission="EXPERTS")
     pre_input_id = created["pre_input_id"]
-    _replace_span(pre_input_id, "u-expert", True, 6, 11, "world", "traceforge")
+    _replace_span(pre_input_id, "u-expert", True, 6, 11, "world", "rainforest")
 
     pre_input = _get(db, pre_input_id)
     payload = pre_input_service.serialize_pre_input(db, pre_input)
     segments = payload["document_segments"]
-    assert "".join(s["text"] for s in segments) == "hello traceforge"
-    trace = next(s for s in segments if s["text"] == "trace")
+    assert "".join(s["text"] for s in segments) == "hello rainforest"
+    trace = next(s for s in segments if s["text"] == "rainf")
     assert trace["created_by"] == "u-owner"
     assert trace["updated_by"] == "u-expert"
     assert trace["updated_by_name"] == "Expert"
     assert trace["modified"] is True
-    forge = next(s for s in segments if s["text"] == "forge")
+    forge = next(s for s in segments if s["text"] == "orest")
     assert forge["created_by"] == "u-expert"
     assert forge["modified"] is False
 

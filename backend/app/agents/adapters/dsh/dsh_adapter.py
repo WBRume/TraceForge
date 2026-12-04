@@ -1,6 +1,6 @@
 """DSH 会话根目录解析（Web Host server 模式共用）。
 
-TraceForge 的 dsh backend 固定使用 `dsh web` Web Host server 模式；
+Tolfane 的 dsh backend 固定使用 `dsh web` Web Host server 模式；
 headless CLI 模式已移除。此模块仅保留 Web Host fork 所需的持久化根解析。
 """
 

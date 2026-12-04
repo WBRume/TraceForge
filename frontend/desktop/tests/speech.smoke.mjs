@@ -10,15 +10,15 @@ import { once } from 'node:events'
 import { executable, hostArguments } from './host-runtime.mjs'
 
 test('compiled offline desktop host performs real inference, cancellation and shutdown cleanup', { timeout: 60000 }, async () => {
-  assert.ok(process.env.TRACEFORGE_SPEECH_TEST_WAV, 'Set TRACEFORGE_SPEECH_TEST_WAV to the official SenseVoice-Small test_wavs/zh.wav')
-  const wavBase64 = (await readFile(resolve(process.env.TRACEFORGE_SPEECH_TEST_WAV))).toString('base64')
-  const resources = resolve(process.env.TRACEFORGE_SPEECH_TEST_RESOURCE_ROOT || '.')
-  const root = await mkdtemp(join(tmpdir(), 'traceforge-speech-smoke-'))
+  assert.ok(process.env.SPEECH_TEST_WAV, 'Set SPEECH_TEST_WAV to the official SenseVoice-Small test_wavs/zh.wav')
+  const wavBase64 = (await readFile(resolve(process.env.SPEECH_TEST_WAV))).toString('base64')
+  const resources = resolve(process.env.SPEECH_TEST_RESOURCE_ROOT || '.')
+  const root = await mkdtemp(join(tmpdir(), 'speech-recorder-smoke-'))
   const audioTemp = join(root, '录音 temp')
   await mkdir(audioTemp)
   const child = spawn(executable, [...hostArguments, join(root, 'config'), root, resources], {
     windowsHide: true, stdio: 'pipe',
-    env: { ...process.env, TRACEFORGE_SPEECH_ASSETS: '', TMPDIR: audioTemp, TMP: audioTemp, TEMP: audioTemp },
+    env: { ...process.env, SPEECH_ASSETS_DIR: '', TMPDIR: audioTemp, TMP: audioTemp, TEMP: audioTemp },
   })
   const exit = once(child, 'exit')
   const pending = new Map()
@@ -45,7 +45,7 @@ test('compiled offline desktop host performs real inference, cancellation and sh
   })
   const waitForRecording = async () => {
     for (let attempt = 0; attempt < 100; attempt++) {
-      if ((await readdir(audioTemp)).some(name => name.startsWith('traceforge-speech-'))) return
+      if ((await readdir(audioTemp)).some(name => name.startsWith('speech-recorder-'))) return
       await new Promise(resolve => setTimeout(resolve, 10))
     }
     throw new Error('Host did not create a temporary recording')
@@ -74,7 +74,7 @@ test('compiled offline desktop host performs real inference, cancellation and sh
   } finally {
     if (child.exitCode === null) { child.stdin.end(); await exit }
     input.close()
-    assert.ok(root.startsWith(join(tmpdir(), 'traceforge-speech-smoke-')))
+    assert.ok(root.startsWith(join(tmpdir(), 'speech-recorder-smoke-')))
     await rm(root, { recursive: true, force: true })
   }
 })

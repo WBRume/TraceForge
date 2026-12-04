@@ -1,6 +1,6 @@
-# TraceForge 后端镜像
+# 后端镜像
 # build context 必须是仓库根目录：
-#   docker build -f deploy/docker/backend.Dockerfile -t traceforge-api .
+#   docker build -f deploy/docker/backend.Dockerfile -t workspace-api .
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \

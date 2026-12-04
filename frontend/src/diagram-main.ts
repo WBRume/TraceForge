@@ -33,7 +33,7 @@ async function diagramRuntime(): Promise<DiagramWindowApi | undefined> {
 async function mount() {
   const locale = localStorage.getItem('sdd_lang') === 'en' ? 'en' : 'zh'
   document.documentElement.lang = locale
-  document.title = 'TraceForge · ' + diagramMessages[locale].title
+  document.title = 'Tolfane · ' + diagramMessages[locale].title
   const root = document.getElementById('app')
   if (!root) return
   const native = await diagramRuntime()
@@ -55,5 +55,5 @@ async function mount() {
 void mount().catch(error => {
   console.error('The drawing board could not be started', error)
   const root = document.getElementById('app')
-  if (root) root.textContent = 'TraceForge · ' + diagramMessages.zh.shortcuts.launchError
+  if (root) root.textContent = 'Tolfane · ' + diagramMessages.zh.shortcuts.launchError
 })

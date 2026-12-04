@@ -19,17 +19,17 @@ def run(phase):
     parser.add_argument("--snapshot")
     parser.add_argument("--case")
     arguments = parser.parse_args()
-    manifest = json.loads(Path(os.environ["TF_MYSQL_MANIFEST"]).read_text(encoding="utf-8"))
+    manifest = json.loads(Path(os.environ["PLAYBOOK_MYSQL_MANIFEST"]).read_text(encoding="utf-8"))
     if manifest["phase"] != phase:
         raise ValueError("MANIFEST_PHASE_MISMATCH")
     for candidate in (arguments.manifest, arguments.input_manifest):
-        if candidate and Path(candidate).resolve() != Path(os.environ["TF_MYSQL_MANIFEST"]).resolve():
+        if candidate and Path(candidate).resolve() != Path(os.environ["PLAYBOOK_MYSQL_MANIFEST"]).resolve():
             raise ValueError("MANIFEST_BINDING_MISMATCH")
     if phase == "REPRODUCE" and (
         arguments.case != "transfer_pair" or Path(arguments.snapshot).resolve() != Path(manifest["source"]).resolve()
     ):
         raise ValueError("TARGET_BINDING_MISMATCH")
-    credentials = json.loads(os.environ.pop("TF_MYSQL_CONNECTIONS"))
+    credentials = json.loads(os.environ.pop("PLAYBOOK_MYSQL_CONNECTIONS"))
     count = manifest["parallel_clients"]
     requests = [
         {"source_id": 1 if i % 2 == 0 else 2, "target_id": 2 if i % 2 == 0 else 1, "amount": 1} for i in range(count)
@@ -38,7 +38,7 @@ def run(phase):
     started = time.time()
     report = {
         "phase": phase,
-        "manifest_digest": hashlib.sha256(Path(os.environ["TF_MYSQL_MANIFEST"]).read_bytes()).hexdigest(),
+        "manifest_digest": hashlib.sha256(Path(os.environ["PLAYBOOK_MYSQL_MANIFEST"]).read_bytes()).hexdigest(),
         "parallel_clients": count,
         "observed_error_code": manifest["observed_error_code"],
     }

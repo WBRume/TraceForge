@@ -61,7 +61,7 @@ async fn open(app: &AppHandle) -> Result<(), String> {
         return window.set_focus().map_err(|error| error.to_string());
     }
     let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("diagram.html".into()))
-        .title("TraceForge · 绘图板")
+        .title("Tolfane · 绘图板")
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 500.0)
         .center()

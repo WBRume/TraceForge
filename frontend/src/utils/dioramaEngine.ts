@@ -91,7 +91,7 @@ export interface DioramaEngineCallbacks {
 
 /**
  * 2.5D Apple-Maps-inspired architectural white-model canvas engine tailored
- * to TraceForge's crisp light-blue & pure-white surface system.
+ * to Tolfane's crisp light-blue & pure-white surface system.
  */
 export class ArchitecturalDioramaEngine {
   private readonly canvas: HTMLCanvasElement

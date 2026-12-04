@@ -95,7 +95,7 @@ TOOLS.extend(
 )
 
 
-SERVER_META = {"io.modelcontextprotocol/serverInfo": {"name": "traceforge-playbook", "version": "2"}}
+SERVER_META = {"io.modelcontextprotocol/serverInfo": {"name": "diagnosis-playbook", "version": "2"}}
 
 
 def _output_schema(name):

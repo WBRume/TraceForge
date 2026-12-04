@@ -282,7 +282,7 @@ async def _run_cli_attempt(
     if effective_run_token:
         env_overrides.update(
             {
-                "TRACEFORGE_RUN_TOKEN": effective_run_token,
+                "AGENT_RUN_TOKEN": effective_run_token,
                 "AI_JOB_ID": current_attempt.job_id if current_attempt else "",
                 "WORKER_BOOT_ID": current_attempt.worker_boot_id if current_attempt else WORKER_BOOT_ID,
             }

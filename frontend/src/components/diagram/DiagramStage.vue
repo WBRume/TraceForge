@@ -258,7 +258,7 @@ function cancel() {
 function drop(event: DragEvent) {
   const file = event.dataTransfer?.files[0]
   if (file) { emit('openFile', file); return }
-  const shape = event.dataTransfer?.getData('application/x-traceforge-shape') as Shape
+  const shape = event.dataTransfer?.getData('application/x-diagram-shape') as Shape
   if (!shapeNames.includes(shape) || isStroke(shape)) return
   const { x, y } = world(screenPoint(event))
   emit('place', shape, { x: position(x), y: position(y) })

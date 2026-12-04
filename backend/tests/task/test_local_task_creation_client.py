@@ -32,7 +32,7 @@ def creation(monkeypatch):
 @pytest.mark.parametrize("task_type", ["DEVELOPMENT", "DIAGNOSIS"])
 def test_browser_cannot_create_local_task(creation, client_type, task_type):
     client, record, job = creation
-    headers = {"X-TraceForge-Client": client_type} if client_type else {}
+    headers = {"X-Client-Platform": client_type} if client_type else {}
     response = client.post(
         "/api/workspaces/ws-1/tasks",
         headers=headers,
@@ -54,7 +54,7 @@ def test_desktop_can_create_local_task(creation, task_type):
     client, record, job = creation
     response = client.post(
         "/api/workspaces/ws-1/tasks",
-        headers={"X-TraceForge-Client": "desktop"},
+        headers={"X-Client-Platform": "desktop"},
         json={
             "name": "Test",
             "task_type": task_type,
@@ -72,7 +72,7 @@ def test_server_tasks_remain_available_on_every_client(creation, client_type):
     client, record, job = creation
     response = client.post(
         "/api/workspaces/ws-1/tasks",
-        headers={"X-TraceForge-Client": client_type} if client_type else {},
+        headers={"X-Client-Platform": client_type} if client_type else {},
         json={"name": "Test"},
     )
     assert response.status_code == 202, response.text

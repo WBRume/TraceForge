@@ -20,7 +20,7 @@ beforeEach(() => {
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }) })
 function options() {
   return { state: path.join(root, 'state'), task_id: 'task', task_repository_id: 'repo', target: path.join(root, 'task', 'repo'),
-    branch: 'traceforge/sync/task/repo', base_commit_sha: base, repo_root: resolved(repo), common_git_dir: resolved(path.join(repo, '.git')) }
+    branch: 'workspace/sync/task/repo', base_commit_sha: base, repo_root: resolved(repo), common_git_dir: resolved(path.join(repo, '.git')) }
 }
 
 test('resumes its owned branch and empty worktree after interrupted initialization', () => {
@@ -38,7 +38,7 @@ test('refuses a pre-existing user branch and preserves edits in an interrupted c
   git(repo, 'branch', input.branch)
   expect(() => prepareTaskWorktree(input)).toThrow('OWNERSHIP_CONFLICT')
   expect(git(repo, 'rev-parse', input.branch)).toBe(base)
-  const owned = { ...input, branch: 'traceforge/sync/task/owned' }
+  const owned = { ...input, branch: 'workspace/sync/task/owned' }
   expect(() => prepareTaskWorktree({ ...owned, afterWorktree: () => { throw Error('interrupted') } })).toThrow('interrupted')
   fs.writeFileSync(path.join(owned.target, 'source.txt'), 'human edit while preparing')
   expect(() => prepareTaskWorktree(owned)).toThrow('LOCAL_EDITS')

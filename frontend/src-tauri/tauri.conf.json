@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "TraceForge",
-  "mainBinaryName": "TraceForge",
+  "productName": "Tolfane",
+  "mainBinaryName": "Tolfane",
   "version": "../package.json",
   "identifier": "com.sddnative.desktop.tauri",
   "build": {
@@ -12,7 +12,7 @@
   },
   "app": {
     "windows": [{
-      "label": "main", "create": false, "title": "TraceForge", "width": 1440, "height": 960,
+      "label": "main", "create": false, "title": "Tolfane", "width": 1440, "height": 960,
       "minWidth": 1120, "minHeight": 720, "backgroundColor": "#f8fafc"
     }],
     "security": { "csp": null, "capabilities": ["desktop", "task-float", "diagram"] }
@@ -22,7 +22,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
-    "externalBin": ["binaries/traceforge-node"],
+    "externalBin": ["binaries/workspace-node"],
     "resources": { "../dist-desktop-host/": "desktop-host/" },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },

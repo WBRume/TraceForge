@@ -30,7 +30,7 @@ export async function prepareNode(target) {
   const resources = join(frontend, 'dist-desktop-host')
   await mkdir(binaries, { recursive: true })
   await mkdir(resources, { recursive: true })
-  const output = join(binaries, `traceforge-node-${target}${platform === 'win32' ? '.exe' : ''}`)
+  const output = join(binaries, `workspace-node-${target}${platform === 'win32' ? '.exe' : ''}`)
   const localLicense = join(dirname(process.execPath), 'LICENSE')
   const license = await readFile(localLicense).catch(() => undefined)
   if (process.version === `v${NODE_VERSION}` && process.platform === platform && process.arch === arch && license) {

@@ -28,11 +28,11 @@ watch(() => searchStore.isOpen, open => {
 })
 
 window.addEventListener('sdd-server-changed', onServerChanged)
-window.addEventListener('traceforge-features-changed', onServerChanged)
+window.addEventListener('features:changed', onServerChanged)
 window.addEventListener('focus', refresh)
 onScopeDispose(() => {
   window.removeEventListener('sdd-server-changed', onServerChanged)
-  window.removeEventListener('traceforge-features-changed', onServerChanged)
+  window.removeEventListener('features:changed', onServerChanged)
   window.removeEventListener('focus', refresh)
 })
 

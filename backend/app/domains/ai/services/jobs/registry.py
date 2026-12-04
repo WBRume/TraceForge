@@ -20,7 +20,7 @@ logger = get_logger(__name__, category="ai_session")
 
 WORKER_BOOT_ID = str(uuid.uuid4())
 WORKER_ID = (
-    f"{socket.gethostname()}:{getattr(settings, 'WORKER_SERVICE_NAME', 'traceforge-api')}"
+    f"{socket.gethostname()}:{getattr(settings, 'WORKER_SERVICE_NAME', 'workspace-api')}"
     f":{getattr(settings, 'WORKER_INDEX', '0')}"
 )
 

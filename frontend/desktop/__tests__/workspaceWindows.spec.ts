@@ -26,7 +26,7 @@ function testDriver() {
 
 describe('Windows workspace tab layout', () => {
   let directory: string
-  beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), 'traceforge-layout-')) })
+  beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), 'window-layout-test-')) })
   afterEach(async () => { await rm(directory, { recursive: true, force: true }) })
 
   it('restores the active route, tab title, order and native placement for both windows', async () => {

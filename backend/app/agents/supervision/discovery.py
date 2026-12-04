@@ -1,7 +1,7 @@
 """run-token / spawn-token 的 /proc 发现与逐身份终止。
 
 所有本地 CLI 及其后代在 spawn 时继承精确 token（attempt 级
-``TRACEFORGE_RUN_TOKEN`` + per-spawn ``TRACEFORGE_SPAWN_TOKEN``），同 UID
+``AGENT_RUN_TOKEN`` + per-spawn ``AGENT_SPAWN_TOKEN``），同 UID
 进程的 environ 精确 NUL 分隔匹配因此是谱系归属证据。
 
 扫描完整性语义：任何"无法检查"（权限/IO 错误）的候选 PID 都会把整个
@@ -270,7 +270,7 @@ def scan_spawn_token_processes_sync(
 ) -> TokenDiscoverySnapshot:
     """Spawn-lineage scan: identical rules, keyed on the per-spawn token.
 
-    P0-3：``TRACEFORGE_SPAWN_TOKEN`` 由 spawn 时注入且 uuid4 不可预测，
+    P0-3：``AGENT_SPAWN_TOKEN`` 由 spawn 时注入且 uuid4 不可预测，
     任何携带者都可证明属于该次 spawn 的后代树。
     """
     return scan_token_processes_sync(spawn_token, not_before, env_var=SPAWN_TOKEN_ENV_VAR)

@@ -96,6 +96,19 @@ describe('embedded local collaboration with real Git worktrees', () => {
     expect(checked.manifest.repositories[0].files.find((file: any) => file.path === 'shared.txt').sha256).toBe(hash('latest comparison content'))
     expect(checked.local_changes.some((file: any) => file.path === 'shared.txt')).toBe(true)
   })
+  test('rejects collaboration scratch paths in a saved capture before replaying it', () => {
+    const operationId = 'saved-capture'
+    const file = path.join(runtime.state, 'captures', task, hash(operationId) + '.json')
+    const clean = target()
+    const withBackup = structuredClone(clean)
+    setFile(withBackup, 'api', '.other-team-sync/backup.txt', 'private backup')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+
+    for (const saved of [{ manifest: withBackup }, { manifest: clean, transfer_manifest: withBackup }]) {
+      fs.writeFileSync(file, JSON.stringify(saved))
+      expect(() => runtime.execute('capture', { task_id: task, operation_id: operationId })).toThrow('INVALID_COLLABORATION_PATH')
+    }
+  })
   test('isolates two task repositories at their exact bases, preserving dirty original checkouts and fork branches', () => {
     expect(prepared.repositories).toHaveLength(2)
     for (const repo of prepared.repositories) {

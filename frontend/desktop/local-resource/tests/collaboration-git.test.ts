@@ -27,6 +27,7 @@ beforeEach(() => {
 }, 60_000)
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }) })
 const capture = (changedPaths?: ReadonlySet<string>) => captureCollaborationGit(repo, objects, task, false, changedPaths)
+const syncWriteId = '8a56aa29-7b0e-43b7-8dc4-9b2d644b2c6f'
 
 test('cold raw import rejects unresolved LFS pointers before registering content identities', () => {
   fs.writeFileSync(path.join(directory, 'source.txt'), 'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a'.repeat(64) + '\nsize 12\n')
@@ -58,10 +59,14 @@ test('warm native journal updates only named Git paths and survives idle time, d
   }) as typeof fs.watch)
   try {
     index.scan(repo, objects, true, false, task)
+    fs.mkdirSync(path.join(directory, '.other-team-collaboration'))
+    fs.writeFileSync(path.join(directory, '.other-team-collaboration/backup.txt'), 'private backup')
+    fs.writeFileSync(path.join(directory, `.other-team-sync-${syncWriteId}-old`), 'private displacement')
     fs.writeFileSync(path.join(directory, 'source.txt'), 'edited')
     fs.utimesSync(path.join(directory, 'source.txt'), 1700000000, 1700000000)
     await index.flush(); index.beginOperation()
     const next = index.scan(repo, objects, true, false, task)
+    expect(next.files.map(file => file.path).sort()).toEqual(['nested/other.txt', 'source.txt'])
     expect(next.files.find(file => file.path === 'source.txt')?.sha256).toBe(hash('edited'))
     expect(index.measurements()[0]).toMatchObject({ kind: 'git-delta', full_inventory: false, paths_checked: 1 })
     await index.flush(); index.beginOperation()
@@ -120,12 +125,21 @@ test('reuses the initial rollback shadow while export excludes ignored, env and 
   fs.writeFileSync(path.join(directory, 'ignored.txt'), 'ignored')
   fs.writeFileSync(path.join(directory, '.env'), 'private')
   fs.mkdirSync(path.join(directory, '.sdd')); fs.writeFileSync(path.join(directory, '.sdd/private'), 'private control')
+  for (const name of ['.workspace-sync', '.first-team-sync', '.first-team-collaboration', 'nested/.SECOND-team-SYNC']) {
+    const scratch = path.join(directory, name)
+    fs.mkdirSync(scratch)
+    fs.writeFileSync(path.join(scratch, 'backup.txt'), 'private backup')
+  }
+  git(directory, 'add', '--', 'nested/.SECOND-team-SYNC/backup.txt')
+  fs.writeFileSync(path.join(directory, `.first-team-sync-${syncWriteId}-old`), 'private displacement')
+  fs.writeFileSync(path.join(directory, `.first-team-sync-${syncWriteId}-new.${syncWriteId}.tmp`), 'private staging')
+  fs.writeFileSync(path.join(directory, '.first-team-sync-config.json'), 'ordinary configuration')
   const owner = path.join(root, 'state/snapshots/resource_resource/task_task'), checkpoint = path.join(owner, 'turn-initial')
   const receipt: Receipt = { task_id: task.task_id, task_root: task.task_root, repositories: [], repositories_input: [] }
   const initial = captureGitSnapshot(receipt, checkpoint, owner)
   const exported = capture()
   expect(exported.part.git_dir).toBe(initial.partitions.find(part => part.relative === 'repo')!.git_dir)
-  expect(exported.snapshot.files.map(file => file.path).sort()).toEqual(['.gitignore', 'nested/other.txt', 'source.txt'])
+  expect(exported.snapshot.files.map(file => file.path).sort()).toEqual(['.first-team-sync-config.json', '.gitignore', 'nested/other.txt', 'source.txt'])
   expect(objects.git.check([{ sha256: hash('private') }, { sha256: hash('ignored') }])).toEqual([hash('private'), hash('ignored')])
   collectGitSnapshots(owner)
   expect(shadowGit(exported.part.git_dir, ['cat-file', '-t', exported.part.tree]).toString().trim()).toBe('tree')

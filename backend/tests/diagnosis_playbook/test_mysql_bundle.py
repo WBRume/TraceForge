@@ -14,7 +14,7 @@ import yaml
 from app.domains.diagnosis_playbook.contracts import ExecutionEnvelope, PlaybookError, digest
 from app.runtime.evidence_runner.bundles.mysql_deadlock.bundle import ROOT, MysqlBundle
 from app.runtime.evidence_runner.bundles.mysql_deadlock.files import freeze_tree, tree_manifest
-from app.runtime.evidence_runner.bundles.mysql_deadlock.programs.tf_mysql import controller, oracle
+from app.runtime.evidence_runner.bundles.mysql_deadlock.programs.playbook_mysql import controller, oracle
 from app.runtime.evidence_runner.registry import RunnerBundle
 from app.runtime.evidence_runner.supervisor import EvidenceRunner
 
@@ -114,7 +114,7 @@ def test_patch_freezing_keeps_baseline_and_rejects_protected_files(tmp_path):
 
 
 @pytest.mark.skipif(
-    os.environ.get("TRACEFORGE_MYSQL_PLAYBOOK_LIVE") != "1", reason="explicit real MySQL fixture opt-in required"
+    os.environ.get("MYSQL_PLAYBOOK_LIVE_TEST") != "1", reason="explicit real MySQL fixture opt-in required"
 )
 @pytest.mark.asyncio
 async def test_real_mysql_controller_and_supervised_four_stage_bundle(db, tmp_path, monkeypatch):
@@ -124,25 +124,25 @@ async def test_real_mysql_controller_and_supervised_four_stage_bundle(db, tmp_pa
 
     from app.config import settings
 
-    url_value = os.environ.get("TRACEFORGE_TEST_MYSQL_URL", "").strip()
+    url_value = os.environ.get("TEST_MYSQL_URL", "").strip()
     if not url_value:
-        pytest.fail("Set TRACEFORGE_TEST_MYSQL_URL to run the MySQL diagnosis integration test")
+        pytest.fail("Set TEST_MYSQL_URL to run the MySQL diagnosis integration test")
     url = make_url(url_value)
     if url.get_backend_name() != "mysql" or not url.host or not url.username:
-        pytest.fail("TRACEFORGE_TEST_MYSQL_URL must specify a MySQL server and user")
+        pytest.fail("TEST_MYSQL_URL must specify a MySQL server and user")
     connection = {
         "host": url.host,
         "port": url.port or 3306,
         "user": url.username,
         "password": url.password or "",
     }
-    schema_names = ["tf_playbook_test_" + uuid.uuid4().hex for _ in range(2)]
+    schema_names = ["playbook_fixture_test_" + uuid.uuid4().hex for _ in range(2)]
     observation_db, fixture_db = schema_names
     with pymysql.connect(**connection, autocommit=True) as admin:
         try:
             with admin.cursor() as cursor:
                 for name in schema_names:
-                    assert re.fullmatch(r"tf_playbook_test_[a-f0-9]{32}", name)
+                    assert re.fullmatch(r"playbook_fixture_test_[a-f0-9]{32}", name)
                     cursor.execute(f"CREATE DATABASE `{name}`")
             observation = {**connection, "database": observation_db}
             source = ROOT / "example_app"
@@ -163,7 +163,7 @@ async def test_real_mysql_controller_and_supervised_four_stage_bundle(db, tmp_pa
                 ),
                 encoding="utf-8",
             )
-            monkeypatch.setenv("TF_TEST_MYSQL_SECRET", connection["password"])
+            monkeypatch.setenv("TEST_MYSQL_FIXTURE_PASSWORD", connection["password"])
             conn_ref = {k: connection[k] for k in ("host", "port", "user")}
             config = {
                 "work_root": str(tmp_path / "runs"),
@@ -181,13 +181,13 @@ async def test_real_mysql_controller_and_supervised_four_stage_bundle(db, tmp_pa
                             "ref": "observation",
                             "database": observation_db,
                             "table": incident["table"],
-                            "password_env": "TF_TEST_MYSQL_SECRET",
+                            "password_env": "TEST_MYSQL_FIXTURE_PASSWORD",
                         },
                         "fixture_template": {
                             **conn_ref,
                             "ref": "fixture",
                             "database": fixture_db,
-                            "password_env": "TF_TEST_MYSQL_SECRET",
+                            "password_env": "TEST_MYSQL_FIXTURE_PASSWORD",
                         },
                         "observed_error_sample": {
                             "ref": "incident",
@@ -387,7 +387,7 @@ async def test_real_mysql_controller_and_supervised_four_stage_bundle(db, tmp_pa
                         success=True,
                         session_id="fixture-model-session",
                         termination_confirmed_dead=True,
-                        result_text="```traceforge-playbook\n" + json.dumps({"proposals": proposals}) + "\n```",
+                        result_text="```diagnosis-playbook\n" + json.dumps({"proposals": proposals}) + "\n```",
                     )
 
             monkeypatch.setattr(selection, "create_agent_backend_by_name", lambda *_: FixtureModel())
@@ -404,5 +404,5 @@ async def test_real_mysql_controller_and_supervised_four_stage_bundle(db, tmp_pa
         finally:
             with admin.cursor() as cursor:
                 for name in schema_names:
-                    assert re.fullmatch(r"tf_playbook_test_[a-f0-9]{32}", name)
+                    assert re.fullmatch(r"playbook_fixture_test_[a-f0-9]{32}", name)
                     cursor.execute(f"DROP DATABASE IF EXISTS `{name}`")

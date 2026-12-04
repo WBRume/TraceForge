@@ -227,7 +227,7 @@ fn start_bridge(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
     }
     let (mut events, child) = app
         .shell()
-        .sidecar("traceforge-node")?
+        .sidecar("workspace-node")?
         .args([
             "--disable-warning=ExperimentalWarning".to_owned(),
             // Node resolves its entry point itself and needs an ordinary Win32 path.
@@ -446,7 +446,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("Failed to build TraceForge desktop")
+        .expect("Failed to build Tolfane desktop")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 // Wait for the host to terminate inference and remove its recording.

@@ -91,7 +91,7 @@ export class OfflineSpeechService {
       if (!(await this.status()).ready) throw new Error('Offline speech is disabled or its assets are missing')
       const wav = validateWav(payload.wavBase64)
       const assets = this.assets()
-      directory = await mkdtemp(join(this.options.temp, 'traceforge-speech-'))
+      directory = await mkdtemp(join(this.options.temp, 'speech-recorder-'))
       const input = join(directory, 'input.wav')
       await writeFile(input, wav, { mode: 0o600 })
       if (job.canceled) throw new Error('Speech recognition canceled')

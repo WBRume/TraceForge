@@ -18,7 +18,7 @@ function showWindowError(error: unknown) {
   <header class="desktop-titlebar" data-testid="diagram-titlebar">
     <div class="desktop-brand desktop-drag-region" data-tauri-drag-region>
       <img :src="icon" alt="" draggable="false">
-      <span>TraceForge</span>
+      <span>Tolfane</span>
     </div>
     <span class="tool-title desktop-drag-region" data-tauri-drag-region>{{ t('diagram.title') }}</span>
     <div class="desktop-drag-region empty-titlebar" data-tauri-drag-region aria-hidden="true"></div>

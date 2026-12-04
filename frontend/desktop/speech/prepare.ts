@@ -49,9 +49,9 @@ async function main() {
   if (process.platform !== 'win32' || process.arch !== 'x64') {
     throw new Error('Automatic preparation currently supports Windows x64. See README for other target runtimes.')
   }
-  const destination = resolve(process.env.TRACEFORGE_SPEECH_ASSETS || 'offline-speech')
-  if (await stat(destination).catch(() => undefined)) throw new Error(`Destination already exists; choose a new TRACEFORGE_SPEECH_ASSETS directory: ${destination}`)
-  const cache = resolve(process.env.TRACEFORGE_SPEECH_CACHE || join(tmpdir(), 'traceforge-speech-cache'))
+  const destination = resolve(process.env.SPEECH_ASSETS_DIR || 'offline-speech')
+  if (await stat(destination).catch(() => undefined)) throw new Error(`Destination already exists; choose a new SPEECH_ASSETS_DIR directory: ${destination}`)
+  const cache = resolve(process.env.SPEECH_CACHE_DIR || join(tmpdir(), 'speech-assets-cache'))
   await mkdir(cache, { recursive: true })
   // Fixed archive digests are checked before tar is allowed to extract anything.
   const files = await Promise.all(sources.map(source => download(source, cache)))
@@ -85,7 +85,7 @@ async function main() {
     await writeFile(join(assets, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
     await rename(assets, destination)
     console.log(`Verified SenseVoice-Small INT8: ${result.text}\nResources ready: ${destination}`)
-    console.log(`No build settings were changed. Set TRACEFORGE_SPEECH_MODE=offline to use ${basename(destination)}.`)
+    console.log(`No build settings were changed. Set SPEECH_BUILD_MODE=offline to use ${basename(destination)}.`)
   } finally {
     // Only remove the freshly allocated staging directory, never the destination/cache.
     if (dirname(scratch) === dirname(destination) && basename(scratch).startsWith('.speech-prepare-')) await rm(scratch, { recursive: true, force: true })

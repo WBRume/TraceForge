@@ -115,7 +115,7 @@ const confirmDeleteWorkspace = async () => {
       <div class="brand-area">
         <AppSwitcherDropdown />
         <router-link to="/" class="logo-link" :title="$t('common.home')">
-          <span class="logo-text">TraceForge</span>
+          <span class="logo-text">Tolfane</span>
         </router-link>
       </div>
       <div class="nav-links">

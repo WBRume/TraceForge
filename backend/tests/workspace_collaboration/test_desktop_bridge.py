@@ -308,7 +308,7 @@ def test_real_desktop_multi_repository_round_trip_preserves_parallel_edits(envir
     assert base64.b64decode(backup["content"]) == b"human after input cut"
     backups = desktop("backups", {"task_id": task.id})
     assert any(entry["sha256"] == conflict["expected_sha256"] for entry in backups["backups"])
-    assert all(Path(entry["backup_path"]).parent.name == ".traceforge-sync" for entry in backups["backups"])
+    assert all(Path(entry["backup_path"]).parent.name == ".workspace-sync" for entry in backups["backups"])
     state = acknowledge_native(environment, state, restored)
     assert state["sync_phase"] == "READY"
     next_input = desktop("capture", {"task_id": task.id, "operation_id": "next-input"})

@@ -14,7 +14,7 @@ const libraries: Library[] = ['flow', 'uml', 'architecture', 'basic']
 function drag(event: DragEvent, shape: Shape) {
   if (!event.dataTransfer) return
   event.dataTransfer.effectAllowed = 'copy'
-  event.dataTransfer.setData('application/x-traceforge-shape', shape)
+  event.dataTransfer.setData('application/x-diagram-shape', shape)
 }
 </script>
 

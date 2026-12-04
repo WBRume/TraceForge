@@ -85,7 +85,7 @@ export const runGit = async (
     throw new Error('Git command is not allowed')
   }
   if (args.includes('push') || args.includes('commit')) {
-    throw new Error('Git push/commit is not allowed from TraceForge')
+    throw new Error('Git push/commit is not allowed from Tolfane')
   }
 
   try {
@@ -194,7 +194,7 @@ export const registerGitIpc = () => {
       }
       if (!await hasBase()) throw new Error(`本地仓库缺少补丁基准 commit ${payload.baseSha}，请同步包含该提交的主仓或 fork 后重试；尚未创建 worktree`)
     }
-    const parent = resolve(dirname(repoPath), '.traceforge-patch-worktrees')
+    const parent = resolve(dirname(repoPath), '.workspace-patch-worktrees')
     const target = join(parent, payload.branch.replaceAll('/', '-'))
     await mkdir(parent, { recursive: true })
     await runGit(repoPath, ['worktree', 'add', '-b', payload.branch, target, payload.baseSha])

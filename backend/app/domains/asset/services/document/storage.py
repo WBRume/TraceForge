@@ -204,7 +204,7 @@ def local_original(path: str):
     if not path.startswith(MANAGED_PREFIX):
         yield path
         return
-    with tempfile.TemporaryDirectory(prefix="traceforge-asset-", dir=binary.transfer_directory()) as temporary:
+    with tempfile.TemporaryDirectory(prefix="asset-document-", dir=binary.transfer_directory()) as temporary:
         target = Path(temporary, path.rsplit("/", 1)[-1])
         with open_original(path) as source, target.open("wb") as output:
             shutil.copyfileobj(source, output, length=binary.CHUNK_BYTES)

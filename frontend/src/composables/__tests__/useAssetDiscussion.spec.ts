@@ -82,7 +82,7 @@ describe('useAssetDiscussion resource ownership', () => {
     vi.stubGlobal('WebSocket', TestSocket)
     TestSocket.instances = []
     window.sessionStorage.clear()
-    window.sessionStorage.setItem('traceforge.ws.client_id', 'test-client')
+    window.sessionStorage.setItem('ws.client_id', 'test-client')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     clearWsCursorMemory()
     apiMock.get.mockImplementation(defaultGet)

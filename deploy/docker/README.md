@@ -19,7 +19,7 @@ Copy-Item .env.example .env
 
 - 替换 `JWT_SECRET_KEY` 和 `DB_PASSWORD`。Compose 使用 `DB_USER`、`DB_PASSWORD` 和 `DB_NAME` 初始化 PostgreSQL。
 - 按需配置 Redis 密码。
-- 本机默认 `WEB_PORT=8080`。远程部署时，把 `FRONTEND_BASE_URL` 和 `CORS_ORIGINS` 改为实际访问地址。
+- 本机默认 `WEB_PORT=8080`。同一宿主机运行多套部署时，为每套部署设置不同的 `COMPOSE_PROJECT_NAME` 和 `WEB_PORT`，并使用独立的 `volumes/` 目录。远程部署时，把 `FRONTEND_BASE_URL` 和 `CORS_ORIGINS` 改为实际访问地址。
 - 配置准备使用的 [Agent](../../backend/README.md#配置-agent)。远端地址必须能从 API 容器访问；访问宿主机服务时使用部署环境可达的宿主机地址。
 
 ```powershell
@@ -49,7 +49,7 @@ OpenCode 与 DSH 服务需另外准备；在系统配置或 `.env` 中填写地�
 - 结项证据附件默认保存在宿主机的 `volumes/storage/task-evidence-attachments`。如需指定项目之外的持久化目录，在 `.env` 设置 `TASK_EVIDENCE_ATTACHMENT_HOST_DIR`。`TASK_EVIDENCE_ATTACHMENT_ROOT` 是 API 容器内的绝对路径。切换宿主机目录时，先停止 API 并复制原目录内容，再重新创建 API 容器。
 - API 保持一个进程、一个副本；不要增加 `--workers` 或扩展 `api` 副本。
 - PostgreSQL 默认提供全文和向量检索。向量服务凭据、Elasticsearch 和独立 worker 见[搜索部署](../search/README.md)。
-- Web 语音模式通过构建参数 `TRACEFORGE_SPEECH_MODE` 选择，运行服务的在线语音供应商另行配置，见[语音说明](../../frontend/README.md#语音输入构建时选择-api--离线--关闭)。
+- Web 语音模式通过构建参数 `SPEECH_BUILD_MODE` 选择，运行服务的在线语音供应商另行配置，见[语音说明](../../frontend/README.md#语音输入构建时选择-api--离线--关闭)。
 
 ## 更新与排错
 

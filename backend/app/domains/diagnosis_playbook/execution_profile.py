@@ -219,7 +219,7 @@ class DiagnosisExecutionProfile:
             permission_mode="read-only" if stage["agentTier"] == "READONLY" else "default",
             provider_options=options,
             timeout_seconds=1800,
-            env={"TRACEFORGE_RUN_TOKEN": self.call_id, "WORKER_BOOT_ID": self.run_id},
+            env={"AGENT_RUN_TOKEN": self.call_id, "WORKER_BOOT_ID": self.run_id},
             execution_kind=engine.cli.capabilities.execution_kind,
             metadata={"task_id": self.scope.task_id, "scope_id": self.scope.scope_id, "playbook_run_id": self.run_id},
             on_process_started=self.on_process_started,

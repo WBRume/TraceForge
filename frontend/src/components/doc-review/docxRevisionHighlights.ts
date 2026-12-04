@@ -27,7 +27,7 @@ export function addDocxRevisionHighlights(
   const rangesById = new Map<string, Range[]>()
   const groups = new Map<string, HTMLElement>()
   const entriesByParagraph = new Map<string, string[]>()
-  const highlightName = 'traceforge-revision'
+  const highlightName = 'doc-review-revision'
 
   function point(id: string, bounds: DOMRect): DocxRevisionPoint {
     const outer = frame.getBoundingClientRect()

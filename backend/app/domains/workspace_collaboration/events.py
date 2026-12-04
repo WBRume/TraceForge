@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.domains.task.models.task_event_outbox import TaskEventOutbox
 
-PENDING = "traceforge_collaboration_events"
+PENDING = "collaboration_events"
 
 
 def emit_state(db, state) -> None:

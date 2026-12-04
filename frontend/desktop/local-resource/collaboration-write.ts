@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { child, fail, hash, readJson } from './filesystem'
 import { checkoutBytes, type CheckoutForm } from './content-identity'
-import { durableFile, durableJson, identifier, localFile, repositoryFileModes, sameFile, type SyncFile, type SyncManifest, SyncObjects, validateFileMode } from './collaboration-store'
+import { COLLABORATION_SCRATCH_DIR, durableFile, durableJson, identifier, localFile, repositoryFileModes, sameFile, type SyncFile, type SyncManifest, SyncObjects, validateFileMode } from './collaboration-store'
 
 export type BackupContext = Pick<SyncManifest, 'task_id' | 'snapshot_id' | 'workspace_revision' | 'session_generation' | 'session_revision' | 'session_turn_id' | 'turn_index' | 'turn_title' | 'turn_created_at' | 'source'> & {
   kind: 'receive' | 'restore'; repo_slug: string; branch_name: string;
@@ -44,7 +44,7 @@ export function applyFile(options: {
     if (record.state === 'SUCCEEDED') return record
     if (record.state === 'CONCURRENT_CHANGE') fail('LOCAL_FILE_CHANGED_RECONFIRM')
   } else {
-    const token = '.traceforge-sync-' + randomUUID()
+    const token = `${COLLABORATION_SCRATCH_DIR}-${randomUUID()}`
     const scratch = options.scratch_root ?? root
     fs.mkdirSync(scratch, { recursive: true })
     record = { task_repository_id, relative, root, expected, target,

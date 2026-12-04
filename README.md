@@ -1,4 +1,4 @@
-<h1 align="center">TraceForge</h1>
+<h1 align="center">Tolfane</h1>
 
 <p align="center">
   <strong>用 AI 开发功能、排查故障，并在同一个任务里协作、审查和接手代码。</strong>
@@ -29,7 +29,7 @@
 
 ## 项目简介
 
-TraceForge 把需求、代码仓库、Agent 会话、文档和执行记录放到一起。你可以让 Agent 在服务器或本机执行任务，随时补充信息、确认方案、查看代码变化，并把排查结果保存为下次可用的案例和诊断规程。
+Tolfane 把需求、代码仓库、Agent 会话、文档和执行记录放到一起。你可以让 Agent 在服务器或本机执行任务，随时补充信息、确认方案、查看代码变化，并把排查结果保存为下次可用的案例和诊断规程。
 
 支持 Web、Electron、Tauri；可接入 Claude Code、OpenCode、DSH。
 

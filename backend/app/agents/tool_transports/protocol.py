@@ -12,7 +12,7 @@ from app.protocols.base import Contract
 MCP_VERSION = "2026-07-28"
 VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
-CALL_KEY = "io.traceforge/callId"
+CALL_KEY = "workspace/callId"
 
 
 class ProtocolError(ValueError):

@@ -249,7 +249,7 @@ def test_profile_encryption_revision_rotation_and_space_change(db_session, monke
     stored = db.get(SearchEmbeddingProfile, first["id"])
     assert stored.encrypted_api_key != "test-secret"
     stored.dimension, stored.fingerprint = 1024, "fixed-space"
-    db.add(SearchIndexTarget(physical_index="traceforge-search-test", embedding_profile_id=stored.id, dimension=1024))
+    db.add(SearchIndexTarget(physical_index="workspace-search-test", embedding_profile_id=stored.id, dimension=1024))
     db.commit()
     rotated = save_profile(
         db, ProfileInput(**(body | {"id": stored.id, "revision": stored.revision, "api_key": "rotated-secret"}))

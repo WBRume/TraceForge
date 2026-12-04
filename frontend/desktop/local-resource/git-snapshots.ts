@@ -335,7 +335,7 @@ export function captureGitSnapshot(receipt: Receipt, destination: string, store:
     groups.get(group)!.push(group === '.' ? rel : rel.slice(group.length + 1))
     modes[rel] = fs.lstatSync(path.join(root, rel)).mode & 0o7777
   }
-  const partitions = [...sources].map(([relative, source]) => capturePart(root, store, relative, source, groups.get(relative)!.sort(), 'refs/traceforge/' + hash(path.resolve(destination))))
+  const partitions = [...sources].map(([relative, source]) => capturePart(root, store, relative, source, groups.get(relative)!.sort(), 'refs/workspace/' + hash(path.resolve(destination))))
   const directory_links = [...protectedPaths].filter(rel => {
     const full = path.join(root, rel)
     return fs.lstatSync(full).isSymbolicLink() && fs.existsSync(full) && fs.statSync(full).isDirectory()
@@ -424,8 +424,8 @@ export function collectGitSnapshots(store: string) {
   if (!fs.existsSync(shadows)) return
   for (const name of fs.readdirSync(shadows)) {
     const directory = path.join(shadows, name)
-    const refs = shadowGit(directory, ['for-each-ref', '--format=%(refname)', 'refs/traceforge/']).toString().trim().split('\n').filter(Boolean)
-    for (const ref of refs) if (!ref.startsWith('refs/traceforge/collaboration/') && !live.get(directory)?.has(ref)) shadowGit(directory, ['update-ref', '-d', ref])
+    const refs = shadowGit(directory, ['for-each-ref', '--format=%(refname)', 'refs/workspace/']).toString().trim().split('\n').filter(Boolean)
+    for (const ref of refs) if (!ref.startsWith('refs/workspace/collaboration/') && !live.get(directory)?.has(ref)) shadowGit(directory, ['update-ref', '-d', ref])
     shadowGit(directory, ['-c', 'pack.window=0', 'gc', '--prune=now'])
   }
 }

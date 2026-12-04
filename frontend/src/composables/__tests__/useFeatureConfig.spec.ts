@@ -77,14 +77,14 @@ describe('feature credential and draft contracts', () => {
   it('clears entered plaintext after saving and emits the runtime refresh event', async () => {
     const { scope, state } = setup()
     const changed = vi.fn()
-    window.addEventListener('traceforge-features-changed', changed)
+    window.addEventListener('features:changed', changed)
     vi.mocked(featureConfigApi.save).mockResolvedValue({ data: { config: config(), applied: true, message: '' } } as never)
     state.secretActions.api_key = 'replace'
     state.values.api_key = 'new-private-value'
     await state.save()
     expect(state.values.api_key).toBe('')
     expect(changed).toHaveBeenCalledOnce()
-    window.removeEventListener('traceforge-features-changed', changed)
+    window.removeEventListener('features:changed', changed)
     scope.stop()
   })
 

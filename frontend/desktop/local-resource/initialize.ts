@@ -35,7 +35,7 @@ export function initialize(receipt: Receipt, payload: any) {
   const started = Date.now()
   if (payload.action === 'fetch') {
     const ref = 'refs/heads/' + repo!.branch_name.replace(/^refs\/heads\//, '')
-    const destination = 'refs/traceforge/initialize/' + hash(root)
+    const destination = 'refs/workspace/initialize/' + hash(root)
     run(root, 'check-ref-format', ref)
     run(root, 'fetch', '--no-tags', '--no-recurse-submodules', '--', repo!.configured_git_url, `+${ref}:${destination}`)
     const target = run(root, 'rev-parse', `${destination}^{commit}`)

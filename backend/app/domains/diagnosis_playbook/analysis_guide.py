@@ -78,7 +78,7 @@ def promote_case(db, case):
     if chain_steps:
         steps[2:2] = chain_steps
     spec = {
-        "apiVersion": "traceforge.dev/troubleshooting/v1",
+        "apiVersion": "troubleshooting/v1",
         "kind": "TroubleshootingPlaybook",
         "metadata": {
             "id": "case-" + case.id,

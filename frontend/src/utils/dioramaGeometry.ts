@@ -207,7 +207,7 @@ export function convexHull(pts: Point2D[]): Point2D[] {
   return lower.concat(upper)
 }
 
-/** Light-mode TraceForge architectural white-model material resolver. */
+/** Light-mode Tolfane architectural white-model material resolver. */
 export function resolveBuildingMaterial(
   glow: number,
   dimmed: boolean,

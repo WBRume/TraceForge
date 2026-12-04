@@ -10,11 +10,11 @@ import { collaborationApi, base64Bytes, bytesBase64, decodeCollaborationText } f
 import type { CollaborationBackup, CollaborationCapture, CollaborationConflict, CollaborationManifest, CollaborationMappingCheck, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 import { expandManifest, expandStatus, manifestDelta } from '../../../shared/collaboration-delta'
 
-const INSTANCE_KEY = 'traceforge.collaboration.instance'
+const INSTANCE_KEY = 'collaboration.instance'
 const INSTANCE_ID = sessionStorage.getItem(INSTANCE_KEY) || crypto.randomUUID()
 sessionStorage.setItem(INSTANCE_KEY, INSTANCE_ID)
 function clientId() {
-  const key = 'traceforge.collaboration.client'
+  const key = 'collaboration.client'
   let id = localStorage.getItem(key)
   if (!id) { id = crypto.randomUUID(); localStorage.setItem(key, id) }
   return id
@@ -36,12 +36,12 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   const directories = shallowRef<{ mapped_repositories?: number; baseline_prefetch?: number; task_root: string; repositories: Array<{ task_repository_id: string; local_worktree_path: string }> } | null>(null)
   let prefetchedMappings = ''
   const activity = ref({ direction: '', done: 0, total: 0, bytes: 0, totalBytes: 0 })
-  const progressive = shallowRef(localStorage.getItem(`traceforge.collaboration.progressive:${options.task()?.id}`) === 'true')
+  const progressive = shallowRef(localStorage.getItem(`collaboration.progressive:${options.task()?.id}`) === 'true')
   const view = ref({ page: 'files', tab: 'all', pair: 'auto', selected: '', selectedConflicts: [] as string[], conflictSetId: '' })
   const mappings = ref<Record<string, { local_path: string; configured_git_url: string }>>({})
   const available = Boolean(desktop?.collaboration)
   const identity = reactive({ client_id: clientId(), instance_id: INSTANCE_ID })
-  const standaloneKey = `traceforge.collaboration.handoff:${options.workspaceId()}:${options.task()?.id}`
+  const standaloneKey = `collaboration.handoff:${options.workspaceId()}:${options.task()?.id}`
   let nativeIdentityReady = false, mappingsDirty = true, bindingMetadataLoaded = false
   const supported = computed(() => options.task()?.execution_location === 'SERVER')
   const enabled = computed(() => Boolean(state.value?.enabled))
@@ -459,7 +459,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
       check(token)
       const inspected = !local.value?.suspended || !local.value.baseline ? await inspectMappings(token) : undefined
       setStage('enablingCloud')
-      const operationKey = `traceforge.collaboration.enable:${options.workspaceId()}:${taskId}`
+      const operationKey = `collaboration.enable:${options.workspaceId()}:${taskId}`
       const operationId = localStorage.getItem(operationKey) || crypto.randomUUID()
       localStorage.setItem(operationKey, operationId)
       const previousBindingId = local.value?.binding_id
@@ -586,7 +586,7 @@ function createController(options: { workspaceId: () => string; task: () => Reco
   }
   function setProgressive(value: boolean) {
     if (progressive.value === value) return
-    progressive.value = value; localStorage.setItem(`traceforge.collaboration.progressive:${options.task()?.id}`, String(value)); lastProgress = ''
+    progressive.value = value; localStorage.setItem(`collaboration.progressive:${options.task()?.id}`, String(value)); lastProgress = ''
     if (participating.value) void refresh()
   }
   async function suspendLocal() {

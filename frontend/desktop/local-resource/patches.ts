@@ -52,7 +52,7 @@ export function applyPatches(taskId: string, operationId: string, payload: any, 
     git(info.repo_root, 'check-ref-format', '--branch', repo.base_branch)
     git(info.repo_root, 'fetch', '--no-tags', info.matched_remote, repo.base_branch)
     git(info.repo_root, 'rev-parse', '--verify', repo.base_commit_sha + '^{commit}')
-    const branch = `traceforge/patch/${taskId}/${repo.repo_slug}`
+    const branch = `workspace/patch/${taskId}/${repo.repo_slug}`
     git(info.repo_root, 'worktree', 'add', '-b', branch, target, repo.base_commit_sha)
     const patch = path.join(state, 'patch-' + operationId + '.diff')
     fs.writeFileSync(patch, data, { flag: 'wx' })

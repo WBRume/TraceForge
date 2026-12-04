@@ -16,7 +16,7 @@ from .repository import git, git_bytes, git_result, validate_commit
 
 
 def cold_ref(task_id: str) -> str:
-    return f"refs/traceforge/hibernated/{task_id}"
+    return f"refs/workspace/hibernated/{task_id}"
 
 
 @contextmanager
@@ -47,9 +47,9 @@ def _commit(base: Path, tree: str, parents: list[str], message: str) -> str:
     return git(
         base,
         "-c",
-        "user.name=TraceForge",
+        "user.name=Tolfane",
         "-c",
-        "user.email=workspace@traceforge.invalid",
+        "user.email=workspace@example.invalid",
         "-c",
         "commit.gpgSign=false",
         "commit-tree",
@@ -144,9 +144,9 @@ def capture(layout: Layout, base: Path, worktree: Path, since: int, inherited: l
         git(worktree, "add", "-A", "--", ".", env=env)
         tree = git(worktree, "write-tree", env=env)
         raw, exact_paths = _raw_overlay(worktree, tree, env, since, inherited)
-    staged = _commit(base, index, [head], "TraceForge hibernated index")
-    overlay = _commit(base, raw, [], "TraceForge hibernated raw bytes")
-    checkpoint = _commit(base, tree, [head, staged, overlay], "TraceForge hibernated worktree")
+    staged = _commit(base, index, [head], "Tolfane hibernated index")
+    overlay = _commit(base, raw, [], "Tolfane hibernated raw bytes")
+    checkpoint = _commit(base, tree, [head, staged, overlay], "Tolfane hibernated worktree")
     validate_commit(str(base), checkpoint, guard_links=True)
     return checkpoint, exact_paths
 

@@ -26,7 +26,7 @@ def report(db, task, **updates):
         **updates,
     }
     result = sop.accept_result(
-        db, task.id, sop.turn_context(task), "分析结果\n```traceforge-sop\n" + json.dumps(payload) + "\n```", "job-1"
+        db, task.id, sop.turn_context(task), "分析结果\n```diagnosis-sop\n" + json.dumps(payload) + "\n```", "job-1"
     )
     db.commit()
     return result
@@ -238,7 +238,7 @@ def test_complete_stream_report_used_when_provider_result_is_truncated(db):
     report(db, task)
     decide(db, task, user)
     payload = {"phase": "HYPOTHESIZE", "findings": "complete", "hypotheses": hypotheses()}
-    text = "```traceforge-sop\n" + json.dumps(payload) + "\n```"
+    text = "```diagnosis-sop\n" + json.dumps(payload) + "\n```"
     value = sop.accept_result(db, task.id, sop.turn_context(task), text[:80], "job-full", text)
     assert value["error"] is None
     assert len(value["hypotheses"]) == 2
@@ -249,7 +249,7 @@ def test_control_toggle_during_execution_does_not_invalidate_current_report(db):
     fence = sop.turn_context(task)
     decide(db, task, user, "enable_auto")
     decide(db, task, user, "disable_auto")
-    text = "```traceforge-sop\n" + json.dumps({"phase": "PROBE", "findings": "done"}) + "\n```"
+    text = "```diagnosis-sop\n" + json.dumps({"phase": "PROBE", "findings": "done"}) + "\n```"
     value = sop.accept_result(db, task.id, fence, text, "job-full")
     assert value is not None and not value["auto_run"]
 

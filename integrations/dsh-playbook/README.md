@@ -8,7 +8,7 @@
 
 DSH 需要具有 `ctx.tools.guard` 的版本。该接口在 `tools/pre-execute` 之后、工具函数执行之前作单调拒绝；普通工具事件订阅不能替代它。插件不声称提供操作系统沙箱。
 
-部署时将本目录作为 Cordis 插件加载，配置 `platformOrigin` 为后端 Origin、`port` 为专属本机控制端口。Host 和后端进程都应通过 `TRACEFORGE_PLAYBOOK_GUARD_TOKEN` 注入同一个至少 32 字符的随机凭据；不要将凭据写到规程 YAML。控制端口固定监听 `127.0.0.1`。
+部署时将本目录作为 Cordis 插件加载，配置 `platformOrigin` 为后端 Origin、`port` 为专属本机控制端口。Host 和后端进程都应通过 `PLAYBOOK_GUARD_TOKEN` 注入同一个至少 32 字符的随机凭据；不要将凭据写到规程 YAML。控制端口固定监听 `127.0.0.1`。
 
 受信任的环境 probe 返回：
 
@@ -18,7 +18,7 @@ DSH 需要具有 `ctx.tools.guard` 的版本。该接口在 `tools/pre-execute` 
   "backend_url": "http://127.0.0.1:4098",
   "guard_control": {
     "url": "http://127.0.0.1:4198",
-    "token_env": "TRACEFORGE_PLAYBOOK_GUARD_TOKEN"
+    "token_env": "PLAYBOOK_GUARD_TOKEN"
   }
 }
 ```

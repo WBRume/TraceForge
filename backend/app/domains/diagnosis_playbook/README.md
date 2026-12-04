@@ -36,9 +36,9 @@
 ```dotenv
 DIAGNOSIS_PLAYBOOK_ENFORCEMENT_LEVEL=ADVISORY_GUARD
 DIAGNOSIS_PLAYBOOK_WORKER_ENABLED=true
-DIAGNOSIS_PLAYBOOK_EVIDENCE_ROOT=G:/traceforge-runtime/evidence
+DIAGNOSIS_PLAYBOOK_EVIDENCE_ROOT=G:/diagnosis-runtime/evidence
 DIAGNOSIS_PLAYBOOK_TOOL_URL=http://127.0.0.1:8000/api/playbook-tools
-DIAGNOSIS_PLAYBOOK_MYSQL_ENVIRONMENTS_FILE=G:/traceforge-runtime/mysql-environments.json
+DIAGNOSIS_PLAYBOOK_MYSQL_ENVIRONMENTS_FILE=G:/diagnosis-runtime/mysql-environments.json
 ```
 
 部署参数支持三档，修改后重启后端生效：
@@ -51,7 +51,7 @@ DIAGNOSIS_PLAYBOOK_MYSQL_ENVIRONMENTS_FILE=G:/traceforge-runtime/mysql-environme
 
 非法配置会在启动时校验失败。选择强策略而部署能力不足时返回 `SOP_CONFIGURED_ENFORCEMENT_UNAVAILABLE`，不会静默降为建议级；需要降阶时显式修改此参数。原有 Provider 的登录/连接鉴权不受影响。
 
-软门禁在回复末尾接收单个 `traceforge-playbook` JSON 代码块，内容为 `{"proposals":[{"name":"propose_patch","arguments":{"files":{"transfer.py":"完整候选源码"}}}]}`。平台复用候选校验和阶段约束；格式错误进入待补充状态，可继续重试。模型无法通过这个格式提交回执或宣称 PASS。额外 MCP 接口仍保留给强策略，但建议级不签发有效工具 ticket。
+软门禁在回复末尾接收单个 `diagnosis-playbook` JSON 代码块，内容为 `{"proposals":[{"name":"propose_patch","arguments":{"files":{"transfer.py":"完整候选源码"}}}]}`。平台复用候选校验和阶段约束；格式错误进入待补充状态，可继续重试。模型无法通过这个格式提交回执或宣称 PASS。额外 MCP 接口仍保留给强策略，但建议级不签发有效工具 ticket。
 
 ### 守护策略对比与 ADVISORY_GUARD 深度解读
 
@@ -76,20 +76,20 @@ def transfer(tx, source_id, target_id, amount):
 
 实际应用入口在独立子进程中运行，完整基线示例在 `../../runtime/evidence_runner/bundles/mysql_deadlock/example_app/transfer.py`（相对本目录需向上回到 app）。其他应用应通过受审查的事务端口适配接入，不能用这个示例替代真实应用后宣称证明了其根因。当前内置控制器运行于本机 OS 身份，报告 **ADVISORY_GUARD**，规程和每次 Run 都必须明确允许；它不声称提供容器级隔离。
 
-观察连接只运行 SELECT/SHOW；变更只发生在单独的 `tf_playbook_*` fixture 数据库。数据库应预先存在，fixture 账户需要其上的建表、读写、删表权限及采集死锁状态所需权限。不能将业务数据库作为 fixture。每个分支/批次创建独立随机表，正常结束和已确认死亡的恢复路径只清理本次 execution 所有的表。
+观察连接只运行 SELECT/SHOW；变更只发生在单独的 `playbook_fixture_*` fixture 数据库。数据库应预先存在，fixture 账户需要其上的建表、读写、删表权限及采集死锁状态所需权限。不能将业务数据库作为 fixture。每个分支/批次创建独立随机表，正常结束和已确认死亡的恢复路径只清理本次 execution 所有的表。
 
 受管环境文件样例（凭据只引用后端进程环境变量）：
 
 ```json
 {
-  "work_root": "G:/traceforge-runtime/mysql-runs",
+  "work_root": "G:/diagnosis-runtime/mysql-runs",
   "environments": {
     "mysql-demo": {
       "workspace_ids": ["<workspace-id>"],
       "target_operation": "transfer:transfer",
       "source_snapshot": {"ref": "snapshot:transfer-v1", "path": "G:/snapshots/transfer-v1", "digest": "sha256:<tree-manifest-digest>"},
       "observation_connection": {"ref": "connection:observation", "host": "127.0.0.1", "port": 3306, "user": "observer", "database": "observed_database", "table": "accounts", "password_env": "PLAYBOOK_OBSERVER_PASSWORD"},
-      "fixture_template": {"ref": "fixture:transfers", "host": "127.0.0.1", "port": 3306, "user": "fixture_runner", "database": "tf_playbook_fixture", "password_env": "PLAYBOOK_FIXTURE_PASSWORD"},
+      "fixture_template": {"ref": "fixture:transfers", "host": "127.0.0.1", "port": 3306, "user": "fixture_runner", "database": "playbook_fixture_example", "password_env": "PLAYBOOK_FIXTURE_PASSWORD"},
       "observed_error_sample": {"ref": "artifact:incident", "path": "G:/incidents/incident.json", "digest": "sha256:<file-digest>"}
     }
   }
@@ -107,13 +107,13 @@ def transfer(tx, source_id, target_id, amount):
 ## 验证
 
 ```powershell
-cd G:/proj/TraceForge/backend
+cd backend
 python -m pytest tests/diagnosis_playbook -q
-$env:TRACEFORGE_MYSQL_PLAYBOOK_LIVE='1'
-$env:TRACEFORGE_TEST_MYSQL_URL='mysql+pymysql://test_user:password@127.0.0.1:3306'
+$env:MYSQL_PLAYBOOK_LIVE_TEST='1'
+$env:TEST_MYSQL_URL='mysql+pymysql://test_user:password@127.0.0.1:3306'
 python -m pytest tests/diagnosis_playbook/test_mysql_bundle.py -q
 ```
 
-真实 MySQL 诊断测试使用 `TRACEFORGE_TEST_MYSQL_URL` 连接诊断实例，创建两个 UUID 命名的 `tf_playbook_test_*` 数据库并在 finally 中删除它们。测试包括真实应用死锁、四阶段受监管 Runner，以及固定模型替身驱动的 engine/profile/MCP/Worker/Case 全链路。固定模型替身测试不能证明真实 Provider 的模型行为或隔离强度。
+真实 MySQL 诊断测试使用 `TEST_MYSQL_URL` 连接诊断实例，创建两个 UUID 命名的 `playbook_fixture_test_*` 数据库并在 finally 中删除它们。测试包括真实应用死锁、四阶段受监管 Runner，以及固定模型替身驱动的 engine/profile/MCP/Worker/Case 全链路。固定模型替身测试不能证明真实 Provider 的模型行为或隔离强度。
 
 真实 Claude、DSH、OpenCode 端到端模型调用、强隔离部署和浏览器实际交互仍需环境验收。前端类型检查、构建和 Vitest 与后端/数据库验证分别报告。

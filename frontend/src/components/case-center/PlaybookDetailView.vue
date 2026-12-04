@@ -42,7 +42,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   SHELL_OR_BUNDLE_INVALID: '规程必须声明 execution.bundle（可信执行包地址）且 execution.shell 必须为 false',
   INVALID_YAML: 'YAML 语法格式错误，请检查缩进与标记',
   INVALID_SPEC: '规程文档内容为空或非有效映射结构',
-  INVALID_SPEC_VERSION: '规程版本不匹配（必须为 traceforge.dev/troubleshooting/v1 / TroubleshootingPlaybook）',
+  INVALID_SPEC_VERSION: '规程版本不匹配（必须为 troubleshooting/v1 / TroubleshootingPlaybook）',
   ALL_GATES_REQUIRED: '规程必须声明 completion.requireAllStageGates: true',
   INVALID_STAGES: '阶段 stages 必须定义 1~32 个有效阶段',
   INVALID_DAG: '阶段流转 DAG 存在环路或未以 completed 终结',

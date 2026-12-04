@@ -44,7 +44,7 @@ const setInputFiles = async (input: any, files: File[]) => {
 
 describe('NewTaskModal diagnosis mode', () => {
   beforeEach(() => {
-  localStorage.setItem('traceforge.task-create-mode', 'quick')
+  localStorage.setItem('tasks.create-mode', 'quick')
     setActivePinia(createPinia())
     apiMock.get.mockReset()
     apiMock.post.mockReset()

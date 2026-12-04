@@ -161,7 +161,7 @@ export class GitContent {
       finally { fs.closeSync(input) }
       const ids = new Map(fs.readFileSync(marks, 'utf8').trim().split('\n').map(row => row.split(' ') as [string, string]))
       const records = added.map((entry, index) => ({ digest: entry.sha256, git_dir: directory, oid: ids.get(':' + (index + 1))!, size: entry.data.length, content: contentHash(entry.data) }))
-      shadowGit(directory, ['update-ref', '--stdin'], Buffer.from(records.map(entry => `update refs/traceforge/collaboration/objects/${entry.digest} ${entry.oid}\n`).join('')))
+      shadowGit(directory, ['update-ref', '--stdin'], Buffer.from(records.map(entry => `update refs/workspace/collaboration/objects/${entry.digest} ${entry.oid}\n`).join('')))
       for (const { digest, ...entry } of records) this.register(digest, entry)
       this.save()
     } finally { fs.rmSync(temporary, { force: true }); fs.rmSync(marks, { force: true }) }

@@ -135,7 +135,7 @@ def _suffix_message_ids(
 
 
 async def _stop_engine_and_wait(task_id: str) -> bool:
-    """Stop the TraceForge engine and close its provider adapter.
+    """Stop the Tolfane engine and close its provider adapter.
 
     Returns whether an engine was found.  Closing the DSH adapter is important
     even though the deployed DSH server itself keeps its session Agent alive:

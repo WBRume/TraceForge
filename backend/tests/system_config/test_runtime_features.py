@@ -707,7 +707,7 @@ def test_reset_search_does_not_inherit_managed_index_credentials(db, monkeypatch
     db.add(profile)
     db.add(
         SearchIndexTarget(
-            physical_index="traceforge-search-runtime-managed", status="active", embedding_profile_id=profile.id
+            physical_index="workspace-search-runtime-managed", status="active", embedding_profile_id=profile.id
         )
     )
     db.commit()

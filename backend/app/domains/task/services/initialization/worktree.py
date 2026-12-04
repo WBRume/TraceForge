@@ -32,7 +32,7 @@ def fetch(task_root, repo, *, shared=False):
     namespace = "refs/tags/" if repo.get("ref_type") == "TAG" else "refs/heads/"
     branch = namespace + repo["branch"].removeprefix(namespace)
     git.git(root, "check-ref-format", branch)
-    ref = "refs/traceforge/initialize/" + sha256(str(root).encode()).hexdigest()
+    ref = "refs/workspace/initialize/" + sha256(str(root).encode()).hexdigest()
     options = ["--no-write-fetch-head"] if shared else []
     git.git(root, "fetch", "--no-tags", "--no-recurse-submodules", *options, "--", repo["url"], f"+{branch}:{ref}")
     target = git.git(root, "rev-parse", ref + "^{commit}")

@@ -1,9 +1,9 @@
-"""per-spawn 谱系清理：通过 ``TRACEFORGE_SPAWN_TOKEN`` 收回脱组后代。
+"""per-spawn 谱系清理：通过 ``AGENT_SPAWN_TOKEN`` 收回脱组后代。
 
 本地快照（root returncode + 原组 + 已采样后代）无法覆盖在一次采样
 间隔内启动并 ``setsid`` 脱组的后代——它不在原组里，``killpg`` 打不到；
 即使已被采样登记，本地快照也只会一直报 LIVE。spawn 时注入的
-``TRACEFORGE_SPAWN_TOKEN`` 是本 spawn 专属谱系标记（uuid4 仅注入本次
+``AGENT_SPAWN_TOKEN`` 是本 spawn 专属谱系标记（uuid4 仅注入本次
 子进程 env）：任何携带者都可证明属于本 spawn 的后代，因此无论本地
 快照是否已经报死，都必须按本 token 清理谱系（
 清理不再以 local DEAD 为前置条件）。

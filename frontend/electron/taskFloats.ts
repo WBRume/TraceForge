@@ -109,7 +109,7 @@ export function registerTaskFloats(
       minHeight: Math.min(height, 200),
       useContentSize: true,
       frame: false,
-      title: title || 'TraceForge 会话',
+      title: title || 'Tolfane 会话',
       alwaysOnTop: true,
       skipTaskbar: true,
       minimizable: false,
@@ -119,7 +119,7 @@ export function registerTaskFloats(
       show: false,
       webPreferences: {
         preload,
-        additionalArguments: ['--traceforge-task-float'],
+        additionalArguments: ['--task-float'],
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,

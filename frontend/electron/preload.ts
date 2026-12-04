@@ -6,16 +6,16 @@ import type { TaskFloatWindowApi } from '../src/types/taskFloat'
 import type { DiagramWindowApi } from '../src/types/diagramDesktop'
 
 // DOM events cross the isolated preload boundary without exposing window controls.
-window.addEventListener('traceforge:app-ready', () => {
-  ipcRenderer.send('traceforge:app-ready')
+window.addEventListener('app:ready', () => {
+  ipcRenderer.send('app:ready')
 }, { once: true })
 
-if (process.argv.includes('--traceforge-diagram')) {
+if (process.argv.includes('--diagram-window')) {
   contextBridge.exposeInMainWorld('sddDiagram', {
     chrome: process.platform === 'win32' ? 'overlay' : undefined,
     save: request => ipcRenderer.invoke('sdd:download:save', request),
   } satisfies DiagramWindowApi)
-} else if (process.argv.includes('--traceforge-task-float')) {
+} else if (process.argv.includes('--task-float')) {
   contextBridge.exposeInMainWorld('sddTaskFloat', {
     close: () => ipcRenderer.invoke('sdd:task-float:finish', false),
     returnToClient: () => ipcRenderer.invoke('sdd:task-float:finish', true),
@@ -25,7 +25,7 @@ if (process.argv.includes('--traceforge-diagram')) {
   contextBridge.exposeInMainWorld('sddDesktop', createDesktopApi({
     runtime: 'electron',
     platform: process.platform,
-    secondaryWorkspaceWindow: process.argv.includes('--traceforge-workspace-window'),
+    secondaryWorkspaceWindow: process.argv.includes('--workspace-window'),
     invoke: (channel, payload) => ipcRenderer.invoke(channel, payload),
     subscribe: (channel, listener) => {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload)

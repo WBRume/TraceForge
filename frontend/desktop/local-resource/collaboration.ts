@@ -11,7 +11,7 @@ import { prepareTaskWorktree } from './collaboration-prepare'
 import { inspectMappedRepositories, requireCleanMappings } from './collaboration-mapped'
 import { initializeMapped } from './collaboration-initialize'
 import {
-  durableJson, fileKey, identifier, repositoryFileModes, sameFile, syncPath, SyncObjects, validateFileMode, validateRepositoryIdentity,
+  COLLABORATION_SCRATCH_DIR, durableJson, fileKey, identifier, repositoryFileModes, sameFile, syncPath, SyncObjects, validateFileMode, validateRepositoryIdentity,
   type SyncBinding, type SyncConflict, type SyncFile, type SyncManifest, type LocalRepository,
 } from './collaboration-store'
 
@@ -53,9 +53,9 @@ export class CollaborationRuntime {
   private scratch(binding: SyncBinding, repo?: LocalRepository) {
     if (binding.directory_mode === 'MAPPED' && !repo?.git_dir) fail('COLLABORATION_REPOSITORY_IDENTITY_CHANGED')
     const root = binding.directory_mode === 'MAPPED' ? repo!.git_dir! : binding.task_root
-    const directory = path.join(root, '.traceforge-sync')
+    const directory = path.join(root, COLLABORATION_SCRATCH_DIR)
     if (fs.existsSync(directory) && fs.lstatSync(directory).isSymbolicLink()) fail('COLLABORATION_BACKUP_DIRECTORY_LINKED')
-    return child(root, '.traceforge-sync')
+    return child(root, COLLABORATION_SCRATCH_DIR)
   }
   private occupancyStamp(file: string) {
     const stat = fs.statSync(file, {bigint: true})
@@ -270,7 +270,7 @@ export class CollaborationRuntime {
         git(info.repo_root, 'fetch', '--no-tags', info.matched_remote, input.base_commit_sha)
         git(info.repo_root, 'cat-file', '-e', input.base_commit_sha + '^{commit}')
       }
-      const target = child(taskRoot, input.rel_path), branch = `traceforge/sync/${payload.task_id}/${input.task_repository_id}`
+      const target = child(taskRoot, input.rel_path), branch = `workspace/sync/${payload.task_id}/${input.task_repository_id}`
       prepareTaskWorktree({ state: this.state, task_id: payload.task_id, task_repository_id: input.task_repository_id,
         target, branch, base_commit_sha: input.base_commit_sha, repo_root: info.repo_root, common_git_dir: info.common_git_dir })
       binding.repositories.push({ ...input, files: [], mapped_repo_root: info.repo_root, local_worktree_path: target,
@@ -419,12 +419,20 @@ export class CollaborationRuntime {
     const saved = reused ? readJson(capturedFile!) : null
     const manifest: SyncManifest = saved ? saved.manifest ?? saved : this.scan(binding)
     if (manifest.session_generation < binding.metadata.session_generation) fail('COLLABORATION_CAPTURE_IDENTITY_CHANGED')
-    const inputCutSeq = saved?.input_cut_seq ?? this.scanSequence(binding, manifest)
     if (reused && ((payload.session_generation !== undefined && payload.session_generation !== manifest.session_generation)
       || (payload.session_revision !== undefined && payload.session_revision !== manifest.session_revision))) fail('COLLABORATION_CAPTURE_IDENTITY_CHANGED')
     if (payload.session_generation !== undefined) manifest.session_generation = payload.session_generation
     if (payload.session_revision !== undefined) manifest.session_revision = payload.session_revision
-    const transfer_manifest = saved?.transfer_manifest || (binding.baseline?.snapshot_id ? manifestDelta(binding.baseline, manifest) : manifest)
+    const transfer_manifest: SyncManifest = saved?.transfer_manifest || (binding.baseline?.snapshot_id ? manifestDelta(binding.baseline, manifest) : manifest)
+    if (saved) {
+      for (const { repositories } of [manifest, transfer_manifest]) {
+        for (const repo of repositories) {
+          syncPath(repo.rel_path)
+          for (const file of repo.files) syncPath(file.path)
+        }
+      }
+    }
+    const inputCutSeq = saved?.input_cut_seq ?? this.scanSequence(binding, manifest)
     if (capturedFile && !fs.existsSync(capturedFile)) durableJson(capturedFile, { manifest, input_cut_seq: inputCutSeq, transfer_manifest })
     const digests = new Set(manifest.repositories.flatMap(repo => repo.files.map(file => file.sha256)))
     return { manifest, transfer_manifest, input_cut_seq: inputCutSeq, objects: payload.include_objects === false ? [] : [...digests].map(sha256 => ({ sha256, content: this.objects.get(sha256).toString('base64') })), status: this.status(binding, reused ? undefined : manifest) }

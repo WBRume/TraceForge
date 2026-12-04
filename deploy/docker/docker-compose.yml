@@ -1,4 +1,4 @@
-# TraceForge 内部部署编排
+# 内部部署编排
 # 用法：
 #   cp .env.example .env && 修改其中的密钥 / 域名（模板由 backend/.env.example 派生）
 #   docker compose up -d --build
@@ -11,12 +11,11 @@ services:
     image: ${POSTGRES_IMAGE:-postgres:18.7-jieba-vector}
     build:
       context: ./postgres-18-jieba-vector
-    container_name: traceforge-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USER:-traceforge}
+      POSTGRES_USER: ${DB_USER:-app_user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
-      POSTGRES_DB: ${DB_NAME:-sdd_platform}
+      POSTGRES_DB: ${DB_NAME:-workspace_db}
       TZ: UTC
     volumes:
       - ./volumes/postgres:/var/lib/postgresql
@@ -28,7 +27,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: traceforge-redis
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
@@ -61,7 +59,6 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/backend.Dockerfile
-    container_name: traceforge-migrate
     command: ["alembic", "upgrade", "head"]
     working_dir: /app
     env_file:
@@ -75,7 +72,6 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/backend.Dockerfile
-    container_name: traceforge-api
     restart: unless-stopped
     env_file:
       - .env
@@ -172,8 +168,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/frontend.Dockerfile
       args:
-        TRACEFORGE_SPEECH_MODE: ${TRACEFORGE_SPEECH_MODE:-api}
-    container_name: traceforge-web
+        SPEECH_BUILD_MODE: ${SPEECH_BUILD_MODE:-api}
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-8080}:80"

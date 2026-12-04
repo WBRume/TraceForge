@@ -261,7 +261,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
     window.addEventListener('blur', blurred)
     window.addEventListener('focus', focused)
     window.addEventListener('sdd-server-changed', contextChanged)
-    window.addEventListener('traceforge-features-changed', refresh)
+    window.addEventListener('features:changed', refresh)
     document.addEventListener('visibilitychange', visibilityChanged)
   })
   onBeforeUnmount(() => {
@@ -271,7 +271,7 @@ export function useSpeechInput(options: { disabled: () => boolean; contextKey: (
     window.removeEventListener('blur', blurred)
     window.removeEventListener('focus', focused)
     window.removeEventListener('sdd-server-changed', contextChanged)
-    window.removeEventListener('traceforge-features-changed', refresh)
+    window.removeEventListener('features:changed', refresh)
     document.removeEventListener('visibilitychange', visibilityChanged)
   })
   return { mode, ready, state, error, connecting, seconds, level, busy, visible, start, stop, cancel: () => cancel() }

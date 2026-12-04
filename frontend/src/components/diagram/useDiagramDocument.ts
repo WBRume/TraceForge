@@ -8,7 +8,7 @@ import {
 } from './diagramModel'
 import type { Point } from '@/utils/canvasViewport'
 
-const draftKey = 'traceforge.drawing.draft.v1'
+const draftKey = 'drawing.draft.v1'
 const historyLimit = 50
 type Selection = { nodes: ReadonlySet<string>; edge: string | null }
 const emptySelection = (): Selection => ({ nodes: new Set(), edge: null })

@@ -1,5 +1,5 @@
 """
-TraceForge Platform - Database Engine & Session
+Tolfane - Database Engine & Session
 """
 
 from sqlalchemy import create_engine

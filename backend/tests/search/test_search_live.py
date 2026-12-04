@@ -41,9 +41,9 @@ pytestmark = pytest.mark.skipif(os.getenv("SEARCH_LIVE_TESTS") != "1", reason="o
 def postgres_db(monkeypatch):
     import app.database as database
 
-    name = "traceforge_search_test_" + uuid4().hex[:12]
+    name = "workspace_search_test_" + uuid4().hex[:12]
     original = create_engine(settings.DATABASE_URL, isolation_level="AUTOCOMMIT")
-    assert name.startswith("traceforge_search_test_")
+    assert name.startswith("workspace_search_test_")
     with original.begin() as conn:
         conn.execute(text(f"CREATE DATABASE {name}"))
     engine = create_engine(original.url.set(database=name), pool_size=4, max_overflow=0)
@@ -68,7 +68,7 @@ def test_postgres_full_text_indexes_and_searches_with_vector_profile_disabled(po
     monkeypatch.setattr(settings, "SEARCH_ENABLED", True)
     monkeypatch.setattr(settings, "SEARCH_BACKEND", "postgresql_lexical")
     monkeypatch.setattr(settings, "SEARCH_EMBEDDING_API_KEY", "unused-key")
-    monkeypatch.setattr(settings, "SEARCH_SESSION_NAMESPACE", "traceforge:search:test:" + uuid4().hex)
+    monkeypatch.setattr(settings, "SEARCH_SESSION_NAMESPACE", "search:session:test:" + uuid4().hex)
     embed_query = AsyncMock(side_effect=AssertionError("full-text mode called the vector model"))
     monkeypatch.setattr(service, "embed_query", embed_query)
 
@@ -115,10 +115,10 @@ def test_postgres_full_text_indexes_and_searches_with_vector_profile_disabled(po
 def test_postgres_es_embedding_pipeline_and_tombstone(postgres_db, monkeypatch):
     engine, factory = postgres_db
     monkeypatch.setattr(settings, "SEARCH_BACKEND", "elasticsearch")
-    name = "traceforge-search-test-" + uuid4().hex[:12]
+    name = "workspace-search-test-" + uuid4().hex[:12]
     profile_id = str(uuid4())
     monkeypatch.setattr(settings, "SEARCH_ENABLED", True)
-    monkeypatch.setattr(settings, "SEARCH_SESSION_NAMESPACE", "traceforge:search:test:" + uuid4().hex)
+    monkeypatch.setattr(settings, "SEARCH_SESSION_NAMESPACE", "search:session:test:" + uuid4().hex)
     profile = {
         "id": profile_id,
         "endpoint": "https://api.siliconflow.cn/v1/embeddings",
@@ -226,7 +226,7 @@ def test_postgres_es_embedding_pipeline_and_tombstone(postgres_db, monkeypatch):
 
 
 def test_real_redis_snapshot_quota_isolation_expiry(monkeypatch):
-    monkeypatch.setattr(settings, "SEARCH_SESSION_NAMESPACE", "traceforge:search:test:" + uuid4().hex)
+    monkeypatch.setattr(settings, "SEARCH_SESSION_NAMESPACE", "search:session:test:" + uuid4().hex)
 
     async def check():
         tokens = []
@@ -253,7 +253,7 @@ def test_real_redis_snapshot_quota_isolation_expiry(monkeypatch):
 
 
 def test_real_python_rrf_on_basic_license():
-    name = "traceforge-search-test-" + uuid4().hex[:12]
+    name = "workspace-search-test-" + uuid4().hex[:12]
 
     async def check():
         async with create_client() as es:

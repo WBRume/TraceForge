@@ -1,5 +1,5 @@
 {
-  "name": "@traceforge/dsh-playbook-guard",
+  "name": "dsh-playbook-guard",
   "version": "1.0.0",
   "type": "module",
   "private": true,

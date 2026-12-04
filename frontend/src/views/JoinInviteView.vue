@@ -99,7 +99,7 @@ onMounted(async () => {
 <template>
   <div class="join-page">
     <div class="join-card">
-      <div class="join-brand">TraceForge</div>
+      <div class="join-brand">Tolfane</div>
 
       <div v-if="loading" class="join-loading">
         <span class="join-spinner"></span>

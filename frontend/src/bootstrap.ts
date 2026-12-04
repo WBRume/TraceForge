@@ -22,5 +22,5 @@ void startApp().catch(error => {
   console.error('Failed to initialize desktop runtime', error)
   const root = document.getElementById('app')
   if (root) root.textContent = '桌面服务启动失败，请重启应用。'
-  window.dispatchEvent(new Event('traceforge:app-ready'))
+  window.dispatchEvent(new Event('app:ready'))
 })

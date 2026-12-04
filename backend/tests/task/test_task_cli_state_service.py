@@ -302,7 +302,7 @@ def test_run_bootstrap_for_job_passes_attempt_identity_to_bridge(monkeypatch):
             run_token="run-1",
             expected_input_revision="spec-v1",
             env_overrides={
-                "TRACEFORGE_RUN_TOKEN": "run-1",
+                "AGENT_RUN_TOKEN": "run-1",
                 "AI_JOB_ID": "job-1",
                 "WORKER_BOOT_ID": "boot-1",
             },
@@ -315,7 +315,7 @@ def test_run_bootstrap_for_job_passes_attempt_identity_to_bridge(monkeypatch):
         "run_token": "run-1",
         "expected_input_revision": "spec-v1",
         "env_overrides": {
-            "TRACEFORGE_RUN_TOKEN": "run-1",
+            "AGENT_RUN_TOKEN": "run-1",
             "AI_JOB_ID": "job-1",
             "WORKER_BOOT_ID": "boot-1",
         },

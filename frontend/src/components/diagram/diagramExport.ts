@@ -49,7 +49,7 @@ export async function diagramFile(doc: DiagramDocument, format: DiagramFormat, r
   const stem = doc.title.replace(/[\u0000-\u001f\\/:*?"<>|]/g, '_').replace(/[. ]+$/, '') || 'diagram'
   const suggestedName = stem + '.' + format
   let blob: Blob
-  if (format === 'tfdiagram') blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
+  if (format === 'diagram') blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
   else {
     const svg = render()
     blob = format === 'png' ? await png(svg) : new Blob([svg.markup], { type: 'image/svg+xml' })

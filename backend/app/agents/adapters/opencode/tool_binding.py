@@ -22,12 +22,10 @@ async def scoped_request(backend, request, binding, *, tool_names, scoped_direct
     if not scoped_directory and urlparse(backend.server_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise AgentConfigurationError("DOMAIN_TOOLS_REQUIRE_COLOCATED_OPENCODE")
     client = await backend._ensure_client()
-    scratch = (
-        nullcontext(scoped_directory) if scoped_directory else tempfile.TemporaryDirectory(prefix="traceforge-domain-")
-    )
+    scratch = nullcontext(scoped_directory) if scoped_directory else tempfile.TemporaryDirectory(prefix="domain-tools-")
     with scratch as directory:
         location = {"location[directory]": directory}
-        endpoint = backend.server_url + "/api/experimental/mcp/traceforge_domain"
+        endpoint = backend.server_url + "/api/experimental/mcp/domain_tools"
         session_id = request.session_id
         permissions = []
         if session_id:
@@ -102,7 +100,7 @@ async def wait_connected(backend, client, location):
                 (
                     item.get("status", {})
                     for item in response.json().get("data", [])
-                    if item.get("name") == "traceforge_domain"
+                    if item.get("name") == "domain_tools"
                 ),
                 {},
             )

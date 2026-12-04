@@ -1,4 +1,4 @@
-"""Standalone ASGI service. No TraceForge API workers or database sessions."""
+"""Standalone ASGI service. No Tolfane API workers or database sessions."""
 
 import asyncio
 import hashlib
@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="TraceForge workspace-agent",
+    title="Tolfane workspace-agent",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,

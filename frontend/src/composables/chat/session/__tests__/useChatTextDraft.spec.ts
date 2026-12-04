@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { effectScope, shallowRef } from 'vue'
 import { type ChatDraftScope, useChatTextDraft } from '../useChatTextDraft'
 
-const taskA: ChatDraftScope = ['https://traceforge.example', 'user-a', 'workspace-a', 'task-a']
+const taskA: ChatDraftScope = ['https://workspace.example', 'user-a', 'workspace-a', 'task-a']
 const scopes: ReturnType<typeof effectScope>[] = []
 
 beforeEach(() => localStorage.clear())

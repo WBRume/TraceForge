@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { gitRaw } from './filesystem'
-import { validateRepositoryIdentity, type LocalRepository, type SyncRepository, type SyncObjects } from './collaboration-store'
+import { COLLABORATION_SCRATCH_DIR, isCollaborationScratchPart, validateRepositoryIdentity, type LocalRepository, type SyncRepository, type SyncObjects } from './collaboration-store'
 import { captureAllowlist, captureCollaborationGit, disconnectedChanges, type GitScanMetrics } from './collaboration-git'
 import { prefetchCapture, reserveCaptureBudget, type CaptureBudget, type PreparedCapture } from './collaboration-prefetch'
 import type { Part } from './git-snapshots'
@@ -41,7 +41,7 @@ export class CollaborationIndex {
     this.flushed.clear()
     await Promise.all([...this.indexes].map(async ([key, index]) => {
       if (!index.watcher || (taskId && index.taskId !== taskId)) return
-      const name = '.traceforge-sync-barrier-' + randomUUID(), file = path.join(index.root, name)
+      const name = `${COLLABORATION_SCRATCH_DIR}-barrier-${randomUUID()}`, file = path.join(index.root, name)
       await new Promise<void>(resolve => {
         const finish = (ok: boolean) => { clearTimeout(timer); index.barrier = undefined; if (ok) this.flushed.add(key); else index.gap = true; resolve() }
         const timer = setTimeout(() => finish(false), 500)
@@ -65,7 +65,7 @@ export class CollaborationIndex {
       try {
         index.watcher = fs.watch(repo.local_worktree_path, { recursive: true, persistent: false }, (_kind, name) => {
           if (watched.barrier && name?.toString() === watched.barrier.name) { watched.barrier.done(); return }
-          if (name?.toString().split(/[\\/]/).some(part => part.startsWith('.traceforge-sync'))) return
+          if (name?.toString().split(/[\\/]/).some(isCollaborationScratchPart)) return
           const relative = name?.toString().replaceAll('\\', '/')
           if (relative?.startsWith('.git/') && !/^\.git\/(?:HEAD|index|config|packed-refs|refs\/.*|info\/exclude)$/.test(relative)) return
           watched.revision++; watched.prepared?.dispose(); watched.prepared = undefined

@@ -31,12 +31,12 @@ pytestmark = pytest.mark.live_revert
 
 
 def test_live_revert_prerequisites_use_redis_and_real_provider_endpoints():
-    if os.environ.get("TRACEFORGE_LIVE_REVERT") != "1":
-        pytest.skip("set TRACEFORGE_LIVE_REVERT=1 to probe live undo prerequisites")
+    if os.environ.get("LIVE_SESSION_REVERT_TEST") != "1":
+        pytest.skip("set LIVE_SESSION_REVERT_TEST=1 to probe live undo prerequisites")
 
     async def probe() -> None:
         # Reset the cached provider so this test observes the same settings
-        # used by a freshly started TraceForge process.
+        # used by a freshly started Tolfane process.
         distributed_lock._PROVIDER = None
         lock_provider = await distributed_lock.get_lock_provider()
         assert str(settings.DISTRIBUTED_LOCK_BACKEND).lower() == "redis"
@@ -93,8 +93,8 @@ def _git(cwd: str, *args: str) -> None:
 @pytest.mark.parametrize("provider_name", ["claude-code", "dsh", "opencode"])
 def test_live_provider_revert_forgets_old_context_and_accepts_re_edit(provider_name: str):
     """Run the provider-level acceptance scenario against isolated temporary state."""
-    if os.environ.get("TRACEFORGE_LIVE_REVERT") != "1":
-        pytest.skip("set TRACEFORGE_LIVE_REVERT=1 to run provider undo acceptance")
+    if os.environ.get("LIVE_SESSION_REVERT_TEST") != "1":
+        pytest.skip("set LIVE_SESSION_REVERT_TEST=1 to run provider undo acceptance")
 
     async def run_scenario() -> None:
         old_secret = f"TF_FORGET_{uuid.uuid4().hex}"
@@ -109,15 +109,15 @@ def test_live_provider_revert_forgets_old_context_and_accepts_re_edit(provider_n
         checkpoint_root: str | None = None
         project_path: str | None = None
         forked_provider_session_id: str | None = None
-        temporary_root = tempfile.mkdtemp(prefix="traceforge-live-undo-")
+        temporary_root = tempfile.mkdtemp(prefix="session-live-undo-")
         first = second = reedited = None
         edited_result = ""
         try:
             project_path = os.path.join(temporary_root, "task")
             os.makedirs(project_path)
             _git(project_path, "init")
-            _git(project_path, "config", "user.email", "traceforge-live@example.test")
-            _git(project_path, "config", "user.name", "TraceForge Live")
+            _git(project_path, "config", "user.email", "opencode-live@example.test")
+            _git(project_path, "config", "user.name", "Tolfane Live")
             marker_path = os.path.join(project_path, "before.txt")
             with open(marker_path, "w", encoding="utf-8") as marker:
                 marker.write("baseline\n")
@@ -211,7 +211,7 @@ def test_live_provider_revert_forgets_old_context_and_accepts_re_edit(provider_n
                 )
                 if provider_name == "dsh":
                     # The deployed Web Host has no unload endpoint.  Validate
-                    # the same TraceForge isolation path used by task undo:
+                    # the same Tolfane isolation path used by task undo:
                     # restore the prefix, fork it to a cold identity, then
                     # reconnect with a fresh adapter so the old live Agent is
                     # never reused.

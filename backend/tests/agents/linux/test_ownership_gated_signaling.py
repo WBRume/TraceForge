@@ -150,8 +150,8 @@ async def test_exact_token_does_not_authorize_killing_other_token_group_members(
     """同数字组内的其他 token/无 token 成员：精确命中绝不升级整组 SIGKILL。"""
     token = str(uuid.uuid4())
     source = """import os, subprocess, json, time
-a = subprocess.Popen(["/bin/sleep", "120"], env={**os.environ, "TRACEFORGE_RUN_TOKEN": os.environ["AUDIT_TOKEN"]})
-b = subprocess.Popen(["/bin/sleep", "120"], env={**os.environ, "TRACEFORGE_RUN_TOKEN": "other-" + os.environ["AUDIT_TOKEN"]})
+a = subprocess.Popen(["/bin/sleep", "120"], env={**os.environ, "AGENT_RUN_TOKEN": os.environ["AUDIT_TOKEN"]})
+b = subprocess.Popen(["/bin/sleep", "120"], env={**os.environ, "AGENT_RUN_TOKEN": "other-" + os.environ["AUDIT_TOKEN"]})
 print(json.dumps([a.pid, b.pid]), flush=True)
 time.sleep(120)
 """

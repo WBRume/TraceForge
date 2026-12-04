@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const checkerSource = fileURLToPath(new URL('../check-file-lines.mjs', import.meta.url))
 
 function inProject(run) {
-  const repository = mkdtempSync(join(tmpdir(), 'traceforge-vue-lines-'))
+  const repository = mkdtempSync(join(tmpdir(), 'vue-file-lines-'))
   try {
     execFileSync('git', ['init', '-q', repository], { windowsHide: true })
     const project = join(repository, 'frontend')
@@ -113,7 +113,7 @@ test('empty files and Unicode line separators use physical line counting', () =>
 })
 
 test('blocks the gate when the Git inventory is unavailable', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'traceforge-no-git-'))
+  const directory = mkdtempSync(join(tmpdir(), 'file-lines-no-git-'))
   try {
     const scripts = join(directory, 'scripts')
     mkdirSync(scripts)

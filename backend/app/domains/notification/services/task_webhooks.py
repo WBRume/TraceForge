@@ -61,7 +61,7 @@ async def _post_webhook(url, body, event_id):
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(3.0), follow_redirects=False, trust_env=False) as client:
             async with client.stream(
-                "POST", validate_url(url), json=body, headers={"X-TraceForge-Event-Id": event_id}
+                "POST", validate_url(url), json=body, headers={"X-Webhook-Event-Id": event_id}
             ) as response:
                 if not 200 <= response.status_code < 300:
                     return False, f"HTTP {response.status_code}"

@@ -12,8 +12,8 @@ export type WsFrameResult =
   | { kind: 'ignore' }
   | { kind: 'resync'; reason: string; frame: any }
 
-const CLIENT_ID_KEY = 'traceforge.ws.client_id'
-const CURSORS_KEY = 'traceforge.ws.cursors'
+const CLIENT_ID_KEY = 'ws.client_id'
+const CURSORS_KEY = 'ws.cursors'
 const RECENT_EVENT_LIMIT = 128
 
 const readJson = <T>(key: string, fallback: T): T => {

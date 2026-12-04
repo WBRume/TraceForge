@@ -139,7 +139,7 @@ describe('LocalServiceForm Component (Scheme 2: Stepper Flow with BaseSelect)', 
     vi.mocked(getSddDesktop).mockReturnValue(null)
     const wrapper = mount(LocalServiceForm, { props: { workspaceId: 'ws-123' } })
     await flushPromises()
-    expect(wrapper.text()).toContain('请使用 TraceForge 客户端')
+    expect(wrapper.text()).toContain('请使用 Tolfane 客户端')
     expect(wrapper.find('form').exists()).toBe(false)
     expect(api.get).not.toHaveBeenCalled()
     expect(api.post).not.toHaveBeenCalled()

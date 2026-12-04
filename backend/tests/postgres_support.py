@@ -12,12 +12,12 @@ from sqlalchemy.engine import Engine, make_url
 
 @contextmanager
 def temporary_postgres_schema() -> Iterator[Engine]:
-    value = os.environ.get("TRACEFORGE_TEST_POSTGRES_URL", "").strip()
+    value = os.environ.get("TEST_POSTGRES_URL", "").strip()
     if not value:
-        pytest.skip("TRACEFORGE_TEST_POSTGRES_URL not set")
+        pytest.skip("TEST_POSTGRES_URL not set")
     url = make_url(value)
     if url.get_backend_name() != "postgresql":
-        raise ValueError("TRACEFORGE_TEST_POSTGRES_URL must point to PostgreSQL")
+        raise ValueError("TEST_POSTGRES_URL must point to PostgreSQL")
     url = url.set(drivername="postgresql+psycopg")
     schema = f"tf_test_{uuid4().hex}"
     admin = create_engine(url, connect_args={"connect_timeout": 5})

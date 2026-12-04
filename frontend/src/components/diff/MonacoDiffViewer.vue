@@ -100,7 +100,7 @@ function handleDiffMount(editor: Monaco.editor.IStandaloneDiffEditor, monaco: ty
       if (line === hoveredLine) return
       hoveredLine = line
       glyphs.set(line ? [{ range: new monaco.Range(line, 1, line, 1), options: {
-        glyphMarginClassName: 'traceforge-open-in-ide',
+        glyphMarginClassName: 'diff-open-in-ide',
         glyphMarginHoverMessage: { value: props.ideTitle || '在 IDE 中打开本地文件' },
       } }] : [])
     }), pane.onMouseLeave(() => { hoveredLine = 0; glyphs.clear() }), pane.onMouseDown(event => {
@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-:deep(.traceforge-open-in-ide) {
+:deep(.diff-open-in-ide) {
   cursor: pointer;
   background: center / 13px 13px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%230284c7' stroke-width='1.5'%3E%3Cpath d='M9 2h5v5M14 2 7 9M7 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V9'/%3E%3C/svg%3E");
 }

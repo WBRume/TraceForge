@@ -37,7 +37,7 @@ from app.agents.supervision.model import (
 )
 
 # 命令标记：用于 run-token 发现结果的补充身份校验（doc 7.3.4）。
-_TOKEN_PROCESS_COMMAND_MARKERS = ("claude", "node", "traceforge")
+_TOKEN_PROCESS_COMMAND_MARKERS = ("claude", "node")
 
 
 @dataclass(frozen=True)
@@ -83,7 +83,7 @@ def probe_persisted_root_sync(
       该 PID 上（绝不对此 PID 发信号），原树是否存在由 group/token 探测
       回答；
     - 存活且身份匹配 -> LIVE（``check_command_marker`` 时要求可识别的
-      TraceForge Agent 命令行，防止对身份相近的无关进程发信号）；
+      Tolfane Agent 命令行，防止对身份相近的无关进程发信号）；
     - 存活但 create time 不可读 -> LIVE 但身份未证实（不得发信号）；
     - AccessDenied / 其他 psutil 或系统错误 -> UNKNOWN。
     """
@@ -158,7 +158,7 @@ def probe_persisted_root_sync(
             try:
                 command = " ".join(proc.cmdline()).lower()
             except (psutil.Error, OSError, ValueError) as exc:
-                # 命令行不可读：无法核实该存活 PID 属于 TraceForge，禁止发信号。
+                # 命令行不可读：无法核实该存活 PID 属于 Tolfane，禁止发信号。
                 return PersistedProcessSnapshot(
                     state=ProcessProbeState.LIVE,
                     live_pids=(pid,),
@@ -172,7 +172,7 @@ def probe_persisted_root_sync(
                     live_pids=(pid,),
                     root_identity_matches=identity_matches,
                     failure_code="PID_OWNERSHIP_UNVERIFIED",
-                    error_message=(f"PID {pid} is not an identifiable TraceForge Agent process"),
+                    error_message=(f"PID {pid} is not an identifiable Tolfane Agent process"),
                 )
         return PersistedProcessSnapshot(
             state=ProcessProbeState.LIVE,

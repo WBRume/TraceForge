@@ -66,7 +66,7 @@ async def configure(http):
 
 
 async def create_index(es, name, profile_id=None):
-    if not re.fullmatch(r"traceforge-search-[a-z0-9-]{1,90}", name):
+    if not re.fullmatch(r"workspace-search-[a-z0-9-]{1,90}", name):
         raise ValueError("SEARCH_INVALID_INDEX_NAME")
 
     def read(db):

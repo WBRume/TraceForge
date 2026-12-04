@@ -69,7 +69,7 @@ def store_image(db: Session, task: SddTask, actor_id: str, filename: str, raw: b
         raise ChatImageError("图片文件损坏", 422) from exc
 
     digest = sha256(filename.encode() + b"\x00" + raw).hexdigest()
-    image_id = str(uuid5(NAMESPACE_URL, f"traceforge/task-chat-image/{task.id}/{actor_id}/{digest}"))
+    image_id = str(uuid5(NAMESPACE_URL, f"task-chat-image/{task.id}/{actor_id}/{digest}"))
     db.query(SddTask.id).filter_by(id=task.id).with_for_update().one()
     existing = db.get(TaskChatImage, image_id)
     if existing is not None:

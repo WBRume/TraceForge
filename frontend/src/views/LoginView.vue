@@ -99,7 +99,7 @@ onMounted(() => {
     <div class="auth-card glass-panel">
       <div class="auth-header">
         <h2>{{ isLoginMode ? 'Welcome Back' : 'Create Account' }}</h2>
-        <p class="subtitle">TraceForge Platform</p>
+        <p class="subtitle">Tolfane</p>
       </div>
 
       <form @submit.prevent="handleSubmit" class="auth-form">

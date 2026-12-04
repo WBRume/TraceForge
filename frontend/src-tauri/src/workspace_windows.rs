@@ -251,7 +251,7 @@ pub fn request(app: &AppHandle, payload: &Value) -> Reply {
         let opener = app.clone();
         let window =
             tauri::WebviewWindowBuilder::new(app, id, WebviewUrl::App("index.html".into()))
-                .title("TraceForge")
+                .title("Tolfane")
                 .inner_size(DETACHED_WIDTH, DETACHED_HEIGHT)
                 .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
                 .center()

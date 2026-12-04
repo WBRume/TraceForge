@@ -281,12 +281,12 @@ onBeforeUnmount(() => {
     <footer class="footer">
       <div class="footer-content">
         <div class="footer-brand">
-          <span class="logo-text-small">TraceForge</span>
+          <span class="logo-text-small">Tolfane</span>
           <span class="footer-sep">·</span>
           <p>{{ $t('portal.footer_tagline') }}</p>
         </div>
         <div class="footer-copy">
-          &copy; 2026 TraceForge. Built for Professionals.
+          &copy; 2026 Tolfane. Built for Professionals.
         </div>
       </div>
     </footer>

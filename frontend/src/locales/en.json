@@ -201,7 +201,7 @@
     "no": "No"
   },
   "portal": {
-    "title": "TraceForge",
+    "title": "Tolfane",
     "subtitle": "Development Asset Management · AI Traceable Collaboration",
     "hero_title_top": "Traceable AI Coding,",
     "hero_title_accent": "Built on Real Collaboration",
@@ -253,13 +253,13 @@
           "tag_maya": "+ Maya",
           "status_merged": "Merged & Sent",
           "hint_wait": "Waiting for teammates to append into shared draft…",
-          "hint_ready": "3 inputs appended cleanly — merging to TraceForge AI"
+          "hint_ready": "3 inputs appended cleanly — merging to Tolfane AI"
         },
         "roles": {
           "merged": "Merged Prompt · Sent",
           "collaborator": "Lin · Collaborator",
           "owner": "Alex · Steer",
-          "ai": "TraceForge AI"
+          "ai": "Tolfane AI"
         },
         "merged_msg": "Refactor guard: block empty token, reject expired JWT (401), add 401 tests.",
         "collab_msg": "Please also allow 30s refresh grace window",
@@ -371,7 +371,7 @@
     },
     "version_badge": "Full-Chain Engineering Collaboration · Traceable Assets",
     "show_demo": "Explore Architecture",
-    "footer_tagline": "TraceForge · Digitized & Traceable Engineering Platform",
+    "footer_tagline": "Tolfane · Digitized & Traceable Engineering Platform",
     "email_placeholder": "name{'@'}example.com",
     "password_placeholder": "******",
     "switch_lang_title": "Switch to Chinese"
@@ -466,7 +466,7 @@
     "theme_desc": "Customize the interface theme and display mode.",
     "connected_accounts": {
       "title": "Connected Accounts",
-      "subtitle": "Manage third-party accounts linked to your TraceForge account.",
+      "subtitle": "Manage third-party accounts linked to your Tolfane account.",
       "bound_title": "Linked accounts",
       "bound_empty": "No third-party accounts are linked yet.",
       "bound_at": "Linked on {date}",
@@ -498,7 +498,7 @@
       "repo_row_hint": "Choose the locally cloned directory for each repository",
       "title": "Local Development",
       "subtitle": "Configure this workspace's local repository mapping.",
-      "description": "Configure the local code repository mapping for this workspace. TraceForge keeps the same routes for cloud capabilities, while local Git and Apply Patch are enabled in the desktop client.",
+      "description": "Configure the local code repository mapping for this workspace. Tolfane keeps the same routes for cloud capabilities, while local Git and Apply Patch are enabled in the desktop client.",
       "mode_desktop": "Desktop",
       "mode_web": "Web Debug",
       "web_disabled": "Web debug mode does not expose local Git or command execution. Use the desktop client to bind a local repository and apply patches.",
@@ -531,7 +531,7 @@
       "config_source_desc": "Local Path is required and should point to the enterprise repository already cloned on this machine. The system reads remote.origin.url and requires it to match this workspace's Git repository URL. The cloud backend URL is preset by the client build; this development build uses http://localhost:8000.",
       "remove_confirm_title": "Remove Local Repository Link",
       "remove_confirm_message": "Remove the link between this workspace and the local repository directory?",
-      "remove_confirm_description": "This only deletes the mapping saved by the TraceForge client. It will not delete local files, run git commands, or affect the remote repository.",
+      "remove_confirm_description": "This only deletes the mapping saved by the Tolfane client. It will not delete local files, run git commands, or affect the remote repository.",
       "current_local_path": "Current Local Path",
       "keep_mapping": "Keep Link",
       "remove_success": "Local repository link removed",
@@ -4173,7 +4173,7 @@
         "resolving": "Processing, please wait..."
       },
       "messages": {
-        "already_bound": "This {provider} account is already bound to your TraceForge account",
+        "already_bound": "This {provider} account is already bound to your Tolfane account",
         "bind_success": "{provider} account bound successfully"
       },
       "actions": {
@@ -4190,7 +4190,7 @@
         "ticket_locked": "Too many attempts. Please retry in 15 minutes.",
         "password_invalid": "Incorrect email or password",
         "email_taken": "This email is already registered. Sign in and bind it in Settings, or use a different email.",
-        "identity_conflict": "This third-party account is already bound to another TraceForge account.",
+        "identity_conflict": "This third-party account is already bound to another Tolfane account.",
         "no_password": "This account has no password set. Please set a password first.",
         "email_not_allowed": "This email domain is not allowed for registration.",
         "provider_not_found": "This sign-in method does not exist.",
@@ -5038,7 +5038,7 @@
     "preparationRequired": "Local repositories need collaboration checks",
     "deliveryRetryRequired": "Code delivery failed. Retry required.",
     "preparationRetryHint": "Cloud collaboration is enabled, but this device is not ready. Retry checks HEAD and cleanliness for every mapped repository before establishing the local baseline.",
-    "restartDesktop": "Restart TraceForge to load mapped-repository collaboration. Reloading the page does not update the local runtime.",
+    "restartDesktop": "Restart Tolfane to load mapped-repository collaboration. Reloading the page does not update the local runtime.",
     "mappingCheckFailed": "Repository checks failed. Resolve the issues below, then retry.",
     "headMismatch": "Local HEAD differs from the task base commit. Align the repository yourself or create a task from the current commit.",
     "worktreeDirty": "The repository is not clean. Resolve staged, unstaged and untracked changes before enabling collaboration.",
@@ -5087,7 +5087,7 @@
     "unified": "Unified diff",
     "absent": "File absent",
     "readonly": "Read-only comparison; does not apply code",
-    "desktopRequired": "Use a supported TraceForge desktop client to enable collaboration. The Agent remains on the server.",
+    "desktopRequired": "Use a supported Tolfane desktop client to enable collaboration. The Agent remains on the server.",
     "reviewTitle": "Review local synchronization repositories",
     "reviewHint": "Edit and synchronize directly in the mapped repositories. Every local HEAD must match its task base commit and every working tree must be clean before enabling collaboration.",
     "base": "Cloud task base commit",
@@ -5098,7 +5098,7 @@
     "configureMappings": "Configure repository mappings",
     "confirmEnable": "Check and enable collaboration",
     "enabling": "Enabling, please wait",
-    "originalUntouched": "TraceForge does not fetch commits, switch branches or clean local changes automatically. Once enabled, conflict-free cloud changes are written to these repositories; conflicts require confirmation to restore.",
+    "originalUntouched": "Tolfane does not fetch commits, switch branches or clean local changes automatically. Once enabled, conflict-free cloud changes are written to these repositories; conflicts require confirmation to restore.",
     "openDirectory": "Open local repository",
     "observer": "You are observing. The bound driver handles file writes and input handoff.",
     "views": "Code views",
@@ -5175,7 +5175,7 @@
       "thisDevice": "This device · Connected",
       "otherDevice": "Another desktop client",
       "deviceOffline": "Disconnected",
-      "reconnectElsewhereHint": "Reconnect the local repositories in TraceForge Desktop using the account that enabled collaboration.",
+      "reconnectElsewhereHint": "Reconnect the local repositories in Tolfane Desktop using the account that enabled collaboration.",
       "deviceDetails": "View sync device",
       "activeDeviceHint": "Another desktop is syncing. Close that client and wait for its connection to expire before reconnecting here. You can view Agent changes now.",
       "reconnectHint": "Check local repositories against the current task version before resuming. Local edits are retained and conflicts handled individually.",

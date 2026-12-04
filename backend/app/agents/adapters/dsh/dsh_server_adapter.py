@@ -1,7 +1,7 @@
 """DSH Web Host Agent backend（Server 模式）。
 
 以 `dsh web --no-open --host 127.0.0.1 --port N` 启动的 DSH Web Host 暴露了
-完整的 HTTP + WebSocket API。TraceForge 通过可选的 launch token/cookie 建立
+完整的 HTTP + WebSocket API。Tolfane 通过可选的 launch token/cookie 建立
 同一浏览器认证会话后直接驱动：
 
 - `POST /api/<method>`：JSON 信封 RPC（session.list / session.create / session.prompt /
@@ -9,7 +9,7 @@
 - `GET(ws) /api/events.mux`：全会话事件下行流（assistant chunk / tool call / usage）
 - 冷会话在 prompt 时自动 `ctx.agents.resume`，天然支持跨进程多轮续会话
 
-Web Host server 模式是 dsh 在 TraceForge 中的唯一接入方式（headless CLI 已移除），
+Web Host server 模式是 dsh 在 Tolfane 中的唯一接入方式（headless CLI 已移除），
 支持 resume、工具事件、token usage、流式文本与多轮。
 会话 fork 复用文件级实现（session_files），因为原生 session.fork 继承源会话
 cwd，而评审线程需要落在自己的工作目录。
@@ -139,7 +139,7 @@ def map_dsh_event(raw_event: dict[str, Any]) -> AgentEvent | None:
 
     if etype == "request/header":
         # DSH records the effective model selected for this request before the
-        # model response is produced.  TraceForge observes this event; it does
+        # model response is produced.  Tolfane observes this event; it does
         # not query or configure the model itself.
         header = data.get("header") if isinstance(data.get("header"), dict) else {}
         config = header.get("config") if isinstance(header.get("config"), dict) else {}

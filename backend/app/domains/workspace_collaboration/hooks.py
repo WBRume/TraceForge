@@ -242,7 +242,7 @@ def minimal_context(accepted) -> str:
     snapshot = accepted.get("input_snapshot_id") or accepted.get("snapshot_id") or ""
     revision = accepted.get("workspace_revision", "")
     return (
-        "\n\n[TraceForge 本地协同输入]\n"
+        "\n\n[Tolfane 本地协同输入]\n"
         f"输入版本: {snapshot}; 工作区版本: {revision}。\n"
         "任务工作目录已包含本轮确认的本地修改。请重新读取相关代码，不复用上一轮的文件内容；"
         "用户在执行期间新增的本地修改不会注入本轮。\n"

@@ -1,5 +1,5 @@
 // npm run build:electron:main && node electron/tests/collaborationStartup.smoke.cjs
-// TF_COLLAB_TEST_ROOT retains fixtures; TF_COLLAB_TEST_PORT exercises a specific legacy port.
+// COLLAB_TEST_ROOT retains fixtures; COLLAB_TEST_PORT exercises a specific legacy port.
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -14,13 +14,13 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, windowsHide: true
 
 if (!process.versions.electron) {
   ;(async () => {
-    const root = process.env.TF_COLLAB_TEST_ROOT || fs.mkdtempSync(path.join(os.tmpdir(), 'tf-collab-startup-'))
+    const root = process.env.COLLAB_TEST_ROOT || fs.mkdtempSync(path.join(os.tmpdir(), 'tf-collab-startup-'))
     const state = path.join(root, 'profile', 'local-resources', key)
     assert.equal(fs.existsSync(state), false, 'Use a new test directory; never overwrite an existing profile')
     const blocker = createServer()
     await new Promise((resolve, reject) => { blocker.once('error', reject); blocker.listen(0, '0.0.0.0', resolve) })
     try {
-      const port = Number(process.env.TF_COLLAB_TEST_PORT || blocker.address().port)
+      const port = Number(process.env.COLLAB_TEST_PORT || blocker.address().port)
       fs.mkdirSync(state, { recursive: true })
       fs.writeFileSync(path.join(state, 'host.json'), JSON.stringify({ state_root: state, allowed_roots: [root],
         token: 'x'.repeat(32), agent_token: 'y'.repeat(32), port, agent_port: port + 1, advertised_host: '127.0.0.1' }))
@@ -36,7 +36,7 @@ if (!process.versions.electron) {
       })
       fs.writeFileSync(path.join(root, 'repositories.json'), JSON.stringify(repositories))
       for (const phase of ['initial', 'restart']) {
-        const env = { ...process.env, TF_COLLAB_TEST_ROOT: root, TF_COLLAB_TEST_PHASE: phase }
+        const env = { ...process.env, COLLAB_TEST_ROOT: root, COLLAB_TEST_PHASE: phase }
         delete env.ELECTRON_RUN_AS_NODE; delete env.VITE_DEV_SERVER_URL
         const result = spawnSync(require('electron'), [__filename], { env, windowsHide: true, encoding: 'utf8', timeout: 120_000 })
         fs.writeFileSync(path.join(root, `${phase}.log`), result.stdout + result.stderr)
@@ -46,10 +46,10 @@ if (!process.versions.electron) {
         assert.doesNotMatch(result.stderr, /Error occurred in handler for 'sdd:collaboration:execute'/)
         process.stdout.write(result.stdout)
       }
-      console.log(JSON.stringify({ ok: true, legacy_port: port, retained: !!process.env.TF_COLLAB_TEST_ROOT, root }))
+      console.log(JSON.stringify({ ok: true, legacy_port: port, retained: !!process.env.COLLAB_TEST_ROOT, root }))
     } finally {
       await new Promise(resolve => blocker.close(resolve))
-      if (!process.env.TF_COLLAB_TEST_ROOT) {
+      if (!process.env.COLLAB_TEST_ROOT) {
         const target = path.resolve(root)
         if (path.dirname(target) !== path.resolve(os.tmpdir()) || !path.basename(target).startsWith('tf-collab-startup-')) throw new Error('Invalid test root')
         fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -58,7 +58,7 @@ if (!process.versions.electron) {
   })().catch(error => { console.error(error); process.exitCode = 1 })
 } else {
   const { app, BrowserWindow } = require('electron')
-  const root = process.env.TF_COLLAB_TEST_ROOT, phase = process.env.TF_COLLAB_TEST_PHASE
+  const root = process.env.COLLAB_TEST_ROOT, phase = process.env.COLLAB_TEST_PHASE
   app.setPath('userData', path.join(root, 'profile'))
   app.disableHardwareAcceleration()
   ;(async () => {

@@ -24,7 +24,7 @@ def seed(host: WorkspaceHost, size_mib: int) -> Path:
     repo.mkdir()
     git(repo, "init", "-b", "main")
     git(repo, "config", "core.compression", "1")
-    git(repo, "config", "user.name", "TraceForge Benchmark")
+    git(repo, "config", "user.name", "Tolfane Benchmark")
     git(repo, "config", "user.email", "bench@example.test")
     chunk = b"workspace-reflink".ljust(1024 * 1024, b".")
     for offset in range(0, size_mib, 40):
@@ -121,9 +121,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.size_mib <= 0 or args.tasks < 5 or not 1 <= args.workers <= args.tasks:
         parser.error("provide a positive size, at least five tasks and a valid worker count")
-    with tempfile.TemporaryDirectory(
-        prefix="traceforge-reflink-bench-", dir=args.root.resolve(strict=True)
-    ) as temporary:
+    with tempfile.TemporaryDirectory(prefix="reflink-bench-", dir=args.root.resolve(strict=True)) as temporary:
         print(json.dumps(measure(Path(temporary), args.size_mib, args.tasks, args.workers), indent=2), flush=True)
 
 

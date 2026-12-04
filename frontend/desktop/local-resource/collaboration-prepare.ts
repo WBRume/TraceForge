@@ -27,7 +27,7 @@ export function prepareTaskWorktree(input: {
     if (Object.entries(identity).some(([key, value]) => record[key as keyof Initialization] !== value)) fail('COLLABORATION_INITIALIZATION_IDENTITY_CHANGED')
   } else {
     if (head() || fs.existsSync(target)) fail('COLLABORATION_WORKTREE_OWNERSHIP_CONFLICT')
-    record = { ...identity, marker: 'TraceForge initialization ' + randomUUID(), phase: 'PLANNED' }
+    record = { ...identity, marker: 'Workspace initialization ' + randomUUID(), phase: 'PLANNED' }
     durableJson(file, record)
   }
   const save = (phase: string) => { record.phase = phase; durableJson(file, record) }

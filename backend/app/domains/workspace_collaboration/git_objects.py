@@ -249,7 +249,7 @@ class GitObjects:
                         .decode()
                         .strip()
                     )
-                    run(directory, ["-c", "core.fsync=all", "update-ref", "refs/traceforge-review/" + tree, tree])
+                    run(directory, ["-c", "core.fsync=all", "update-ref", "refs/workspace-review/" + tree, tree])
                 mapped, _ = self.export([{**item, "git_dir": directory} for item in wanted.values()])
                 result.update((oid, value) for (_, oid), value in mapped.items())
         return result
@@ -322,7 +322,7 @@ class GitObjects:
             .decode()
             .strip()
         )
-        git_store.shadow_git(str(directory), ["update-ref", f"refs/traceforge-transfer/{digest}", oid])
+        git_store.shadow_git(str(directory), ["update-ref", f"refs/workspace-transfer/{digest}", oid])
         self.register([(str(directory), oid, digest, content_digest, size)])
         return size
 
@@ -408,7 +408,7 @@ class GitObjects:
                     str(directory),
                     ["update-ref", "--stdin"],
                     "".join(
-                        f"update refs/traceforge-transfer/{sha} {oid}\n" for _, oid, sha, _content, _size in imported
+                        f"update refs/workspace-transfer/{sha} {oid}\n" for _, oid, sha, _content, _size in imported
                     ).encode(),
                 )
                 self.register(imported)

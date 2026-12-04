@@ -27,4 +27,4 @@ class PcmRecorderProcessor extends AudioWorkletProcessor {
     return true
   }
 }
-registerProcessor('traceforge-pcm-recorder', PcmRecorderProcessor)
+registerProcessor('pcm-recorder', PcmRecorderProcessor)

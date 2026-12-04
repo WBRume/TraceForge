@@ -1,5 +1,5 @@
 // 官方标准规程示例：MySQL 并发转账行锁死锁排查
-export const DEMO_PLAYBOOK_YAML = `apiVersion: traceforge.dev/troubleshooting/v1
+export const DEMO_PLAYBOOK_YAML = `apiVersion: troubleshooting/v1
 kind: TroubleshootingPlaybook
 metadata:
   id: mysql-transfer-deadlock
@@ -73,7 +73,7 @@ context:
 
 execution:
   shell: false
-  bundle: registry://traceforge/mysql-deadlock/1.0.0
+  bundle: registry://diagnosis/mysql-deadlock/1.0.0
   bundleDigest: resolve_and_pin_at_compile
   selfHealing:
     maxConsecutiveSameFailure: 2
@@ -88,7 +88,7 @@ stages:
     objective: 采集现象对应的锁与连接池证据，不修改被观察环境
     verification:
       command:
-        argv: [python, -m, tf_probe.mysql_snapshot, --input-manifest, "\${bound.input_manifest}"]
+        argv: [python, -m, playbook_probe.mysql_snapshot, --input-manifest, "\${bound.input_manifest}"]
         cwd: "\${bound.scratch}"
         timeoutSeconds: 60
         effect: OBSERVATION_READONLY
@@ -118,7 +118,7 @@ stages:
       unresolved: NEEDS_INPUT
     verification:
       command:
-        argv: [python, -m, tf_hypothesis.run_discriminators, --manifest, "\${bound.hypothesis_manifest}"]
+        argv: [python, -m, playbook_hypothesis.run_discriminators, --manifest, "\${bound.hypothesis_manifest}"]
         cwd: "\${bound.scratch}"
         timeoutSeconds: 180
         effect: ISOLATED_FIXTURE
@@ -139,7 +139,7 @@ stages:
     oracle: transfer_deadlock_oracle_v1
     verification:
       command:
-        argv: [python, -m, tf_verify.pytest_runner, --case, transfer_pair, --snapshot, "\${bound.source}"]
+        argv: [python, -m, playbook_verify.pytest_runner, --case, transfer_pair, --snapshot, "\${bound.source}"]
         cwd: "\${bound.scratch}"
         timeoutSeconds: 120
         effect: ISOLATED_FIXTURE
@@ -167,7 +167,7 @@ stages:
     protectedArtifacts: [oracle_bundle, frozen_reproducer, evidence_manifest]
     verification:
       command:
-        argv: [python, -m, tf_verify.compare, --manifest, "\${bound.comparison_manifest}"]
+        argv: [python, -m, playbook_verify.compare, --manifest, "\${bound.comparison_manifest}"]
         cwd: "\${bound.scratch}"
         timeoutSeconds: 600
         effect: ISOLATED_FIXTURE

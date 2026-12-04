@@ -31,9 +31,9 @@ def command(root: Path, *args: str, data: bytes | None = None, env=None, allowed
             "-c",
             f"core.hooksPath={os.devnull}",
             "-c",
-            "user.name=TraceForge",
+            "user.name=Tolfane",
             "-c",
-            "user.email=traceforge@localhost",
+            "user.email=workspace@localhost",
             *args,
         ],
         cwd=str(root),
@@ -73,7 +73,7 @@ def safe_file(root: Path, relative: str) -> Path:
 
 def tree(root: Path) -> str:
     """Include committed, staged, unstaged and untracked, non-ignored output."""
-    with tempfile.TemporaryDirectory(prefix="traceforge-update-index-") as directory:
+    with tempfile.TemporaryDirectory(prefix="repo-update-index-") as directory:
         temporary = Path(directory) / "index"
         live = Path(git(root, "rev-parse", "--path-format=absolute", "--git-path", "index"))
         env = {"GIT_INDEX_FILE": str(temporary)}
@@ -111,11 +111,11 @@ def conflicts(root: Path) -> dict[str, dict]:
 
 
 def candidate_ref(repo: dict, name: str) -> str:
-    return ("refs/worktree/traceforge/" if repo.get("linked_candidate") else "refs/traceforge/") + name
+    return ("refs/worktree/workspace/" if repo.get("linked_candidate") else "refs/workspace/") + name
 
 
 def fetch_target(
-    root: Path, url: str, branch: str, *, ref_type: str = "BRANCH", ref: str = "refs/traceforge/remote"
+    root: Path, url: str, branch: str, *, ref_type: str = "BRANCH", ref: str = "refs/workspace/remote"
 ) -> str:
     if not url or url.startswith("-") or not branch or branch.startswith("-"):
         raise UpdateError("任务未配置有效的远端仓库和分支")
@@ -142,7 +142,7 @@ def prepare(
     head, source_tree = git(source, "rev-parse", "HEAD"), tree(source)
     # A synthetic child of the actual HEAD retains the full task history for
     # merge-base selection, including commits made by the Agent.
-    commit = git(source, "commit-tree", source_tree, "-p", head, data=b"TraceForge task output\n")
+    commit = git(source, "commit-tree", source_tree, "-p", head, data=b"Tolfane task output\n")
     destination.parent.mkdir(parents=True, exist_ok=True)
     config = {"linked_candidate": register is not None}
     with lock_repo():
@@ -329,7 +329,7 @@ def finish_candidate(root: Path, repo: dict, *, lock_repo=nullcontext) -> str:
     if conflicts(root):
         raise UpdateError("请先处理全部仓库的冲突。", "CONFLICTS_REMAIN")
     result_tree = git(root, "write-tree")
-    commit = git(root, "commit-tree", result_tree, "-p", repo["target"], data=b"TraceForge reviewed candidate\n")
+    commit = git(root, "commit-tree", result_tree, "-p", repo["target"], data=b"Tolfane reviewed candidate\n")
     with lock_repo():
         git(root, "update-ref", candidate_ref(repo, "result"), commit)
     return commit
@@ -346,8 +346,8 @@ def install(source: Path, staging: Path, repo: dict, candidate: str, *, lock_rep
             "update-ref",
             "--stdin",
             data=(
-                f"update refs/traceforge/updates/{candidate}/before {repo['source_head']}\n"
-                f"update refs/traceforge/updates/{candidate}/result {candidate}\n"
+                f"update refs/workspace/updates/{candidate}/before {repo['source_head']}\n"
+                f"update refs/workspace/updates/{candidate}/result {candidate}\n"
             ).encode(),
         )
     git(source, "read-tree", "--reset", "-u", candidate)

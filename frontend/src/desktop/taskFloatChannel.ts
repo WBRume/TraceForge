@@ -20,5 +20,5 @@ export type TaskFloatMessage =
   | { type: 'refresh' }
 
 export function taskFloatChannel(id: string): BroadcastChannel {
-  return new BroadcastChannel(`traceforge:task-float:${id}`)
+  return new BroadcastChannel(`task-float:${id}`)
 }

@@ -120,7 +120,7 @@ class BackendRuntimeControl:
             from app.agents.playbook_guard import guard_request
 
             guard = await guard_request(environment.get("guard_control"), "/capabilities")
-            if guard.get("protocol") != "traceforge-playbook-guard/1" or guard.get("pre_execution_deny") is not True:
+            if guard.get("protocol") != "playbook-guard/1" or guard.get("pre_execution_deny") is not True:
                 raise AgentConfigurationError("SOP_EXECUTOR_GUARD_UNSUPPORTED")
         facts = {
             "protocol_version": "1",

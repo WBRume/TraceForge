@@ -64,7 +64,7 @@ test('foreground mapping checks cannot mistake a background watcher barrier for 
   let release!: () => void, reached!: () => void, first = true
   const gate = new Promise<void>(resolve => { release = resolve })
   const ready = new Promise<void>(resolve => { reached = resolve })
-  const marker = path.join(repositories[0].local_path, '.traceforge-sync-barrier-test')
+  const marker = path.join(repositories[0].local_path, '.workspace-sync-barrier-test')
   const hook = vi.spyOn(runtime.index, 'flush').mockImplementation(async taskId => {
     if (first) { first = false; fs.writeFileSync(marker, ''); reached(); await gate; fs.unlinkSync(marker) }
     return flush(taskId)
@@ -332,7 +332,7 @@ test('initialization resets both mapped clones without backups and fences old ca
     expect(git(repo.local_path, 'status', '--porcelain', '--ignored')).toBe('')
     expect(fs.statSync(path.join(repo.local_path, 'shared.txt'), { bigint: true }).mtimeNs).toBe(stamps[i])
     expect(fs.statSync(path.join(repo.local_path, '.git'), { bigint: true }).ino).toBe(gitDirs[i])
-    expect(fs.existsSync(path.join(repo.local_path, '.git/.traceforge-sync'))).toBe(false)
+    expect(fs.existsSync(path.join(repo.local_path, '.git/.workspace-sync'))).toBe(false)
   }
   expect(fs.existsSync(path.join(root, 'private/previous-bindings'))).toBe(false)
   expect(() => runtime.execute('capture', { task_id: 'task', operation_id: 'old-input', include_objects: false })).toThrow('COLLABORATION_CAPTURE_IDENTITY_CHANGED')

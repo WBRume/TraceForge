@@ -1,7 +1,8 @@
 import { app, BrowserWindow, nativeImage, shell } from 'electron'
-import { existsSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { build } from '../package.json'
 import appIconUrl from '../src-tauri/icons/icon.png?inline'
 import { registerDesktopCommands } from '../desktop/register'
 import { registerAttentionWindow } from '../desktop/attention'
@@ -23,13 +24,13 @@ const appFile = join(__dirname, '../dist/index.html')
 const appIcon = nativeImage.createFromDataURL(appIconUrl)
 const windowIcon = process.platform === 'win32' && app.isPackaged ? undefined : appIcon
 
-// 沿用已有配置目录，避免应用改名后丢失登录和本地资源配置。
-const userDataPath = app.getPath('userData')
-if (userDataPath === join(app.getPath('appData'), app.getName()) && !existsSync(join(userDataPath, 'config.json'))) {
-  const legacyUserData = ['SDD Native', 'frontend']
-    .map(name => join(app.getPath('appData'), name))
-    .find(path => existsSync(join(path, 'config.json')))
-  if (legacyUserData) app.setPath('userData', legacyUserData)
+// 默认数据目录按安装标识命名，显式指定的数据目录优先。
+const appDataPath = app.getPath('appData')
+if (app.getPath('userData') === join(appDataPath, app.getName())) {
+  const profile = join(appDataPath, build.appId)
+  mkdirSync(profile, { recursive: true })
+  app.setPath('userData', profile)
+  app.setPath('sessionData', profile)
 }
 
 let mainWindow: BrowserWindow | null = null
@@ -56,7 +57,7 @@ const createWindow = async (id = MAIN_WORKSPACE_WINDOW, placement?: WindowPlacem
     backgroundColor: '#f8fafc',
     webPreferences: {
       preload: preloadPath,
-      additionalArguments: primary ? [] : ['--traceforge-workspace-window'],
+      additionalArguments: primary ? [] : ['--workspace-window'],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -91,7 +92,7 @@ const createWindow = async (id = MAIN_WORKSPACE_WINDOW, placement?: WindowPlacem
     if (!frameReady || !appReady || window.isDestroyed()) return
     if (placement?.maximized) window.maximize()
     window.show()
-    if (devServerUrl && process.env.TRACEFORGE_DEVTOOLS === '1') {
+    if (devServerUrl && process.env.DESKTOP_DEVTOOLS === '1') {
       window.webContents.openDevTools({ mode: 'detach' })
     }
   }
@@ -99,7 +100,7 @@ const createWindow = async (id = MAIN_WORKSPACE_WINDOW, placement?: WindowPlacem
     frameReady = true
     showWindow()
   })
-  window.webContents.ipc.once('traceforge:app-ready', () => {
+  window.webContents.ipc.once('app:ready', () => {
     appReady = true
     showWindow()
   })

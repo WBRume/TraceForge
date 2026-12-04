@@ -14,8 +14,8 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      TRACEFORGE_SPEECH_MODE: ${{ vars.TRACEFORGE_SPEECH_MODE || 'api' }}
-      TRACEFORGE_BUNDLE_SPEECH: '0'
+      SPEECH_BUILD_MODE: ${{ vars.SPEECH_BUILD_MODE || 'api' }}
+      SPEECH_BUNDLE_ASSETS: '0'
     defaults:
       run:
         working-directory: frontend
@@ -46,7 +46,7 @@ jobs:
         run: npx electron electron/tests/localResourceService.smoke.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: TraceForge-desktop-windows-x64
+          name: Tolfane-desktop-windows-x64
           path: |
             frontend/release/electron/*Setup*.exe
             frontend/release/tauri/*setup.exe

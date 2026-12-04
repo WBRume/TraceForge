@@ -75,8 +75,9 @@ def check_volume(layout: Layout) -> None:
     mount_id, filesystem = _mount(layout.root)
     if filesystem != "xfs":
         raise ValueError("xfs_reflink 要求 WORKSPACE_DATA_ROOT 位于启用 Reflink 的 XFS。")
+    probe = b"FICLONE probe"
     with tempfile.TemporaryFile(dir=layout.root / "templates") as original:
-        original.write(b"TraceForge FICLONE" * 512)
+        original.write(probe * 512)
         original.flush()
         for name in ("repos", "templates", "tasks", "snapshots", "assets", "previews", "trash"):
             target = layout.root / name
@@ -87,7 +88,7 @@ def check_volume(layout: Layout) -> None:
                     fcntl.ioctl(cloned.fileno(), FICLONE, original.fileno())
                 except OSError as exc:
                     raise ValueError(f"xfs_reflink FICLONE 自检失败：{target}") from exc
-                if cloned.read(18) != b"TraceForge FICLONE":
+                if cloned.read(len(probe)) != probe:
                     raise ValueError("xfs_reflink FICLONE 校验失败。")
     _check_git_stat(layout.root / "templates")
 

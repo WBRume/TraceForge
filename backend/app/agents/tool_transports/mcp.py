@@ -19,7 +19,7 @@ from app.protocols.schema import validate_schema
 
 from .protocol import MCP_VERSION, CallParams, ListParams, ProtocolError, RpcRequest, logical_call_id, validate_request
 
-SERVER_META = {"io.modelcontextprotocol/serverInfo": {"name": "traceforge-domain", "version": "2"}}
+SERVER_META = {"io.modelcontextprotocol/serverInfo": {"name": "domain-tools", "version": "2"}}
 
 
 def tool_result(schema: dict, data, is_error: bool) -> CallToolResult:

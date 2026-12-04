@@ -34,7 +34,7 @@ export function useChatSubmissions(options: {
   onAgentSessionChanged?: (taskId: string) => void
 }) {
   const receipts = ref<Record<string, ChatSubmission>>({})
-  const storageKey = `traceforge.chat-submissions:${options.userId()}`
+  const storageKey = `chat.submissions:${options.userId()}`
   const key = (task: string, client: string, creator = options.userId(), workspace = options.workspaceId()) =>
     `${workspace}:${task}:${creator}:${client}`
   const readUnconfirmed = (): Record<string, ChatSubmission> => {

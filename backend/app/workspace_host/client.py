@@ -204,7 +204,7 @@ def agent_http(profile: dict) -> httpx.Client:
 
 def call(name: str, /, *, profile: dict | None = None, operation_key: str | None = None, **payload):
     current = require_profile(profile)
-    operation_id = uuid5(NAMESPACE_URL, f"traceforge:{name}:{operation_key}") if operation_key else uuid4()
+    operation_id = uuid5(NAMESPACE_URL, f"workspace:{name}:{operation_key}") if operation_key else uuid4()
     if settings.WORKSPACE_HOST_MODE == "remote":
         return _request(
             "POST",

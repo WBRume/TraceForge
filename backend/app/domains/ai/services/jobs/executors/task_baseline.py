@@ -26,7 +26,7 @@ async def execute_task_baseline_job(
     env_overrides: dict[str, str] = {}
     if attempt is not None:
         env_overrides = {
-            "TRACEFORGE_RUN_TOKEN": attempt.run_token,
+            "AGENT_RUN_TOKEN": attempt.run_token,
             "AI_JOB_ID": attempt.job_id,
             "WORKER_BOOT_ID": attempt.worker_boot_id,
         }

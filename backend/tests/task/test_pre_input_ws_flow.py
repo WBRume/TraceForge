@@ -176,17 +176,17 @@ def test_ws_pre_input_full_flow(ws_env):
             assert evt["payload"]["status"] == "COLLECTING"
             assert evt["payload"]["document_segments"][0]["text"] == "hello world"
 
-            # 2) 发起人框选 world → traceforge
+            # 2) 发起人框选 world → rainforest
             owner_ws.send_json(
                 {
                     "type": "pre_input_replace_span",
-                    "payload": {"start": 6, "end": 11, "anchor_text": "world", "replacement": "traceforge"},
+                    "payload": {"start": 6, "end": 11, "anchor_text": "world", "replacement": "rainforest"},
                 }
             )
             evt = _receive_business(owner_ws)
             assert evt["type"] == "pre_input_update"
             joined = "".join(s["text"] for s in evt["payload"]["document_segments"])
-            assert joined == "hello traceforge"
+            assert joined == "hello rainforest"
 
             # 3) 立即提交（发起人）
             pre_input_id = evt["payload"]["id"]
@@ -204,7 +204,7 @@ def test_ws_pre_input_full_flow(ws_env):
             assert chat_evt["type"] == "chat_submission_update"
             assert chat_evt["payload"]["receipt"]["status"] == "EXECUTING"
             message = chat_evt["payload"]["message"]
-            assert message["content"] == "hello traceforge"
+            assert message["content"] == "hello rainforest"
             assert message["metadata"]["segments"]
 
             # Retrying the original submit while the next document is open

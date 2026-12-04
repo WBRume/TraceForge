@@ -9,7 +9,7 @@ from app.domains.search.rrf import search_target
 from app.domains.search.storage import physical_indices, semantic_enabled
 from app.domains.search.worker import prepare_document
 
-TARGET = {"physical_index": "traceforge-search-test", "schema_version": 2}
+TARGET = {"physical_index": "workspace-search-test", "schema_version": 2}
 
 
 @pytest.mark.parametrize(
@@ -34,12 +34,12 @@ async def test_partition_creation_resumes_and_excludes_redundant_source_text():
     es = SimpleNamespace(indices=SimpleNamespace(exists=AsyncMock(side_effect=[True, False]), create=AsyncMock()))
     assert not await ensure_indices(es, TARGET, 3)
     es.indices.create.assert_awaited_once_with(
-        index="traceforge-search-test-knowledge", body=index_mapping(3, compact=True)
+        index="workspace-search-test-knowledge", body=index_mapping(3, compact=True)
     )
     mapping = es.indices.create.call_args.kwargs["body"]["mappings"]
     assert set(mapping["_source"]["excludes"]) == {"title", "content_text", "symbols"}
     assert mapping["properties"]["content_text"]["index_options"] == "freqs"
-    assert physical_indices(TARGET, "message") == ["traceforge-search-test-history"]
+    assert physical_indices(TARGET, "message") == ["workspace-search-test-history"]
     assert physical_indices({"physical_index": "legacy", "schema_version": 1}) == ["legacy"]
 
 

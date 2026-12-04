@@ -30,7 +30,7 @@ async function setup(instrument = true) {
   fs.mkdirSync(source); fs.mkdirSync(workspace)
   git(source, 'init', '-b', 'main'); git(source, 'config', 'user.name', 'Test'); git(source, 'config', 'user.email', 'test@example.com')
   git(source, 'config', 'core.autocrlf', 'false')
-  for (let index = 0; index < Number(process.env.TF_PROVISION_FILES || 200); index++) fs.writeFileSync(path.join(source, `file-${index}.txt`), `${index}:` + 'content\n'.repeat(128))
+  for (let index = 0; index < Number(process.env.PROVISION_TEST_FILES || 200); index++) fs.writeFileSync(path.join(source, `file-${index}.txt`), `${index}:` + 'content\n'.repeat(128))
   git(source, 'add', '.'); git(source, 'commit', '-m', 'main')
   git(root, 'clone', '--bare', source, bare); git(bare, 'update-server-info')
   const remote = await serve({ fetch(request) {

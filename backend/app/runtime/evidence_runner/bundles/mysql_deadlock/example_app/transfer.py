@@ -1,6 +1,6 @@
 """Deliberately vulnerable example application; amounts are integer cents.
 
-This is a demonstration target, not a claim about any TraceForge defect.
+This is a demonstration target, not a claim about any Tolfane defect.
 """
 
 

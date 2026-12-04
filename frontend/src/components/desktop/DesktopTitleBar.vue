@@ -31,7 +31,7 @@ const showLogin = computed(() => route.name !== 'login' && !route.path.startsWit
 const workspaceId = computed(() => typeof route.params.wsId === 'string' ? route.params.wsId : '')
 const tabs = computed(() => state.value?.tabs.map(tab => describeDesktopTab(tab, router, t)) ?? [])
 watch(() => enabled.value && tabs.value.find(tab => tab.id === active.value?.id)?.label, label => {
-  document.title = label ? `${label} — TraceForge` : 'TraceForge'
+  document.title = label ? `${label} — Tolfane` : 'Tolfane'
 }, { immediate: true })
 
 function error(message?: unknown) {
@@ -88,14 +88,14 @@ onScopeDispose(() => {
 
 <template>
   <header class="desktop-titlebar">
-    <div class="desktop-brand desktop-drag-region" data-tauri-drag-region title="TraceForge">
+    <div class="desktop-brand desktop-drag-region" data-tauri-drag-region title="Tolfane">
       <router-link v-if="auth.isAuthenticated" to="/" class="desktop-home" :title="t('common.home')">
         <img :src="icon" alt="" draggable="false" />
-        <span>TraceForge</span>
+        <span>Tolfane</span>
       </router-link>
       <template v-else>
         <img :src="icon" alt="" draggable="false" />
-        <span>TraceForge</span>
+        <span>Tolfane</span>
       </template>
     </div>
     <AppSwitcherDropdown v-if="auth.isAuthenticated" compact />

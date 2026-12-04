@@ -8,7 +8,7 @@ import ConfirmationForm from './ConfirmationForm.vue'
 
 /**
  * HITL（Human-in-the-loop）交互卡（方案 1C：Claude / macOS 极简悬浮托盘质感）
- * 按钮采用 TraceForge 品牌科技蓝（#0284C7）与浅灰幽灵白底，严禁使用黑色。
+ * 按钮采用 Tolfane 品牌科技蓝（#0284C7）与浅灰幽灵白底，严禁使用黑色。
  */
 const props = defineProps<{
   card: HitlCard

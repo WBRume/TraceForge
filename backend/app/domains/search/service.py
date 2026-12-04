@@ -97,7 +97,7 @@ def configuration(db):
     profile = db.get(SearchEmbeddingProfile, target.embedding_profile_id) if target.embedding_profile_id else None
     if (
         profile
-        and target.physical_index.startswith("traceforge-search-runtime-")
+        and target.physical_index.startswith("workspace-search-runtime-")
         and (
             profile.endpoint != settings.SEARCH_EMBEDDING_ENDPOINT
             or profile.model_id != settings.SEARCH_EMBEDDING_MODEL

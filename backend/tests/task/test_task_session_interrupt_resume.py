@@ -281,7 +281,7 @@ def test_undo_commits_before_deleted_message_is_accessed_and_ignores_broadcast_f
         session_revision=1,
         provider="claude-code",
         provider_session_id="session-1",
-        checkpoint_path="G:/tmp/traceforge-undo-checkpoint",
+        checkpoint_path="G:/tmp/session-undo-checkpoint",
         status=TaskSessionTurnStatus.ACTIVE,
     )
     message.session_turn_id = turn.id

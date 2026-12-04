@@ -16,11 +16,11 @@ from app.domains.diagnosis_playbook.contracts import PlaybookError, digest
 from app.runtime.evidence_runner.registry import RunnerBundle, registry
 
 from .files import freeze_tree, immutable_json, tree_manifest
-from .programs.tf_mysql.controller import connect, observe
-from .programs.tf_mysql.oracle import facts, hypothesis_decisions
+from .programs.playbook_mysql.controller import connect, observe
+from .programs.playbook_mysql.oracle import facts, hypothesis_decisions
 
 ROOT = Path(__file__).resolve().parent
-URI = "registry://traceforge/mysql-deadlock/1.0.0"
+URI = "registry://diagnosis/mysql-deadlock/1.0.0"
 SCENARIOS = ["builtin:mysql-deadlock/" + name for name in ("lock_order", "pool_wait", "range_lock")]
 
 
@@ -57,7 +57,7 @@ class MysqlBundle:
             if name == "observation":
                 result[name]["table"] = declaration["table"]
         require(
-            re.fullmatch(r"tf_playbook_[a-zA-Z0-9_]+", result["fixture"]["database"]),
+            re.fullmatch(r"playbook_fixture_[a-zA-Z0-9_]+", result["fixture"]["database"]),
             "FIXTURE_DATABASE_PREFIX_REQUIRED",
         )
         require(
@@ -224,9 +224,9 @@ class MysqlBundle:
             "SNAPSHOT_CHANGED_BEFORE_EXECUTION",
         )
         return {
-            "TF_MYSQL_MANIFEST": str(path),
-            "TF_EXECUTION_ID": envelope.execution_id,
-            "TF_MYSQL_CONNECTIONS": json.dumps(self.connections(self.environments[manifest["environment_ref"]])),
+            "PLAYBOOK_MYSQL_MANIFEST": str(path),
+            "PLAYBOOK_EXECUTION_ID": envelope.execution_id,
+            "PLAYBOOK_MYSQL_CONNECTIONS": json.dumps(self.connections(self.environments[manifest["environment_ref"]])),
         }
 
     def cleanup(self, envelope):

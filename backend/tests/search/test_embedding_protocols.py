@@ -64,7 +64,7 @@ def test_bound_profile_is_forked_when_protocol_changes(db, monkeypatch):
     )
     db.add(profile)
     db.flush()
-    db.add(SearchIndexTarget(physical_index="traceforge-search-protocol", embedding_profile_id=profile.id))
+    db.add(SearchIndexTarget(physical_index="workspace-search-protocol", embedding_profile_id=profile.id))
     db.flush()
     result = save_profile(
         db,

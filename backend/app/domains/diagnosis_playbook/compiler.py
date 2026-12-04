@@ -216,7 +216,7 @@ def _compile_spec(document):
         "UNKNOWN_SPEC_FIELD",
     )
     require(
-        spec.get("apiVersion") == "traceforge.dev/troubleshooting/v1" and spec.get("kind") == "TroubleshootingPlaybook",
+        spec.get("apiVersion") == "troubleshooting/v1" and spec.get("kind") == "TroubleshootingPlaybook",
         "INVALID_SPEC_VERSION",
     )
     meta = spec.get("metadata", {})

@@ -1,4 +1,4 @@
-"""An isolated real TraceForge queue/engine process for live recovery acceptance."""
+"""An isolated real Tolfane queue/engine process for live recovery acceptance."""
 
 from __future__ import annotations
 

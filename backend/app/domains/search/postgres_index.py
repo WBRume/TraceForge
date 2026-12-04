@@ -45,7 +45,7 @@ def embedding_settings():
         "dimension": EMBEDDING_DIMENSION,
     }
     fingerprint = profile_fingerprint(data)
-    return data | {"fingerprint": fingerprint, "id": str(uuid5(NAMESPACE_URL, f"traceforge:postgres:{fingerprint}"))}
+    return data | {"fingerprint": fingerprint, "id": str(uuid5(NAMESPACE_URL, f"search:postgres:{fingerprint}"))}
 
 
 def ensure_backfill(db):
@@ -73,7 +73,7 @@ def ensure_backfill(db):
     elif db.query(SearchBackfillRun.id).filter_by(target_id=TARGET_ID, status="done").first():
         # A prior vector backfill has already populated the same lexical projection.
         return
-    backfill_id = data["id"] if data else str(uuid5(NAMESPACE_URL, "traceforge:postgres:lexical"))
+    backfill_id = data["id"] if data else str(uuid5(NAMESPACE_URL, "search:postgres:lexical"))
     backfill = db.query(SearchBackfillRun).filter_by(id=backfill_id).with_for_update().first()
     if backfill and data and backfill.status == "done":
         job = SearchEmbeddingJob

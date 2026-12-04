@@ -92,7 +92,7 @@ export class PlaybookGuard {
           name: tool, arguments: args, _meta: {
             'io.modelcontextprotocol/protocolVersion': version,
             'io.modelcontextprotocol/clientCapabilities': {},
-            'io.traceforge/callId': String(callId),
+            'workspace/callId': String(callId),
           },
         } }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),

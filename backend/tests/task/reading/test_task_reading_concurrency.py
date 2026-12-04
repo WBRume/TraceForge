@@ -1,4 +1,4 @@
-"""PostgreSQL reading-progress concurrency with TRACEFORGE_TEST_POSTGRES_URL."""
+"""PostgreSQL reading-progress concurrency with TEST_POSTGRES_URL."""
 
 import threading
 

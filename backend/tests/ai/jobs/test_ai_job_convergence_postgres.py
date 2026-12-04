@@ -8,7 +8,7 @@ SQLite ``StaticPool`` 无法验证 ``SELECT ... FOR UPDATE``；本模块使用�
 - 迟到 progress callback 与 cancel 交错（CAS affected rows = 0）；
 - 旧 run token 与新 attempt 同时到达（CAS fenced no-op）。
 
-使用 TRACEFORGE_TEST_POSTGRES_URL 指向 PostgreSQL，测试创建并清理独立 schema。
+使用 TEST_POSTGRES_URL 指向 PostgreSQL，测试创建并清理独立 schema。
 """
 
 from __future__ import annotations

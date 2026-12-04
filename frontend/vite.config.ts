@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   // 本地后端地址（与 deploy/docker/nginx/default.conf 的 /api、/ws 代理保持一致）
   const backendTarget = env.VITE_DEV_API_TARGET || 'http://localhost:8000'
-  const desktopMode = process.env.TRACEFORGE_DESKTOP === '1'
+  const desktopMode = process.env.DESKTOP_BUILD === '1'
   const speech = speechBuildOptions()
   const speechMode = speech.mode === 'offline' && !desktopMode ? 'off' : speech.mode
 

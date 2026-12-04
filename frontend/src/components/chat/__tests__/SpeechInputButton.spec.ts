@@ -52,7 +52,7 @@ describe('voice input modes and lifecycle', () => {
     const wrapper = mountButton()
     await flushPromises()
     mocks.get.mockResolvedValue({ data: { mode: 'off', generation: 'disabled', configured: true } })
-    window.dispatchEvent(new Event('traceforge-features-changed'))
+    window.dispatchEvent(new Event('features:changed'))
     await flushPromises()
     expect(wrapper.find('button').exists()).toBe(false)
     expect(mocks.streamCancel).toHaveBeenCalled()
@@ -65,7 +65,7 @@ describe('voice input modes and lifecycle', () => {
     await flushPromises()
     const before = mocks.post.mock.calls.length
     mocks.get.mockResolvedValue({ data: { mode: 'api', generation: 'changed-key', configured: true } })
-    window.dispatchEvent(new Event('traceforge-features-changed'))
+    window.dispatchEvent(new Event('features:changed'))
     await flushPromises()
     await start(wrapper)
     expect(mocks.post.mock.calls.length).toBeGreaterThan(before)
@@ -429,7 +429,7 @@ describe('HTTP provider recording', () => {
     const signal = mocks.post.mock.calls[0]![2].signal
     mocks.get.mockResolvedValue({ data: { mode: 'api', provider: 'openai_compatible', transport: 'http',
       generation: 'replaced-config', configured: true } })
-    window.dispatchEvent(new Event('traceforge-features-changed')); await flushPromises()
+    window.dispatchEvent(new Event('features:changed')); await flushPromises()
     expect(signal.aborted).toBe(true)
     expect(wrapper.get('button').attributes('aria-pressed')).toBe('false')
     expect(wrapper.emitted('transcript')).toBeUndefined()

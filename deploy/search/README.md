@@ -1,4 +1,4 @@
-# TraceForge 全局搜索部署
+# Tolfane 全局搜索部署
 
 [项目首页](../../README.md) · [后端配置](../../backend/README.md) · [Docker 部署](../docker/README.md)
 
@@ -43,10 +43,10 @@ Elasticsearch 使用两个物理索引存放任务与消息、案例与诊断规
 
 ```powershell
 python -m app.domains.search.cli configure
-python -m app.domains.search.cli create-index --target traceforge-search-v3-000001 --embedding-profile <profile-id>
-python -m app.domains.search.cli backfill --target traceforge-search-v3-000001
-python -m app.domains.search.cli verify --target traceforge-search-v3-000001
-python -m app.domains.search.cli activate --target traceforge-search-v3-000001
+python -m app.domains.search.cli create-index --target workspace-search-v3-000001 --embedding-profile <profile-id>
+python -m app.domains.search.cli backfill --target workspace-search-v3-000001
+python -m app.domains.search.cli verify --target workspace-search-v3-000001
+python -m app.domains.search.cli activate --target workspace-search-v3-000001
 ```
 
 纯关键词 Elasticsearch 可省略 `configure` 和 `--embedding-profile`。激活会切换读别名，旧目标留在 standby。PostgreSQL 持续维护自己的投影，可直接切回。

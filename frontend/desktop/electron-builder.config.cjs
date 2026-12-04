@@ -7,6 +7,6 @@ module.exports = {
   extraResources: speech.bundled ? [{ from: speech.assetsDirectory, to: 'offline-speech', filter: ['**/*'] }] : [],
   mac: {
     ...require('../package.json').build.mac,
-    ...(speech.mode !== 'off' ? { extendInfo: { NSMicrophoneUsageDescription: 'TraceForge uses the microphone to transcribe your voice into a message draft.' } } : {}),
+    ...(speech.mode !== 'off' ? { extendInfo: { NSMicrophoneUsageDescription: 'Tolfane uses the microphone to transcribe your voice into a message draft.' } } : {}),
   },
 }

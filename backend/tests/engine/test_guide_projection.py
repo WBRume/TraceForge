@@ -25,7 +25,7 @@ def test_only_successful_provider_completion_projects_sop(monkeypatch, reason):
     published = AsyncMock()
     monkeypatch.setattr(engine_module, "run_db", record)
     monkeypatch.setattr(guide_session, "publish", published)
-    text = "本次结果\n```traceforge-sop\n{}\n```"
+    text = "本次结果\n```diagnosis-sop\n{}\n```"
     asyncio.run(engine._on_result({"result": text, "finish_reason": reason}, is_error=False))
     if reason == "completed":
         record.assert_awaited_once()

@@ -311,9 +311,9 @@ async def test_stop_by_run_token_discovery_kills_exact_token_target():
     # 排除，普通工具子进程（无 marker）仍会被精确匹配。
     not_before = datetime.now(timezone.utc)
     target = subprocess.Popen(
-        [sys.executable, "-c", _SLEEP_SOURCE, "traceforge-marker"],
+        [sys.executable, "-c", _SLEEP_SOURCE, "workspace-node"],
         start_new_session=True,
-        env={**os.environ, "TRACEFORGE_RUN_TOKEN": token},
+        env={**os.environ, "AGENT_RUN_TOKEN": token},
     )
     control = subprocess.Popen(
         [sys.executable, "-c", _SLEEP_SOURCE, "unrelated-guard"],
@@ -345,7 +345,7 @@ def _token_visible(token: str) -> bool:
         for proc in psutil.process_iter(["pid", "environ"]):
             try:
                 environ = proc.info.get("environ") or {}
-                if environ.get("TRACEFORGE_RUN_TOKEN") == token:
+                if environ.get("AGENT_RUN_TOKEN") == token:
                     return True
             except (psutil.Error, OSError):
                 continue

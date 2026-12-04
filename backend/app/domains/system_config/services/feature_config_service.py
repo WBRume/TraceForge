@@ -24,7 +24,7 @@ def cipher():
         explicit.encode()
         if explicit
         else base64.urlsafe_b64encode(
-            hmac.digest(settings.JWT_SECRET_KEY.encode(), b"traceforge:feature-config:v1", "sha256")
+            hmac.digest(settings.JWT_SECRET_KEY.encode(), b"settings:feature-config:v1", "sha256")
         )
     )
     try:
@@ -82,7 +82,7 @@ def legacy_search_values(db, *, include_key=True):
         db.query(SearchIndexTarget)
         .filter(
             SearchIndexTarget.status.in_(["active", "standby"]),
-            ~SearchIndexTarget.physical_index.like("traceforge-search-runtime-%"),
+            ~SearchIndexTarget.physical_index.like("workspace-search-runtime-%"),
         )
         .order_by((SearchIndexTarget.status == "active").desc(), SearchIndexTarget.created_at.desc())
         .first()

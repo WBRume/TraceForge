@@ -44,7 +44,7 @@ return count
 async def _check_budget(user_id: str) -> None:
     try:
         redis = await get_redis_client()
-        count = int(await redis.eval(_RATE_SCRIPT, 1, f"traceforge:speech:tokens:{user_id}"))
+        count = int(await redis.eval(_RATE_SCRIPT, 1, f"speech:tokens:{user_id}"))
     except Exception as exc:
         raise HTTPException(503, "Speech credential service is temporarily unavailable") from exc
     if count > settings.SPEECH_TOKEN_REQUESTS_PER_MINUTE:

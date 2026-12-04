@@ -75,7 +75,7 @@ async function save(format: DiagramFormat): Promise<boolean> {
     const request = await diagramFile(snapshot, format, () => stage.value!.exportSvg())
     const result = await props.native.save(request)
     if (result.saved) {
-      if (format === 'tfdiagram') editor.markSaved(snapshot)
+      if (format === 'diagram') editor.markSaved(snapshot)
       ElMessage.success(t('diagram.file.saved'))
       return true
     }
@@ -112,7 +112,7 @@ async function applyReplacement(next: DiagramDocument, fromFile: boolean) {
 
 async function confirmReplacement(saveFirst: boolean) {
   const next = replacement.value
-  if (next && (!saveFirst || await save('tfdiagram'))) await applyReplacement(next.doc, next.file)
+  if (next && (!saveFirst || await save('diagram'))) await applyReplacement(next.doc, next.file)
 }
 
 async function readFile(file: File) {
@@ -242,7 +242,7 @@ onScopeDispose(() => {
         <span>{{ t('diagram.stage.count', { nodes: doc.nodes.length, edges: doc.edges.length }) }}</span>
         <span class="draft-status" :class="{ failed: !persisted }" role="status">{{ t(persisted ? 'diagram.local' : 'diagram.draftError') }}</span>
       </footer>
-      <input ref="fileInput" type="file" accept=".tfdiagram,.json" data-testid="diagram-file-input" hidden @change="open">
+      <input ref="fileInput" type="file" accept=".diagram,.json" data-testid="diagram-file-input" hidden @change="open">
       <DiagramTemplateDialog v-if="templates" @close="templates = false" @select="fromTemplate" />
       <DiagramExportDialog v-if="exportOpen" :saving="saving" :has-artwork="doc.nodes.length > 0"
         @close="exportOpen = false" @submit="exportDrawing" />

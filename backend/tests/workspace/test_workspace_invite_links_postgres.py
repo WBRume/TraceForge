@@ -1,6 +1,6 @@
 """Workspace invite-link concurrency on PostgreSQL.
 
-使用 TRACEFORGE_TEST_POSTGRES_URL，在临时 schema 内验证行锁与事务边界。
+使用 TEST_POSTGRES_URL，在临时 schema 内验证行锁与事务边界。
 
 验收项：
 1. max_uses=1，两个用户同时 accept：恰好一个新增成功，另一个

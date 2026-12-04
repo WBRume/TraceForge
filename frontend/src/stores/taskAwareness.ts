@@ -26,7 +26,7 @@ export const useTaskAwarenessStore = defineStore('taskAwareness', () => {
   const restoring = new Set<string>()
   let attentionActive = false
   const serverScope = () => String(api.defaults?.baseURL || window.location.origin)
-  const storageKey = () => `traceforge.awareness:${encodeURIComponent(serverScope())}:${ownerId}`
+  const storageKey = () => `task-awareness:${encodeURIComponent(serverScope())}:${ownerId}`
   const save = () => {
     try { sessionStorage.setItem(storageKey(), JSON.stringify({ intents, runs: runs.value })) } catch { /* Optional storage. */ }
   }

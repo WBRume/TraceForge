@@ -3,12 +3,12 @@ import { timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { PlaybookGuard } from './guard.mjs'
 
-export const name = 'traceforge-playbook-guard'
+export const name = 'playbook-guard'
 export const inject = ['tools']
 
 export function apply(ctx, config = {}) {
-  const secret = process.env.TRACEFORGE_PLAYBOOK_GUARD_TOKEN ?? ''
-  if (secret.length < 32) throw new Error('TRACEFORGE_PLAYBOOK_GUARD_TOKEN must contain at least 32 characters')
+  const secret = process.env.PLAYBOOK_GUARD_TOKEN ?? ''
+  if (secret.length < 32) throw new Error('PLAYBOOK_GUARD_TOKEN must contain at least 32 characters')
   const guard = new PlaybookGuard(config.platformOrigin ?? 'http://127.0.0.1:8000')
   const schemas = JSON.parse(readFileSync(new URL('./tools.json', import.meta.url), 'utf8'))
   const unguard = ctx.tools.guard(exec => guard.reason(exec.agent.id, exec.name))
@@ -28,7 +28,7 @@ export function apply(ctx, config = {}) {
     }
     try {
       if (req.method === 'GET' && req.url === '/capabilities') {
-        res.end(JSON.stringify({ protocol: 'traceforge-playbook-guard/1', pre_execution_deny: true })); return
+        res.end(JSON.stringify({ protocol: 'playbook-guard/1', pre_execution_deny: true })); return
       }
       if (req.method !== 'POST' || !['/policy', '/revoke'].includes(req.url)) {
         res.writeHead(404).end('{}'); return

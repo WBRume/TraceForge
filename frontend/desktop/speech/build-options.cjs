@@ -2,12 +2,12 @@ const { readFileSync, statSync } = require('node:fs')
 const { resolve, join } = require('node:path')
 
 function speechBuildOptions(env = process.env) {
-  const mode = env.TRACEFORGE_SPEECH_MODE || 'api'
-  if (!['off', 'api', 'offline'].includes(mode)) throw new Error('TRACEFORGE_SPEECH_MODE must be off, api or offline')
+  const mode = env.SPEECH_BUILD_MODE || 'api'
+  if (!['off', 'api', 'offline'].includes(mode)) throw new Error('SPEECH_BUILD_MODE must be off, api or offline')
   const enabled = mode === 'offline'
-  const bundled = env.TRACEFORGE_BUNDLE_SPEECH === '1'
-  if (bundled && !enabled) throw new Error('TRACEFORGE_BUNDLE_SPEECH=1 requires TRACEFORGE_SPEECH_MODE=offline')
-  return { mode, enabled, bundled, assetsDirectory: resolve(env.TRACEFORGE_SPEECH_ASSETS || 'offline-speech') }
+  const bundled = env.SPEECH_BUNDLE_ASSETS === '1'
+  if (bundled && !enabled) throw new Error('SPEECH_BUNDLE_ASSETS=1 requires SPEECH_BUILD_MODE=offline')
+  return { mode, enabled, bundled, assetsDirectory: resolve(env.SPEECH_ASSETS_DIR || 'offline-speech') }
 }
 
 function validateSpeechAssets(options, platform = process.platform, arch = process.arch) {

@@ -401,7 +401,7 @@ onUnmounted(() => {
         <AlertTriangle class="w-8 h-8 state-icon warn" />
         <h1>{{ $t('share.unavailable_title') }}</h1>
         <p>{{ state.reason }}</p>
-        <p class="shared-brand">TraceForge</p>
+        <p class="shared-brand">Tolfane</p>
       </div>
 
       <!-- 只读会话：与正常会话一致的气泡布局 -->

@@ -86,7 +86,7 @@ function makePayload(repos: DioramaRepoItem[]): DashboardDioramaPayload {
   const firstModId = repos[0]?.modules[0]?.id ?? 'r1/mod-0'
   return {
     workspace_id: 'ws-test',
-    workspace_name: 'TraceForge Test',
+    workspace_name: 'Tolfane Test',
     days: 30,
     date_range: ['2026-11-19', '2026-11-20'],
     total_loc: repos.reduce((acc, r) => acc + r.loc, 0),
@@ -193,7 +193,7 @@ describe('dioramaGeometry', () => {
     expect(pointInPoly(15, 5, hull)).toBe(false)
   })
 
-  it('resolves light-mode TraceForge material tokens', () => {
+  it('resolves light-mode Tolfane material tokens', () => {
     const calm = resolveBuildingMaterial(0, false, false, false, false)
     const active = resolveBuildingMaterial(0.85, false, false, false, false)
     const dimmed = resolveBuildingMaterial(0.5, true, false, false, false)

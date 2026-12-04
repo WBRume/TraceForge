@@ -13,7 +13,7 @@ CHECKER = Path(__file__).resolve().parents[2] / "check_file_lines.py"
 
 class FileLineGateTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="traceforge-python-lines-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="python-file-lines-")
         self.addCleanup(self.temporary.cleanup)
         self.repository = Path(self.temporary.name)
         self.project = self.repository / "backend"
@@ -100,7 +100,7 @@ class FileLineGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_git_inventory_failure_blocks_the_gate(self):
-        with tempfile.TemporaryDirectory(prefix="traceforge-no-git-") as directory:
+        with tempfile.TemporaryDirectory(prefix="file-lines-no-git-") as directory:
             checker = Path(directory) / "check_file_lines.py"
             shutil.copyfile(CHECKER, checker)
             result = subprocess.run(

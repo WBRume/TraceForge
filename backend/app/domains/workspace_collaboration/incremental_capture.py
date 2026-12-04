@@ -109,7 +109,7 @@ def capture_changed(
     parts, changed_entries = [], {}
     for part in previous["partitions"]:
         group = groups[part["relative"]]
-        ref = "refs/traceforge/" + token
+        ref = "refs/workspace/" + token
         source = str(root / part["relative"]) if part["relative"] != "." or (root / ".git").exists() else None
         group["tracked"] = (
             content._tracked_modes(Path(source), group["existing"]) if source and group["existing"] else {}
@@ -126,7 +126,7 @@ def capture_changed(
     if "." in groups and not any(part["relative"] == "." for part in previous["partitions"]):
         # Allocate the previously empty root lazily, without traversing the worktree.
         shadow = git_store.Shadow(str(root), previous["object_store"], ".", None)
-        parts.append(shadow.capture(groups["."]["existing"], "refs/traceforge/" + token))
+        parts.append(shadow.capture(groups["."]["existing"], "refs/workspace/" + token))
     payload = {**previous, "partitions": parts, "modes": modes, "directories": sorted(directories), "repositories": []}
     if stable:
         from app.domains.task.services import task_session_snapshot_service as snapshots

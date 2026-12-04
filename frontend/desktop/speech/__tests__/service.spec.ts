@@ -18,7 +18,7 @@ function wav(length = 3200) {
   return bytes
 }
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'traceforge-speech-test-'))
+  root = await mkdtemp(join(tmpdir(), 'speech-recorder-test-'))
   await mkdir(join(root, 'bin'))
   for (const path of ['bin/sherpa-onnx-offline.exe', 'bin/onnxruntime.dll', 'model.int8.onnx', 'tokens.txt']) await writeFile(join(root, path), 'fixture')
   service = new OfflineSpeechService({ available: true, temp: root, bundledAssets: root, platform: 'win32' })
@@ -28,10 +28,10 @@ afterEach(async () => { service.cancel(); await rm(root, { recursive: true, forc
 describe('optional offline recognition', () => {
   it('keeps API/off builds independent of assets and rejects incompatible bundling', async () => {
     expect(speechBuildOptions({}).mode).toBe('api')
-    validateSpeechAssets(speechBuildOptions({ TRACEFORGE_SPEECH_ASSETS: 'does-not-exist' }))
-    expect(() => speechBuildOptions({ TRACEFORGE_BUNDLE_SPEECH: '1' })).toThrow('requires')
-    expect(() => speechBuildOptions({ TRACEFORGE_SPEECH_MODE: 'invalid' })).toThrow('must be')
-    expect(() => validateSpeechAssets(speechBuildOptions({ TRACEFORGE_SPEECH_MODE: 'offline', TRACEFORGE_BUNDLE_SPEECH: '1', TRACEFORGE_SPEECH_ASSETS: 'does-not-exist' }))).toThrow('Missing')
+    validateSpeechAssets(speechBuildOptions({ SPEECH_ASSETS_DIR: 'does-not-exist' }))
+    expect(() => speechBuildOptions({ SPEECH_BUNDLE_ASSETS: '1' })).toThrow('requires')
+    expect(() => speechBuildOptions({ SPEECH_BUILD_MODE: 'invalid' })).toThrow('must be')
+    expect(() => validateSpeechAssets(speechBuildOptions({ SPEECH_BUILD_MODE: 'offline', SPEECH_BUNDLE_ASSETS: '1', SPEECH_ASSETS_DIR: 'does-not-exist' }))).toThrow('Missing')
     const disabled = new OfflineSpeechService({ available: false, temp: root, bundledAssets: root })
     await expect(disabled.transcribe({ id: 'x', wavBase64: wav().toString('base64') })).rejects.toThrow('not included')
     expect(execFile).not.toHaveBeenCalled()
@@ -55,7 +55,7 @@ describe('optional offline recognition', () => {
     }) as any)
     await expect(service.transcribe({ id: 'one', wavBase64: wav().toString('base64') })).resolves.toEqual({ text: '你好' })
     expect(execFile).toHaveBeenCalledWith(join(root, 'bin/sherpa-onnx-offline.exe'), expect.arrayContaining([`--sense-voice-model=${join(root, 'model.int8.onnx')}`]), expect.objectContaining({ windowsHide: true, timeout: 120000 }), expect.any(Function))
-    expect((await readdir(root)).some(name => name.startsWith('traceforge-speech-'))).toBe(false)
+    expect((await readdir(root)).some(name => name.startsWith('speech-recorder-'))).toBe(false)
   })
 
   it('reserves a job before async setup and honors immediate cancellation', async () => {
@@ -73,7 +73,7 @@ describe('optional offline recognition', () => {
   })
 
   it('rejects incomplete runtime dependencies and assets for another architecture', async () => {
-    const options = speechBuildOptions({ TRACEFORGE_SPEECH_MODE: 'offline', TRACEFORGE_BUNDLE_SPEECH: '1', TRACEFORGE_SPEECH_ASSETS: root })
+    const options = speechBuildOptions({ SPEECH_BUILD_MODE: 'offline', SPEECH_BUNDLE_ASSETS: '1', SPEECH_ASSETS_DIR: root })
     await writeFile(join(root, 'manifest.json'), JSON.stringify({ model: 'SenseVoice-Small', quantization: 'int8', platform: 'win32', arch: 'arm64' }))
     expect(() => validateSpeechAssets(options, 'win32', 'x64')).toThrow('win32/x64')
     await rm(join(root, 'bin/onnxruntime.dll'))
@@ -96,7 +96,7 @@ describe('optional offline recognition', () => {
     service.cancel('active')
     await canceled
     expect(kill).toHaveBeenCalledOnce()
-    expect((await readdir(root)).some(name => name.startsWith('traceforge-speech-'))).toBe(false)
+    expect((await readdir(root)).some(name => name.startsWith('speech-recorder-'))).toBe(false)
   })
 
   it('waits for decoder exit and recording deletion before the desktop host shuts down', async () => {
@@ -117,6 +117,6 @@ describe('optional offline recognition', () => {
     done({ killed: true }, '', '')
     await shutdown
     await canceled
-    expect((await readdir(root)).some(name => name.startsWith('traceforge-speech-'))).toBe(false)
+    expect((await readdir(root)).some(name => name.startsWith('speech-recorder-'))).toBe(false)
   })
 })

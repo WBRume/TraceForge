@@ -224,7 +224,7 @@ def _fetch_shared(layout: Layout, base: Path, upstream: str, target: str) -> str
     root = layout.root / "state" / "repo-fetch"
     root.mkdir(exist_ok=True)
     path = layout.scoped("state", root / (key + ".json"))
-    temporary = "refs/traceforge/fetch/" + key
+    temporary = "refs/workspace/fetch/" + key
     with layout.lock("repo-fetch", key):
         recent = read_json(path, {})
         if recent.get("at", 0) >= requested:

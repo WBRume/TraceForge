@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue'
 import type { TaskCreateMode } from '../types'
 
-export const TASK_CREATE_MODE_KEY = 'traceforge.task-create-mode'
+export const TASK_CREATE_MODE_KEY = 'tasks.create-mode'
 
 export function useTaskCreateMode() {
   const mode = shallowRef<TaskCreateMode>('guided')

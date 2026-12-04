@@ -40,7 +40,7 @@ it.each([
   expect(searchApi.capabilities).toHaveBeenCalledTimes(callsAfterOpen)
   window.dispatchEvent(new Event('focus'))
   expect(searchApi.capabilities).toHaveBeenCalledTimes(callsAfterOpen + 1)
-  window.dispatchEvent(new Event('traceforge-features-changed'))
+  window.dispatchEvent(new Event('features:changed'))
   expect(searchApi.capabilities).toHaveBeenCalledTimes(callsAfterOpen + 2)
   window.dispatchEvent(new Event('sdd-server-changed'))
   expect(searchApi.capabilities).toHaveBeenCalledTimes(callsAfterOpen + 3)

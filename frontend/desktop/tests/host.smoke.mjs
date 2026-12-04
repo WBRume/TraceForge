@@ -11,7 +11,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { executable, hostArguments } from './host-runtime.mjs'
 
 test('bundled Node desktop host preserves config, Git, binary downloads, process events and native cancellation', { timeout: 60000 }, async () => {
-  const root = mkdtempSync(join(tmpdir(), 'traceforge-desktop-test-'))
+  const root = mkdtempSync(join(tmpdir(), 'desktop-host-test-'))
   const repo = join(root, 'repo')
   mkdirSync(repo)
   const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true })
@@ -122,13 +122,13 @@ test('bundled Node desktop host preserves config, Git, binary downloads, process
     input.close()
     await new Promise(resolve => backend.close(resolve))
     // Only this test's freshly created directory is removed.
-    assert.ok(root.startsWith(join(tmpdir(), 'traceforge-desktop-test-')))
+    assert.ok(root.startsWith(join(tmpdir(), 'desktop-host-test-')))
     rmSync(root, { recursive: true, force: true })
   }
 })
 
 test('bundled Node desktop host embeds the resource listener and shuts it down with the client', { timeout: 30000 }, async () => {
-  const root = mkdtempSync(join(tmpdir(), 'traceforge-desktop-resource-'))
+  const root = mkdtempSync(join(tmpdir(), 'desktop-resource-test-'))
   const workspace = join(root, 'workspace')
   mkdirSync(workspace)
   const child = spawn(executable, [...hostArguments, join(root, 'config'), root], { windowsHide: true, stdio: 'pipe' })
@@ -184,7 +184,7 @@ test('bundled Node desktop host embeds the resource listener and shuts it down w
     assert.equal(await exited, 0, stderr)
     input.close()
     if (resourceUrl) await assert.rejects(fetch(`${resourceUrl}/v1/identity`, { signal: AbortSignal.timeout(1000) }))
-    assert.ok(root.startsWith(join(tmpdir(), 'traceforge-desktop-resource-')))
+    assert.ok(root.startsWith(join(tmpdir(), 'desktop-resource-test-')))
     rmSync(root, { recursive: true, force: true })
   }
 })

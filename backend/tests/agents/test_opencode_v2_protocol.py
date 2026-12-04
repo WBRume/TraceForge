@@ -378,7 +378,7 @@ async def test_v2_dedicated_mcp_policy_denies_native_tools_before_prompt(tier):
         calls.append(request)
         if request.url.path == "/api/mcp":
             return httpx.Response(
-                200, json={"data": [{"name": "traceforge_playbook", "status": {"status": "connected"}}]}
+                200, json={"data": [{"name": "diagnosis_playbook", "status": {"status": "connected"}}]}
             )
         if request.url.path.endswith("/prompt"):
             return httpx.Response(200, json={"data": {"id": "msg_user"}})
@@ -404,9 +404,9 @@ async def test_v2_dedicated_mcp_policy_denies_native_tools_before_prompt(tier):
         assert json.loads(calls[0].content)["config"]["codemode"] is False
         rules = json.loads(calls[2].content)["permissions"]
         assert rules[0] == {"action": "*", "resource": "*", "effect": "deny"}
-        assert any(rule["action"] == "traceforge_playbook_propose_patch" for rule in rules) is (
+        assert any(rule["action"] == "diagnosis_playbook_propose_patch" for rule in rules) is (
             tier == "WORKSPACE_WRITE"
         )
-        assert all(rule["action"].startswith("traceforge_playbook_") for rule in rules[1:])
+        assert all(rule["action"].startswith("diagnosis_playbook_") for rule in rules[1:])
     finally:
         await adapter.close()

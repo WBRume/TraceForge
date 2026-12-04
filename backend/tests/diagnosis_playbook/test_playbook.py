@@ -44,7 +44,7 @@ def spec():
         a["next"] = b["id"]
     stages[-1]["enterWhen"] = {"gatePassed": "reproduce", "quiescent": True, "sameEnvironmentFamily": True}
     return {
-        "apiVersion": "traceforge.dev/troubleshooting/v1",
+        "apiVersion": "troubleshooting/v1",
         "kind": "TroubleshootingPlaybook",
         "metadata": {"id": "test", "version": "1", "title": "Test", "taskType": "DIAGNOSIS"},
         "inputs": {"clients": {"type": "integer", "minimum": 2, "maximum": 64, "default": 16}},

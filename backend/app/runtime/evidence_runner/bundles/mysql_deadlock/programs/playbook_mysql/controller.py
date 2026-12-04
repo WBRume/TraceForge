@@ -174,7 +174,7 @@ def invoke(config, table, source, operation, request, barrier=None, delay=0.03):
     # No credentials, parent PYTHONPATH, HOME or model tokens in target env.
     env = {
         k: os.environ[k]
-        for k in ("SYSTEMROOT", "TRACEFORGE_RUN_TOKEN", "TRACEFORGE_SPAWN_TOKEN", "WORKER_BOOT_ID")
+        for k in ("SYSTEMROOT", "AGENT_RUN_TOKEN", "AGENT_SPAWN_TOKEN", "WORKER_BOOT_ID")
         if k in os.environ
     }
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PYTHONSAFEPATH="1")
@@ -234,9 +234,9 @@ def invoke(config, table, source, operation, request, barrier=None, delay=0.03):
 
 
 def batch(config, source, operation, requests, *, concurrent=True, delay=0.03, retain=False):
-    if not re.fullmatch(r"tf_playbook_[a-zA-Z0-9_]+", config["database"]):
+    if not re.fullmatch(r"playbook_fixture_[a-zA-Z0-9_]+", config["database"]):
         raise ValueError("FIXTURE_DATABASE_PREFIX_REQUIRED")
-    execution = os.environ.get("TF_EXECUTION_ID", "").replace("-", "")
+    execution = os.environ.get("PLAYBOOK_EXECUTION_ID", "").replace("-", "")
     table = (
         "tf_" + execution + "_" + uuid.uuid4().hex[:16]
         if re.fullmatch(r"[a-f0-9]{32}", execution)

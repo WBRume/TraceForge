@@ -129,7 +129,7 @@ def build_env_overrides(
     if attempt is not None:
         env.update(
             {
-                "TRACEFORGE_RUN_TOKEN": attempt.run_token,
+                "AGENT_RUN_TOKEN": attempt.run_token,
                 "WORKER_BOOT_ID": attempt.worker_boot_id,
             }
         )

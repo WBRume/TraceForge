@@ -56,8 +56,8 @@ def task(host, repo, task_id, ref="main"):
 
 @pytest.fixture(params=["worktree", "xfs_reflink"])
 def host(request, tmp_path):
-    if request.param == "xfs_reflink" and not os.environ.get("TRACEFORGE_TEST_XFS"):
-        pytest.skip("set TRACEFORGE_TEST_XFS on Linux XFS")
+    if request.param == "xfs_reflink" and not os.environ.get("TEST_XFS_ROOT"):
+        pytest.skip("set TEST_XFS_ROOT on Linux XFS")
     return WorkspaceHost(str(tmp_path / "data"), request.param, "test-node", 2)
 
 
@@ -466,8 +466,8 @@ def test_xfs_rotation_preserves_active_cold_and_unreferenced_objects(host, monke
     assert git_result(current, "cat-file", "-e", oid).returncode != 0
     assert git_result(base, "cat-file", "-e", oid).returncode == 0
     assert git(base, "cat-file", "blob", staged) == "staged by an active task"
-    assert revision(current, "refs/traceforge/maintenance/" + entry["sha"]) == entry["sha"]
-    assert revision(current, "refs/traceforge/maintenance/" + extra) == extra
+    assert revision(current, "refs/workspace/maintenance/" + entry["sha"]) == entry["sha"]
+    assert revision(current, "refs/workspace/maintenance/" + extra) == extra
     assert git(checkout, "status", "--porcelain") == "A  staged.txt"
     new = task(host, source, "new")
     assert Path(git(new, "rev-parse", "--path-format=absolute", "--git-common-dir")) == current
@@ -793,7 +793,7 @@ def test_xfs_retirement_preserves_divergent_user_refs_across_next_rotation(host,
     drain_repository(host, monkeypatch)
     assert not old.exists()
     assert not repo_generations.route(host.layout, old.stem)["retired"]
-    archive = repo_cold.refs_at(current, ("refs/traceforge/retired",))
+    archive = repo_cold.refs_at(current, ("refs/workspace/retired",))
     assert sorted(archive.values()) == sorted([old_tip, old_tip, old_tag])
     assert revision(current, "refs/heads/manual") == main
     assert revision(current, "refs/heads/nested/new") == main
@@ -801,7 +801,7 @@ def test_xfs_retirement_preserves_divergent_user_refs_across_next_rotation(host,
     next_base = rotate_repository(host, source, current, monkeypatch)
     drain_repository(host, monkeypatch)
     assert not current.exists()
-    assert repo_cold.refs_at(next_base, ("refs/traceforge/retired",)) == archive
+    assert repo_cold.refs_at(next_base, ("refs/workspace/retired",)) == archive
     assert revision(next_base, old_tag) == old_tip
 
 
@@ -980,7 +980,7 @@ def test_agent_auth_scope_and_idempotent_replay(tmp_path, monkeypatch):
 
 
 def test_xfs_mode_refuses_non_xfs(tmp_path):
-    if os.environ.get("TRACEFORGE_TEST_XFS"):
+    if os.environ.get("TEST_XFS_ROOT"):
         pytest.skip("running on the XFS test volume")
     with pytest.raises(ValueError, match="XFS"):
         WorkspaceHost(str(tmp_path / "unsupported"), "xfs_reflink", "test-node", 2)

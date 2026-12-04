@@ -32,7 +32,7 @@ async def prepare_search(app, values):
             "protocol": values.get("embedding_protocol", "openai_compatible"),
             "encrypted_api_key": encrypt_key(key),
         }
-        vectors = await embed(app.state.search_http, profile, ["TraceForge 服务连接测试"], runtime_credentials=False)
+        vectors = await embed(app.state.search_http, profile, ["Tolfane 服务连接测试"], runtime_credentials=False)
         profile["dimension"] = len(vectors[0])
         profile["fingerprint"] = profile_fingerprint(profile)
 
@@ -69,7 +69,7 @@ async def prepare_search(app, values):
         profile = None
     # Include the server binding: an index on another cluster is a different target.
     identity = digest([SCHEMA_VERSION, values["es_url"], profile["fingerprint"] if profile else "lexical"])
-    name = "traceforge-search-runtime-" + identity[:32]
+    name = "workspace-search-runtime-" + identity[:32]
     exists = await ensure_indices(
         app.state.search_es,
         {"physical_index": name, "schema_version": SCHEMA_VERSION},

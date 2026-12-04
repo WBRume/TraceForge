@@ -262,7 +262,7 @@ def confirm_draft(db, job, revision, draft, user_id):
     for candidate in draft.playbooks:
         ids = sorted(candidate.source_case_ids)
         spec = {
-            "apiVersion": "traceforge.dev/troubleshooting/v1",
+            "apiVersion": "troubleshooting/v1",
             "kind": "TroubleshootingPlaybook",
             "metadata": {
                 "id": "method-" + digest(ids).split(":")[-1][:24],

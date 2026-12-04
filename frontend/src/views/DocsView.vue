@@ -125,9 +125,9 @@ watch(activeTab, async (newTab) => {
         <div class="content-container">
           <!-- Intro -->
           <section id="intro" class="doc-section">
-            <h1>TraceForge — 开发态资产管理 + AI 可追溯协作平台</h1>
+            <h1>Tolfane — 开发态资产管理 + AI 可追溯协作平台</h1>
             <p class="lead">
-              TraceForge 旨在彻底改变传统“把需求丢给 AI 然后开盲盒”的不可控模式。
+              Tolfane 旨在彻底改变传统“把需求丢给 AI 然后开盲盒”的不可控模式。
               平台以同一套前端能力贯通 <strong>Web、Electron 与 Tauri 2 双桌面端</strong>，统一调度 <strong>Claude Code、OpenCode 与 DSH</strong> 多引擎协作，
               将需求白板、原文审阅、代码沙盘、本地协同、人机差异与执行证据转化为结构化数字资产，
               构建从<strong>需求建模 → 契约隔离 → 多引擎协同 → 差异归因 → 过程收尾 → 知识晋升</strong>的确定性工程闭环。
@@ -349,7 +349,7 @@ watch(activeTab, async (newTab) => {
           <section id="convenience" class="doc-section">
             <h2>专题：桌面便捷工作台、2.5D 代码沙盘与绘图板 (Workspace & Desktop UX)</h2>
             <p class="lead">
-              围绕高频研发场景，TraceForge 桌面端与工作区看板提供了一系列开箱即用的可视化与便携提效能力：
+              围绕高频研发场景，Tolfane 桌面端与工作区看板提供了一系列开箱即用的可视化与便携提效能力：
             </p>
             <div class="workflow-steps">
               <div class="step">
@@ -377,7 +377,7 @@ watch(activeTab, async (newTab) => {
                 <div class="step-num">D</div>
                 <div class="step-content">
                   <h3>全局快捷键独立绘图板与双击 Shift 秒搜</h3>
-                  <p>无论焦点在哪个应用，按下全局快捷键（默认 <code>Ctrl+Alt+D</code>，可在用户设置自定义）即可呼出独立绘图板：包含流程/UML/架构/通用四大图形库、11 类开箱模板、自动排版以及<strong>手绘格式化识别 (<code>P</code>)</strong>（手绘方框、椭圆、菱形、三角形与箭头自动转为标准图元），支持本地草稿实时保存及 <code>.tfdiagram</code> / PNG / SVG 导出。此外，在平台任意位置<strong>双击 Shift</strong> 即可秒级唤起全局混合搜索。</p>
+                  <p>无论焦点在哪个应用，按下全局快捷键（默认 <code>Ctrl+Alt+D</code>，可在用户设置自定义）即可呼出独立绘图板：包含流程/UML/架构/通用四大图形库、11 类开箱模板、自动排版以及<strong>手绘格式化识别 (<code>P</code>)</strong>（手绘方框、椭圆、菱形、三角形与箭头自动转为标准图元），支持本地草稿实时保存及 <code>.diagram</code> / PNG / SVG 导出。此外，在平台任意位置<strong>双击 Shift</strong> 即可秒级唤起全局混合搜索。</p>
                 </div>
               </div>
             </div>
@@ -387,7 +387,7 @@ watch(activeTab, async (newTab) => {
           <section id="troubleshoot" class="doc-section">
             <h2>7. 阶段七：故障定位与排障剧本闭环 (Incident Diagnosis & Playbook)</h2>
             <p class="lead">
-              软件工程不仅包含正向交付，面对突发线上故障与 CI 爆红，TraceForge 提供了结构化的问题定位与经验沉淀闭环：
+              软件工程不仅包含正向交付，面对突发线上故障与 CI 爆红，Tolfane 提供了结构化的问题定位与经验沉淀闭环：
             </p>
             <div class="workflow-steps">
               <div class="step">

@@ -1,6 +1,6 @@
 const zh = {
   title: '绘图板', untitled: '未命名绘图', name: '绘图名称', local: '本地草稿已保存', draftError: '本地草稿保存失败',
-  desktopOnly: '绘图板可在 TraceForge 客户端中打开。',
+  desktopOnly: '绘图板可在 Tolfane 客户端中打开。',
   shortcuts: {
     title: '快捷键', description: '客户端运行时，可从其他窗口呼出绘图板。',
     diagram: '打开绘图板', change: '修改快捷键', capture: '请按下组合键', reset: '恢复默认',
@@ -11,7 +11,7 @@ const zh = {
   },
   file: {
     new: '新建', open: '打开', export: '导出', exportTitle: '导出绘图', format: '文件类型', saved: '文件已导出',
-    formats: { tfdiagram: '可编辑绘图（.tfdiagram）', png: 'PNG 图片', svg: 'SVG 矢量图' },
+    formats: { diagram: '可编辑绘图（.diagram）', png: 'PNG 图片', svg: 'SVG 矢量图' },
     loadError: '无法打开此绘图文件。', saveError: '无法导出文件。', tooLarge: '绘图范围太大，请使用 SVG 导出。',
   },
   templates: {
@@ -59,7 +59,7 @@ const zh = {
 
 const en: typeof zh = {
   title: 'Drawing board', untitled: 'Untitled drawing', name: 'Drawing name', local: 'Draft saved locally',
-  draftError: 'Could not save the local draft', desktopOnly: 'Open the drawing board in the TraceForge desktop app.',
+  draftError: 'Could not save the local draft', desktopOnly: 'Open the drawing board in the Tolfane desktop app.',
   shortcuts: {
     title: 'Keyboard shortcuts', description: 'Open the drawing board from another window while the desktop app is running.',
     diagram: 'Open drawing board', change: 'Change shortcut', capture: 'Press a key combination', reset: 'Restore default',
@@ -71,7 +71,7 @@ const en: typeof zh = {
   },
   file: {
     new: 'New', open: 'Open', export: 'Export', exportTitle: 'Export drawing', format: 'File type', saved: 'File exported',
-    formats: { tfdiagram: 'Editable drawing (.tfdiagram)', png: 'PNG image', svg: 'SVG vector image' },
+    formats: { diagram: 'Editable drawing (.diagram)', png: 'PNG image', svg: 'SVG vector image' },
     loadError: 'Could not open this drawing.', saveError: 'Could not export the file.',
     tooLarge: 'The drawing is too large for PNG. Export it as SVG.',
   },

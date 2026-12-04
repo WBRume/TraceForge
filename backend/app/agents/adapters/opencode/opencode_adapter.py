@@ -341,7 +341,7 @@ class OpenCodeAdapter(AgentBackend):
             # Runtime MCP credentials remain restricted to a dedicated host.
             location = {"location[directory]": request.project_path} if request.project_path else {}
             configured = await client.put(
-                f"{self.server_url}/api/experimental/mcp/traceforge_playbook",
+                f"{self.server_url}/api/experimental/mcp/diagnosis_playbook",
                 params=location,
                 json={
                     "config": {
@@ -358,7 +358,7 @@ class OpenCodeAdapter(AgentBackend):
             listed = await client.get(f"{self.server_url}/api/mcp", params=location)
             self._check_response(listed, "MCP status")
             if not any(
-                item.get("name") == "traceforge_playbook" and item.get("status", {}).get("status") == "connected"
+                item.get("name") == "diagnosis_playbook" and item.get("status", {}).get("status") == "connected"
                 for item in listed.json().get("data", [])
             ):
                 raise AgentError("SOP_MCP_NOT_CONNECTED")
@@ -367,14 +367,14 @@ class OpenCodeAdapter(AgentBackend):
                 allowed.append("propose_patch")
             permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
             permissions.extend(
-                {"action": f"traceforge_playbook_{tool}", "resource": "*", "effect": "allow"} for tool in allowed
+                {"action": f"diagnosis_playbook_{tool}", "resource": "*", "effect": "allow"} for tool in allowed
             )
             configured = await client.patch(self._session_url(session_id), json={"permissions": permissions})
             self._check_response(configured, "session permissions")
         if request.provider_options.get("domain_mcp"):
             permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
             permissions.extend(
-                {"action": f"traceforge_domain_{tool}", "resource": "*", "effect": "allow"}
+                {"action": f"domain_tools_{tool}", "resource": "*", "effect": "allow"}
                 for tool in request.provider_options["domain_tool_names"]
             )
             configured = await client.patch(self._session_url(session_id), json={"permissions": permissions})

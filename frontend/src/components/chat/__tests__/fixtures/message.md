@@ -48,7 +48,7 @@ const longLine = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 
 [target]: https://example.com/docs
 
-![TraceForge 图标](/favicon.svg "图片标题")
+![Tolfane 图标](/favicon.svg "图片标题")
 
 脚注引用[^note]，重复引用[^note]。
 

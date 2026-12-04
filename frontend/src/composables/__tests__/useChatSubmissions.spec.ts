@@ -74,7 +74,7 @@ describe('durable chat submissions', () => {
     expect(setup().model.unconfirmedKeys()).toEqual(['new'])
   })
   it('forgets a settled receipt stored under the older workspace key', () => {
-    sessionStorage.setItem('traceforge.chat-submissions:u', JSON.stringify({
+    sessionStorage.setItem('chat.submissions:u', JSON.stringify({
       'w:a:c': { task_id: 'a', client_message_id: 'c', content: 'prompt', status: 'SENDING' },
     }))
     const { model } = setup()

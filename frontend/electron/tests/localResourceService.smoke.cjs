@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
   let host
   try {
     const { startLocalResourceService } = await import(pathToFileURL(resolve('dist-electron/localResourceService.js')).href)
-    const root = mkdtempSync(join(tmpdir(), 'traceforge-electron-host-'))
+    const root = mkdtempSync(join(tmpdir(), 'electron-host-test-'))
     const configFile = join(root, 'host.json')
     const token = randomBytes(32).toString('hex')
     const config = { state_root: root, allowed_roots: [], token, port: 0, listen_host: '127.0.0.1', roots_config_path: configFile, dsh_session_root: join(root, 'sessions') }

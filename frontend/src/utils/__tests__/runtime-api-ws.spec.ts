@@ -30,8 +30,8 @@ describe('runtime and backend URL helpers', () => {
   it.each(['web', 'electron', 'tauri'] as const)('marks requests from %s using the native bridge', async (runtime) => {
     if (runtime !== 'web') desktopWindow.sddDesktop = { runtime } as SddDesktopApi
     const response = await api.post('/workspaces/ws/tasks', {}, {
-      headers: { 'X-TraceForge-Client': 'desktop' },
-      adapter: async config => ({ data: config.headers.get('X-TraceForge-Client'), status: 200,
+      headers: { 'X-Client-Platform': 'desktop' },
+      adapter: async config => ({ data: config.headers.get('X-Client-Platform'), status: 200,
         statusText: 'OK', headers: {}, config }),
     })
     expect(response.data).toBe(runtime === 'web' ? 'web' : 'desktop')

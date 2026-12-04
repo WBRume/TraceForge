@@ -138,7 +138,7 @@ def test_local_receipt_works_offline_and_keeps_host_path_flavor(db, monkeypatch)
                     {
                         "repository_id": repo.repository_id,
                         "base_commit": commit,
-                        "task_branch": "traceforge/task/task-1/repo",
+                        "task_branch": "workspace/task/task-1/repo",
                     }
                 ],
             },
@@ -152,7 +152,7 @@ def test_local_receipt_works_offline_and_keeps_host_path_flavor(db, monkeypatch)
     result = details.inspect_task_repositories(db, task)["repositories"][0]
     assert result.worktree_path == "/home/user/tasks/task-1/source"
     assert result.base_commit.message == "Offline snapshot"
-    assert result.task_branch == "traceforge/task/task-1/repo"
+    assert result.task_branch == "workspace/task/task-1/repo"
 
 
 def test_pending_and_legacy_tasks_never_invent_initial_head(db):

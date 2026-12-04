@@ -7,7 +7,7 @@ OAuth 三方登录数据模型（三张表）：
 
 🔴 安全红线（K-4 / K-9）：
 1. ``oauth_identities`` 的 ``UNIQUE(provider, provider_uid)`` 是账号判定的唯一可信依据，
-   从 DB 层杜绝"一个三方账号绑两个 TraceForge 账号"，不得删除或放宽。
+   从 DB 层杜绝"一个三方账号绑两个 Tolfane 账号"，不得删除或放宽。
 2. 三张表**均不建** access_token / refresh_token 字段（拍板 #9：三方 token 不持久化）。
 3. ``users`` 表零改动，本文件不引入对 users 的 DDL 变更。
 """

@@ -113,7 +113,7 @@ async def test_worker_verification_activation_and_capabilities_share_partition_i
         bulk=AsyncMock(side_effect=bulk),
         mget=AsyncMock(side_effect=mget),
     )
-    name = "traceforge-search-lifecycle"
+    name = "workspace-search-lifecycle"
     result = await cli.create_index(es, name, profile.id)
     target = db.get(SearchIndexTarget, result["target_id"])
     assert target.schema_version == 3

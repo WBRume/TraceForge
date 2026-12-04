@@ -50,7 +50,7 @@ async def probe_speech(values, app, draft):
 
     try:
         redis = await get_redis_client()
-        await redis.eval(_RATE_SCRIPT, 1, "traceforge:speech:probe:" + str(time.time_ns()))
+        await redis.eval(_RATE_SCRIPT, 1, "speech:probe:" + str(time.time_ns()))
     except Exception:
         return result(
             "speech",
@@ -102,7 +102,7 @@ async def search_worker_health(values, app, *, requires_embedding=True):
     try:
         redis = await get_redis_client()
         expected = heartbeat_binding(values["es_url"], values["backend"])
-        received = [await redis.get("traceforge:feature:search-worker:" + kind) for kind in kinds]
+        received = [await redis.get("features:search-worker:" + kind) for kind in kinds]
         return all((value.decode() if isinstance(value, bytes) else value) == expected for value in received)
     except Exception:
         return False
@@ -285,7 +285,7 @@ async def probe_oauth(values, app, draft):
             "https://api.github.com/applications/" + quote(values["client_id"], safe="") + "/token",
             auth=(values["client_id"], values["client_secret"]),
             headers={"Accept": "application/vnd.github+json"},
-            json={"access_token": "traceforge-probe-invalid-token"},
+            json={"access_token": "probe-invalid-token"},
         )
     if response.status_code != 404:
         return result("oauth", "DEGRADED", "github", "GitHub 应用认证或连接校验失败", "检查 Client ID、Secret 与网络")

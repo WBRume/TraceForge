@@ -16,7 +16,7 @@ export function releaseTask(state: string, roots: string[], taskId: string, reso
     const worktrees = receipt.repositories.map(repo => {
       const base = inside(repo.repo_root, roots)
       const target = path.join(root, repo.rel_path)
-      if (child(root, repo.rel_path) !== target || repo.task_branch !== `traceforge/task/${taskId}/${repo.repository_id}`) {
+      if (child(root, repo.rel_path) !== target || repo.task_branch !== `workspace/task/${taskId}/${repo.repository_id}`) {
         fail('WORKTREE_OWNERSHIP_CONFLICT')
       }
       const exists = fs.existsSync(target)

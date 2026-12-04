@@ -57,7 +57,7 @@ describe('task chat Markdown', () => {
     for (const href of ['/docs', 'https://example.com/docs', 'https://example.org', 'https://example.net', 'mailto:team@example.com']) {
       expect(body.find(`a[href="${href}"]`).exists()).toBe(true)
     }
-    expect(body.get('img[alt="TraceForge 图标"]').attributes('src')).toBe('/favicon.svg')
+    expect(body.get('img[alt="Tolfane 图标"]').attributes('src')).toBe('/favicon.svg')
     expect(body.findAll('a[data-footnote-ref]')).toHaveLength(2)
     expect(body.get('.footnotes li em').text()).toBe('斜体')
     expect(body.findAll('a[data-footnote-backref]')).toHaveLength(2)

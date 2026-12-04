@@ -23,7 +23,9 @@ MAX_OBJECT_BYTES = 64 * 1024 * 1024
 MAX_MANIFEST_BYTES = 512 * 1024 * 1024
 HASH = re.compile(r"^[a-f0-9]{64}$")
 SAFE_ID = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
-PRIVATE = {".git", ".sdd", ".traceforge-collaboration"}
+PRIVATE = {".git", ".sdd"}
+_UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+_SYNC_ARTIFACT = re.compile(rf"-sync-(?:barrier-[a-z0-9-]+|{_UUID}-(?:old|new)(?:\.{_UUID}\.tmp)?)\Z")
 RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
 
 
@@ -33,9 +35,16 @@ def digest(value: object) -> str:
     ).hexdigest()
 
 
+def is_collaboration_scratch_part(value: str) -> bool:
+    """Identify hidden directories and files reserved for collaboration state."""
+    name = value.lower()
+    return name.startswith(".") and (
+        name.endswith(("-sync", "-collaboration")) or _SYNC_ARTIFACT.search(name) is not None
+    )
+
+
 def _private_part(value: str) -> bool:
-    lower = value.lower()
-    return lower in PRIVATE or lower.startswith(".traceforge-sync")
+    return value.lower() in PRIVATE or is_collaboration_scratch_part(value)
 
 
 def validate_path(value: str) -> str:
@@ -514,7 +523,7 @@ def _retain_capture(store: ObjectStore, checkpoint: Path, payload: dict, result:
 
     content_key = digest(result)
     for part in payload["partitions"]:
-        refs = [part["ref"], "refs/traceforge-collaboration/" + content_key]
+        refs = [part["ref"], "refs/workspace-collaboration/" + content_key]
         git_store.shadow_git(
             part["git_dir"],
             ["update-ref", "--stdin"],

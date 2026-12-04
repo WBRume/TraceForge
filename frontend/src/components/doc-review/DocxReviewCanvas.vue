@@ -70,14 +70,14 @@ const markerRanges = computed(() => {
   })
 })
 const annotationGroups = computed(() => groupReviewAnnotations(markerRanges.value))
-const highlightNames = ['traceforge-review-open', 'traceforge-review-closed', 'traceforge-review-selected'] as const
+const highlightNames = ['doc-review-open', 'doc-review-closed', 'doc-review-selected'] as const
 
 const iframeStyles = `
   .tf-focused-paragraph {outline:2px solid #80a6ed;outline-offset:3px}
-  ::highlight(traceforge-review-open) {background:#e0f2fe;color:inherit}
-  ::highlight(traceforge-review-closed) {background:#edf2f7;color:inherit}
-  ::highlight(traceforge-review-selected) {background:#bae6fd;color:inherit}
-  ::highlight(traceforge-revision) {background:#d3eddc;color:inherit}
+  ::highlight(doc-review-open) {background:#e0f2fe;color:inherit}
+  ::highlight(doc-review-closed) {background:#edf2f7;color:inherit}
+  ::highlight(doc-review-selected) {background:#bae6fd;color:inherit}
+  ::highlight(doc-review-revision) {background:#d3eddc;color:inherit}
   .tf-revision-markers {display:inline-block;position:relative;width:0;height:0;vertical-align:baseline;white-space:nowrap}
   .tf-revision-marker {
     margin-inline-start:3px;border:0;border-radius:4px;padding:0 4px;

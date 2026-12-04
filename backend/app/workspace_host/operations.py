@@ -405,7 +405,7 @@ class DiskOperations:
                                 "--refmap=",
                                 "--",
                                 "origin",
-                                "+refs/heads/*:refs/traceforge/fetch/delta/*",
+                                "+refs/heads/*:refs/workspace/fetch/delta/*",
                             )
                 else:
                     git(base, "fetch", "--no-tags", "--no-recurse-submodules", "origin")

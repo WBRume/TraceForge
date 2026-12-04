@@ -39,7 +39,7 @@ initializeApiFromDesktopConfig()
     const show = () => {
       if (ready) return
       ready = true
-      window.dispatchEvent(new Event('traceforge:app-ready'))
+      window.dispatchEvent(new Event('app:ready'))
     }
     requestAnimationFrame(() => requestAnimationFrame(show))
     if (windows) window.setTimeout(show, 250)
@@ -48,5 +48,5 @@ initializeApiFromDesktopConfig()
     console.error('Failed to mount application', error)
     const root = document.getElementById('app')
     if (root) root.textContent = '页面加载失败，请重启应用。'
-    window.dispatchEvent(new Event('traceforge:app-ready'))
+    window.dispatchEvent(new Event('app:ready'))
   })

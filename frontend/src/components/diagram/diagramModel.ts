@@ -19,7 +19,7 @@ export type Relation = (typeof relations)[number]
 export const routings = ['orthogonal', 'straight', 'curve'] as const
 export type Routing = (typeof routings)[number]
 export type DiagramTool = 'select' | 'pan' | 'connect' | 'sketch'
-export type DiagramFormat = 'tfdiagram' | 'svg' | 'png'
+export type DiagramFormat = 'diagram' | 'svg' | 'png'
 export type Arrangement = 'horizontal' | 'vertical' | 'mindmap' | 'organization' | 'alignLeft' | 'alignTop' | 'distributeX' | 'distributeY'
 export type NodeEdit = Partial<Omit<DiagramNode, 'id' | 'shape' | 'paths' | 'arrow' | 'startArrow' | 'direction'>>
 export type EdgeEdit = Partial<Pick<DiagramEdge, 'label' | 'relation' | 'routing' | 'stroke' | 'offset'>>
@@ -57,7 +57,7 @@ export interface DiagramEdge {
 }
 
 export interface DiagramDocument {
-  format: 'traceforge-diagram'
+  format: 'diagram-document'
   version: 1
   title: string
   nodes: DiagramNode[]
@@ -99,7 +99,7 @@ const fills: Partial<Record<Shape, string>> = {
 }
 
 export const defaultStroke = '#5b799a'
-export const blankDiagram = (title: string): DiagramDocument => ({ format: 'traceforge-diagram', version: 1, title, nodes: [], edges: [] })
+export const blankDiagram = (title: string): DiagramDocument => ({ format: 'diagram-document', version: 1, title, nodes: [], edges: [] })
 export const freshId = () => crypto.randomUUID()
 export const snapToGrid = (coordinate: number) => Math.round(coordinate / GRID) * GRID
 export const minNodeSize = (shape: Shape): Size => {
@@ -185,7 +185,7 @@ export function decodeDiagram(raw: string): DiagramDocument {
   const invalid = () => new Error('Invalid drawing document')
   if (raw.length > MAX_FILE_BYTES) throw invalid()
   const data = record(JSON.parse(raw))
-  if (!data || data.format !== 'traceforge-diagram' || data.version !== 1 || typeof data.title !== 'string'
+  if (!data || data.format !== 'diagram-document' || data.version !== 1 || typeof data.title !== 'string'
     || !Array.isArray(data.nodes) || data.nodes.length > MAX_NODES || !Array.isArray(data.edges) || data.edges.length > MAX_EDGES) {
     throw invalid()
   }

@@ -27,12 +27,12 @@ export function registerDiagramWindow(preload: string, rendererDir: string, devS
       x: workArea.x + Math.round((workArea.width - width) / 2),
       y: workArea.y + Math.round((workArea.height - height) / 2),
       width, height, minWidth: Math.min(760, width), minHeight: Math.min(520, height),
-      title: 'TraceForge · 绘图板',
+      title: 'Tolfane · 绘图板',
       ...(process.platform === 'win32' ? { titleBarStyle: 'hidden' as const, titleBarOverlay: WINDOWS_TITLE_BAR } : {}),
       icon, show: false, backgroundColor: '#f8fafc', autoHideMenuBar: true,
       webPreferences: {
         preload, contextIsolation: true, nodeIntegration: false, sandbox: false,
-        additionalArguments: ['--traceforge-diagram'],
+        additionalArguments: ['--diagram-window'],
       },
     })
     window = tool

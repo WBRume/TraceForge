@@ -52,11 +52,11 @@ const mountBubble = (msg: Record<string, any>, vm: Record<string, unknown> = {})
 
 describe('ChatMessageBubble diagnosis_result rendering', () => {
   it('keeps SOP protocol blocks out of bound-guide bubbles only', () => {
-    const msg = { id: 'sop', role: 'assistant', content: '采证完成\n```traceforge-sop\n{"phase":"PROBE"}\n```' }
+    const msg = { id: 'sop', role: 'assistant', content: '采证完成\n```diagnosis-sop\n{"phase":"PROBE"}\n```' }
     const bound = mountBubble(msg, { currentTask: { task_meta_json: { diagnosis_playbook_guide: {} } } })
     expect(bound.find('.msg-content').text()).toBe('采证完成')
     const ordinary = mountBubble(msg)
-    expect(ordinary.get('pre code.language-traceforge-sop').text()).toContain('{"phase":"PROBE"}')
+    expect(ordinary.get('pre code.language-diagnosis-sop').text()).toContain('{"phase":"PROBE"}')
     bound.unmount()
     ordinary.unmount()
   })

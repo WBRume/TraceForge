@@ -580,7 +580,7 @@ class OpenCodeAdapterRunTest(unittest.IsolatedAsyncioTestCase):
                 AgentRunRequest(
                     run_id="oc-run-1",
                     prompt="hi",
-                    project_path=r"D:\project\TraceForge",
+                    project_path=r"D:\project\Tolfane",
                 ),
                 sink,
             )
@@ -673,7 +673,7 @@ class OpenCodeAdapterFallbackTest(unittest.IsolatedAsyncioTestCase):
                 AgentRunRequest(
                     run_id="oc-fallback",
                     prompt="hi",
-                    project_path=r"D:\project\TraceForge",
+                    project_path=r"D:\project\Tolfane",
                 ),
                 sink,
             )

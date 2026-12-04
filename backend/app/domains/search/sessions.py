@@ -17,7 +17,7 @@ def signing_key():
     return (
         settings.SEARCH_CURSOR_SECRET.encode()
         if settings.SEARCH_CURSOR_SECRET
-        else hmac.new(settings.JWT_SECRET_KEY.encode(), b"traceforge-search-cursor-v1", hashlib.sha256).digest()
+        else hmac.new(settings.JWT_SECRET_KEY.encode(), b"workspace-search-cursor-v1", hashlib.sha256).digest()
     )
 
 

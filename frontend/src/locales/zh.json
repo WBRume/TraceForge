@@ -201,7 +201,7 @@
     "no": "否"
   },
   "portal": {
-    "title": "TraceForge",
+    "title": "Tolfane",
     "subtitle": "开发态资产管理 · AI 可追溯协作平台",
     "hero_title_top": "让每次 AI 协作",
     "hero_title_accent": "沉淀为可追溯资产",
@@ -253,13 +253,13 @@
           "tag_maya": "+ Maya",
           "status_merged": "已合并提交",
           "hint_wait": "等待 {'@'}Lin / {'@'}Maya 在同一草稿内接续补充…",
-          "hint_ready": "3 段输入已拼接就绪，合并发送给 TraceForge AI"
+          "hint_ready": "3 段输入已拼接就绪，合并发送给 Tolfane AI"
         },
         "roles": {
           "merged": "协同指令 · 已合并发送",
           "collaborator": "Lin · 协作者",
           "owner": "Alex · 引导",
-          "ai": "TraceForge AI"
+          "ai": "Tolfane AI"
         },
         "merged_msg": "重构鉴权守卫：拦截空令牌，校验过期 JWT 返回 401，补充 401 单测。",
         "collab_msg": "请顺便兼容 30s 刷新令牌宽限窗口",
@@ -371,7 +371,7 @@
     },
     "version_badge": "全链路研发协作 · 资产可追溯平台",
     "show_demo": "探索系统架构",
-    "footer_tagline": "TraceForge · 研发过程数字化与可追溯协作平台",
+    "footer_tagline": "Tolfane · 研发过程数字化与可追溯协作平台",
     "email_placeholder": "name{'@'}example.com",
     "password_placeholder": "******",
     "switch_lang_title": "切换至英文"
@@ -466,7 +466,7 @@
     "theme_desc": "自定义界面主题色与显示模式。",
     "connected_accounts": {
       "title": "已连接账号",
-      "subtitle": "管理已绑定到 TraceForge 账号的第三方账号。",
+      "subtitle": "管理已绑定到 Tolfane 账号的第三方账号。",
       "bound_title": "已关联账号",
       "bound_empty": "尚未关联任何第三方账号。",
       "bound_at": "关联于 {date}",
@@ -498,7 +498,7 @@
       "repo_row_hint": "为每个仓库选择本机已 clone 的目录",
       "title": "本地开发环境",
       "subtitle": "配置当前工作区的本机仓库映射。",
-      "description": "配置当前工作区在本机的代码仓库映射。TraceForge 的页面和云端能力保持同一套路由，本地 Git 与应用补丁只在 桌面客户端启用。",
+      "description": "配置当前工作区在本机的代码仓库映射。Tolfane 的页面和云端能力保持同一套路由，本地 Git 与应用补丁只在 桌面客户端启用。",
       "mode_desktop": "Desktop",
       "mode_web": "Web Debug",
       "web_disabled": "Web 调试模式不会暴露本地 Git 或命令执行能力。请使用 桌面客户端完成本地仓库绑定和应用补丁。",
@@ -531,7 +531,7 @@
       "config_source_desc": "必须配置 Local Path，来自开发者本机已经 clone 好的企业仓库。系统会读取 remote.origin.url，并要求它与当前工作区 Git 仓库地址一致。云端后端地址由客户端发布包预置，当前开发环境固定为 http://localhost:8000。",
       "remove_confirm_title": "取消本地仓库关联",
       "remove_confirm_message": "确定取消当前工作区与本机仓库目录的关联吗？",
-      "remove_confirm_description": "这个操作只会删除 TraceForge 客户端保存的映射关系，不会删除本地文件，不会执行 git 操作，也不会影响远端仓库。",
+      "remove_confirm_description": "这个操作只会删除 Tolfane 客户端保存的映射关系，不会删除本地文件，不会执行 git 操作，也不会影响远端仓库。",
       "current_local_path": "当前本地路径",
       "keep_mapping": "保留关联",
       "remove_success": "本地仓库关联已取消",
@@ -4178,7 +4178,7 @@
         "resolving": "正在处理，请稍候..."
       },
       "messages": {
-        "already_bound": "该 {provider} 账号已绑定当前 TraceForge 账号",
+        "already_bound": "该 {provider} 账号已绑定当前 Tolfane 账号",
         "bind_success": "{provider} 账号绑定成功"
       },
       "actions": {
@@ -4195,7 +4195,7 @@
         "ticket_locked": "尝试次数过多，请 15 分钟后重试",
         "password_invalid": "邮箱或密码错误",
         "email_taken": "该邮箱已注册，请直接登录后在设置页绑定，或更换邮箱",
-        "identity_conflict": "该三方账号已绑定到其他 TraceForge 账号",
+        "identity_conflict": "该三方账号已绑定到其他 Tolfane 账号",
         "no_password": "当前账号未设置密码，请先设置密码后再操作",
         "email_not_allowed": "该邮箱域名不在允许注册的范围内",
         "provider_not_found": "登录方式不存在",
@@ -5043,7 +5043,7 @@
     "preparationRequired": "本地仓库尚未完成协同核对",
     "deliveryRetryRequired": "代码接收失败，等待重试",
     "preparationRetryHint": "云端协同已启用，本机尚未就绪。重试将核对所有映射仓库的 HEAD 和干净状态，再建立本机同步基线。",
-    "restartDesktop": "请重启 TraceForge 客户端以加载映射仓库协同能力；仅刷新页面无法更新本地运行时。",
+    "restartDesktop": "请重启 Tolfane 客户端以加载映射仓库协同能力；仅刷新页面无法更新本地运行时。",
     "mappingCheckFailed": "本地仓库未通过启用检查，请处理下方各仓问题后重试。",
     "headMismatch": "本地 HEAD 与任务基准提交不同，不能启用协同。请自行对齐仓库，或按当前本地提交创建任务。",
     "worktreeDirty": "本地仓库不干净，不能启用协同。请先自行处理暂存、未暂存和未跟踪的修改。",
@@ -5092,7 +5092,7 @@
     "unified": "统一差异",
     "absent": "文件不存在",
     "readonly": "只读比对，不应用代码",
-    "desktopRequired": "请在支持本地协同的 TraceForge 桌面客户端中启用；Agent 仍在服务器执行。",
+    "desktopRequired": "请在支持本地协同的 Tolfane 桌面客户端中启用；Agent 仍在服务器执行。",
     "reviewTitle": "核对本地同步仓库",
     "reviewHint": "直接在映射仓库中编辑和同步文件。每个仓库的本地 HEAD 必须等于对应任务基准，且工作区干净；全部通过后才能启用。",
     "base": "云端任务基准提交",
@@ -5103,7 +5103,7 @@
     "configureMappings": "配置本地仓库映射",
     "confirmEnable": "检查并启用协同",
     "enabling": "正在启用，请稍候",
-    "originalUntouched": "TraceForge 不会自动拉取提交、切换分支或清理本地修改。启用后，云端无冲突变更会写入上面的本地仓库；冲突文件需确认后恢复。",
+    "originalUntouched": "Tolfane 不会自动拉取提交、切换分支或清理本地修改。启用后，云端无冲突变更会写入上面的本地仓库；冲突文件需确认后恢复。",
     "openDirectory": "打开本地仓库",
     "observer": "当前为观察者；文件写入与输入交接由已绑定的主控客户端执行。",
     "views": "代码视图",
@@ -5180,7 +5180,7 @@
       "thisDevice": "本机 · 已连接",
       "otherDevice": "另一台桌面客户端",
       "deviceOffline": "连接已断开",
-      "reconnectElsewhereHint": "请使用启用协同的账号，在 TraceForge 桌面客户端重新连接本地仓库。",
+      "reconnectElsewhereHint": "请使用启用协同的账号，在 Tolfane 桌面客户端重新连接本地仓库。",
       "deviceDetails": "查看同步设备",
       "activeDeviceHint": "另一台桌面客户端正在同步。请先关闭原客户端并等待连接释放，再在此设备重新连接；当前可查看 Agent 修改。",
       "reconnectHint": "重新核对本机仓库与当前任务版本，再恢复同步。已有本地修改会保留，冲突文件单独处理。",

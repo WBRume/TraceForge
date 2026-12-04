@@ -57,7 +57,7 @@ async def test_advisory_shared_host_without_guard_or_ticket(db, spec, tmp_path, 
     assert request.provider_options["execution_policy"]["mcp_config"] == {}
     assert "guard_control" not in request.provider_options
     assert "Bearer" not in request.prompt
-    assert "traceforge-playbook" in request.prompt
+    assert "diagnosis-playbook" in request.prompt
     assert not run.data_json["active_scope"]["ticket_hash"]
     guard.assert_not_awaited()
 
@@ -75,7 +75,7 @@ async def test_advisory_output_records_proposals_not_receipts_and_rolls_back_inv
     await profile.prepare_turn(SimpleNamespace(cli=Backend()), "diagnose")
     proposal = {"name": "propose_experiment", "arguments": {"files": {"probe.py": "print('candidate')"}}}
     text = (
-        "```traceforge-playbook\n"
+        "```diagnosis-playbook\n"
         + json.dumps({"proposals": [proposal, {"name": "accept_receipt", "arguments": {"verdict": "PASS"}}]})
         + "\n```"
     )
@@ -124,7 +124,7 @@ async def test_advisory_accepts_candidate_only_for_current_session(db, spec, tmp
     await profile.prepare_turn(SimpleNamespace(cli=Backend()), "diagnose")
     if changed_session:
         task.session_revision += 1
-    text = '```traceforge-playbook\n{"proposals":[{"name":"propose_experiment","arguments":{"files":{"probe.py":"candidate"}}}]}\n```'
+    text = '```diagnosis-playbook\n{"proposals":[{"name":"propose_experiment","arguments":{"files":{"probe.py":"candidate"}}}]}\n```'
     await profile.after_provider_settled(
         AgentRunResult(success=True, result_text=text, termination_confirmed_dead=True)
     )

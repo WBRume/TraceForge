@@ -1,5 +1,5 @@
 {
-  "name": "traceforge-backend-runtime",
+  "name": "backend-runtime",
   "private": true,
   "dependencies": {
     "mockjs": "1.1.0"

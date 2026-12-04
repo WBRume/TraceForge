@@ -55,7 +55,7 @@ export class SpeechRecorder {
       const module = context.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url))
       const [stream] = await Promise.all([microphone, context.resume(), module])
       if (this.canceled) { this.dispose(); return }
-      this.node = new AudioWorkletNode(context, 'traceforge-pcm-recorder')
+      this.node = new AudioWorkletNode(context, 'pcm-recorder')
       this.node.port.onmessage = event => {
         if (event.data === 'stopped') { this.flush?.(); return }
         if (this.canceled || !(event.data instanceof Float32Array)) return

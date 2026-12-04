@@ -1,8 +1,8 @@
 [package]
-name = "traceforge-desktop"
+name = "workspace-desktop"
 version = "0.0.0"
-description = "TraceForge Tauri desktop client"
-authors = ["TraceForge"]
+description = "Tolfane Tauri desktop client"
+authors = ["Tolfane"]
 edition = "2021"
 rust-version = "1.85"
 

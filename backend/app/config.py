@@ -1,5 +1,5 @@
 """
-TraceForge Platform - Global Configuration
+Global application settings.
 使用 Pydantic Settings 管理环境变量和配置
 """
 
@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     SEARCH_WORKERS_ENABLED: bool = True
     SEARCH_BACKEND: Literal["auto", "elasticsearch", "postgresql", "postgresql_lexical"] = "postgresql"
     SEARCH_ES_URL: str = ""
-    SEARCH_READ_ALIAS: str = "traceforge-search-read"
+    SEARCH_READ_ALIAS: str = "workspace-search-read"
     SEARCH_ES_USERNAME: str = "elastic"
     SEARCH_ES_PASSWORD: str = ""
     SEARCH_ES_CA_CERTS: str = ""
@@ -73,7 +73,7 @@ class Settings(BaseSettings):
     SEARCH_EMBEDDING_PROTOCOL: str = "openai_compatible"
     SEARCH_EMBEDDING_ENDPOINT: str = "https://api.siliconflow.cn/v1/embeddings"
     SEARCH_EMBEDDING_MODEL: str = "BAAI/bge-m3"
-    SEARCH_SESSION_NAMESPACE: str = "traceforge:search"
+    SEARCH_SESSION_NAMESPACE: str = "search:session"
     SEARCH_EMBEDDING_TIMEOUT: float = 10.0
     SEARCH_QUERY_EMBEDDING_TIMEOUT: float = 0.8
     SEARCH_WORKER_POLL_SECONDS: float = 1.0
@@ -81,16 +81,16 @@ class Settings(BaseSettings):
     SEARCH_DOCUMENT_RPS: int = 2
 
     # ── App ──
-    APP_NAME: str = "TraceForge Platform"
+    APP_NAME: str = "Tolfane"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = True
 
     # ── Database ──
     DB_HOST: str = "localhost"
     DB_PORT: int = 5432
-    DB_USER: str = "traceforge"
+    DB_USER: str = "app_user"
     DB_PASSWORD: str = Field(..., min_length=1)
-    DB_NAME: str = "sdd_platform"
+    DB_NAME: str = "workspace_db"
     # SQLAlchemy echo（打印每条 SQL 及参数）：默认关闭，避免 DEBUG 启动时日志刷屏；排查 SQL 时置 true
     SQL_ECHO: bool = False
     DB_CONNECT_TIMEOUT: int = Field(default=10, ge=1)
@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     OAUTH_GITHUB_CLIENT_ID: str = ""
     # 🔴 仅服务端使用，绝不下发前端
     OAUTH_GITHUB_CLIENT_SECRET: str = ""
-    # Web 端回调地址，如 https://api.traceforge.internal/api/auth/oauth/github/callback
+    # Web 端回调地址，如 https://api.example.internal/api/auth/oauth/github/callback
     OAUTH_GITHUB_REDIRECT_URI_WEB: str = ""
     # Electron 端回调模板；运行时由后端按 loopback_port 替换为 http://127.0.0.1:{port}/callback（RFC 8252）
     OAUTH_GITHUB_REDIRECT_URI_DESKTOP: str = "http://127.0.0.1/callback"
@@ -234,7 +234,7 @@ class Settings(BaseSettings):
     AI_JOB_REAPER_STALE_SECONDS: float = 60.0
     AI_JOB_DISPATCHER_STALE_SECONDS: float = 60.0
     AI_JOB_WORKER_OPERATION_TIMEOUT_SECONDS: float = 30.0
-    WORKER_SERVICE_NAME: str = "traceforge-api"
+    WORKER_SERVICE_NAME: str = "workspace-api"
     WORKER_INDEX: str = "0"
     AGENT_TERMINATION_TIMEOUT_SECONDS: float = 30.0
     # 进程树监控采样运行在独立的小型 executor 中，绝不阻塞主事件循环。

@@ -4,7 +4,7 @@ import { hash, fail, gitRaw, readJson, writeJson } from './filesystem'
 import { capturePart, capturePartPaths, shadowGit, withSnapshotLock, type Part } from './git-snapshots'
 import { treeEntries } from './git-content'
 import type { PreparedCapture } from './collaboration-prefetch'
-import { pathsInRepository, validateRepositoryIdentity, type LocalRepository, type SyncFile, type SyncObjects, type SyncRepository } from './collaboration-store'
+import { isPrivateWorkspacePart, pathsInRepository, validateRepositoryIdentity, type LocalRepository, type SyncFile, type SyncObjects, type SyncRepository } from './collaboration-store'
 
 export interface GitScanMetrics {
   kind: 'git' | 'git-delta' | 'git-forced' | 'cached'; files_read: number; bytes_read: number; files_reused: number;
@@ -25,7 +25,7 @@ export function disconnectedChanges(repo: LocalRepository, snapshot: SyncReposit
   }
   const known = new Set(snapshot.files.map(file => file.path))
   const added = gitRaw(repo.local_worktree_path, ['ls-files', '--others', '--exclude-standard', '-z']).toString().split('\0').filter(name => name && !known.has(name)
-    && !name.split('/').some(part => /^\.traceforge-sync/.test(part) || /^\.env(?:\.|$)/.test(part)))
+    && !name.split('/').some(part => isPrivateWorkspacePart(part) || /^\.env(?:\.|$)/.test(part)))
   return new Set([...changed, ...added])
 }
 
@@ -98,13 +98,13 @@ export function captureCollaborationGit(repo: LocalRepository, objects: SyncObje
     let imported = { new_blobs: 0, new_blob_bytes: 0 }
     const part = previous ? capturePartPaths(captureRoot, previous.part, first.names, removed.filter(name => !existing.has(name)), { modes: first.modes, rejectLinks: true }, false)
       : capturePart(captureRoot, captureStore, captureRelative, repo.local_worktree_path,
-      first.names, 'refs/traceforge/collaboration/current/' + hash(repo.task_repository_id),
+      first.names, 'refs/workspace/collaboration/current/' + hash(repo.task_repository_id),
       { modes: first.modes, stats: first.stats, prepared: prepared?.stream, rejectLinks: true, forceContent: forced, changedPaths,
         onBlobs: blobs => { imported = objects.git.rememberCaptured(blobs) } })
     const entries = treeEntries(part.git_dir, part.tree, scope)
     if (entries.length > 100_000 || !task.large_manifest && entries.reduce((total, entry) => total + entry.size, 0) > 512 * 1024 * 1024) fail('COLLABORATION_SNAPSHOT_LIMIT')
     shadowGit(part.git_dir, ['update-ref', '--stdin'], Buffer.from(
-      `update ${part.ref} ${part.tree}\nupdate refs/traceforge/collaboration/trees/${part.tree} ${part.tree}\n`))
+      `update ${part.ref} ${part.tree}\nupdate refs/workspace/collaboration/trees/${part.tree} ${part.tree}\n`))
     objects.git.preferStore(part.git_dir)
     const registered = objects.git.registerTree(entries)
     registered.new_blobs += imported.new_blobs; registered.new_blob_bytes += imported.new_blob_bytes
@@ -120,7 +120,7 @@ export function captureCollaborationGit(repo: LocalRepository, objects: SyncObje
       files_reused: entries.length - registered.new_blobs, cas_bytes_read: 0, new_blobs: registered.new_blobs,
       new_blob_bytes: registered.new_blob_bytes, forced_content_checks: forced ? 1 : 0, elapsed_ms: performance.now() - started + (prepared?.elapsed_ms ?? 0) }
     writeJson(path.join(owner, 'collaboration', repo.task_repository_id + '.json'), { version: 1, task_root: task.task_root, ...part,
-      ref: 'refs/traceforge/collaboration/trees/' + part.tree })
+      ref: 'refs/workspace/collaboration/trees/' + part.tree })
     return { snapshot, metrics, part }
   })
 }

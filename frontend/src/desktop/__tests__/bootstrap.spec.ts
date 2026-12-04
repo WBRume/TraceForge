@@ -75,7 +75,7 @@ describe('application bootstrap', () => {
     const error = new Error('IPC unavailable')
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const ready = vi.fn()
-    window.addEventListener('traceforge:app-ready', ready, { once: true })
+    window.addEventListener('app:ready', ready, { once: true })
     initializeRuntime.mockRejectedValue(error)
     await import('../../bootstrap')
     await vi.dynamicImportSettled()

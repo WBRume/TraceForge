@@ -648,7 +648,7 @@ def _fork_dsh_session_sync(session_id: str, target_cwd: str) -> str | None:
 
     The DSH Web Host keeps a live Agent in memory after ``session.cancel`` and
     has no public unload endpoint in the deployed API.  A new persisted
-    identity is the only provider-side isolation available to TraceForge: the
+    identity is the only provider-side isolation available to Tolfane: the
     next prompt resolves it as a cold session and resumes the restored prefix.
     """
     sid = str(session_id or "").strip()
@@ -699,7 +699,7 @@ def _fork_dsh_session_sync(session_id: str, target_cwd: str) -> str | None:
 
 
 def _cleanup_dsh_session_sync(session_id: str) -> None:
-    """Remove one exact TraceForge-created DSH fork, if it exists."""
+    """Remove one exact Tolfane-created DSH fork, if it exists."""
     sid = str(session_id or "").strip()
     if not sid:
         return

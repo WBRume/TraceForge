@@ -135,8 +135,8 @@ function makeResponse(hasRepos: boolean): DashboardDioramaResponse {
     ? [
         {
           id: 'repo-1',
-          name: 'traceforge-web',
-          slug: 'traceforge-web',
+          name: 'workspace-web',
+          slug: 'workspace-web',
           branch: 'main',
           state: 'READY',
           color: '#0284c7',

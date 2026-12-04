@@ -14,7 +14,7 @@ _NAMED_TOOLS: dict[str, ToolKind] = {
     "web_fetch": "web_fetch",
 }
 _KNOWN_AGENTS = {"claude-code", "opencode", "dsh"}
-_OPENCODE_MCP_SERVERS = ("traceforge_domain", "traceforge_playbook")
+_OPENCODE_MCP_SERVERS = ("domain_tools", "diagnosis_playbook")
 
 
 def mcp_tool_fields(server: object) -> dict[str, str]:

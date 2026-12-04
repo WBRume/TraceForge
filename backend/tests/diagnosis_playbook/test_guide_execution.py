@@ -57,9 +57,7 @@ def finish(db, task, user, *, success=True, recommendation="H1", observed=True, 
         payload.update(
             hypotheses=[{**h, "verdict": verdict} for h in hypotheses()], root_cause_hypothesis_id=recommendation
         )
-    sop.accept_result(
-        db, task.id, sop.turn_context(task), "```traceforge-sop\n" + json.dumps(payload) + "\n```", job.id
-    )
+    sop.accept_result(db, task.id, sop.turn_context(task), "```diagnosis-sop\n" + json.dumps(payload) + "\n```", job.id)
     db.commit()
     job.status = AiJobStatus.SUCCESS if success else AiJobStatus.INTERRUPTED
     finalize_submission_in_txn(db, job, job.status)

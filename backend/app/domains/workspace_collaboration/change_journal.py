@@ -15,6 +15,10 @@ from uuid import uuid4
 
 from watchfiles import watch
 
+from .content import is_collaboration_scratch_part
+
+_BARRIER_PREFIX = ".workspace-sync-barrier-"
+
 
 class Journal:
     def __init__(self, root: Path):
@@ -54,10 +58,10 @@ class Journal:
                             control = relative.split(".git/", 1)[1]
                             if not re.fullmatch(r"HEAD|index|config|packed-refs|refs/.*|info/exclude", control):
                                 continue
-                        if relative.startswith(".traceforge-sync-barrier-"):
+                        if relative.startswith(_BARRIER_PREFIX):
                             if relative in self.barriers:
                                 completed.append(self.barriers[relative])
-                        elif not any(p.startswith(".traceforge-sync") for p in relative.split("/")):
+                        elif not any(is_collaboration_scratch_part(part) for part in relative.split("/")):
                             self.paths.setdefault(relative, set()).add(int(kind))
                             if len(self.paths) > 100000:
                                 self.failed = True
@@ -71,7 +75,7 @@ class Journal:
     def drain(self) -> dict[str, set[int]] | None:
         if self.failed or not self.thread.is_alive():
             return None
-        name = ".traceforge-sync-barrier-" + str(uuid4())
+        name = _BARRIER_PREFIX + str(uuid4())
         event = threading.Event()
         with self.lock:
             self.barriers[name] = event

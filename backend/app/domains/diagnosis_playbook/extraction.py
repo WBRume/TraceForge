@@ -35,7 +35,7 @@ def draft_from_case(db, case, source_digest):
             unresolved.append("application_transaction_port_compatibility")
         else:
             spec = {
-                "apiVersion": "traceforge.dev/troubleshooting/v1",
+                "apiVersion": "troubleshooting/v1",
                 "kind": "TroubleshootingPlaybook",
                 "metadata": {},
                 "inputs": {"source_snapshot": {"type": "snapshot_ref", "required": True}},

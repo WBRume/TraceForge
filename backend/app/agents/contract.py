@@ -101,7 +101,7 @@ class AttemptFinalizerEvidence:
     provider_calls_authoritative: bool = False
 
 
-_CURRENT_ATTEMPT: ContextVar[AgentAttemptContext | None] = ContextVar("traceforge_current_agent_attempt", default=None)
+_CURRENT_ATTEMPT: ContextVar[AgentAttemptContext | None] = ContextVar("current_agent_attempt", default=None)
 
 
 def current_agent_attempt() -> AgentAttemptContext | None:
@@ -512,7 +512,7 @@ class AgentAttemptRuntimeState:
 
 
 _CURRENT_ATTEMPT_RUNTIME: ContextVar[AgentAttemptRuntimeState | None] = ContextVar(
-    "traceforge_current_agent_attempt_runtime", default=None
+    "current_agent_attempt_runtime", default=None
 )
 
 
@@ -770,7 +770,7 @@ class AgentCapabilities:
 
 
 class AgentBackend(ABC):
-    """TraceForge 统一 Agent 后端接口。"""
+    """Tolfane 统一 Agent 后端接口。"""
 
     name: str
     capabilities: AgentCapabilities

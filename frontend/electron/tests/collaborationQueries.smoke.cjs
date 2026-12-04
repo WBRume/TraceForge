@@ -9,7 +9,7 @@ const { pathToFileURL } = require('node:url')
 if (!process.versions.electron) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-electron-queries-'))
   try {
-    const env = { ...process.env, TF_QUERY_TEST_ROOT: root }
+    const env = { ...process.env, COLLAB_QUERY_TEST_ROOT: root }
     delete env.ELECTRON_RUN_AS_NODE
     const result = require('node:child_process').spawnSync(require('electron'), [__filename], {
       env, windowsHide: true, encoding: 'utf8', timeout: 120_000,
@@ -25,7 +25,7 @@ if (!process.versions.electron) {
   }
 } else {
   const { app, BrowserWindow, ipcMain } = require('electron')
-  const root = process.env.TF_QUERY_TEST_ROOT
+  const root = process.env.COLLAB_QUERY_TEST_ROOT
   app.setPath('userData', path.join(root, 'profile'))
   app.disableHardwareAcceleration()
   app.whenReady().then(async () => {

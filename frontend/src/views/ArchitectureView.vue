@@ -20,7 +20,7 @@ const router = useRouter()
         <ChevronLeft class="w-5 h-5" />
         <span>返回首页</span>
       </div>
-      <h1 class="title">TraceForge 全景系统架构拓扑</h1>
+      <h1 class="title">Tolfane 全景系统架构拓扑</h1>
       <div class="subtitle">开发态资产管理 · 多引擎可追溯协作 · 双桌面便携协同与可视洞察全栈架构</div>
     </header>
 

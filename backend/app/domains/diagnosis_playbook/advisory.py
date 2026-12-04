@@ -13,7 +13,7 @@ def prompt_contract(phase, branch):
         "根据用户提供的日志、堆栈和现象分析，区分已知事实、推断、缺失信息和验证建议。"
         "遵守当前阶段权限，不修改基线、证据或验证器；补丁只作为候选提交。"
         "无需连接额外守卫端口或 MCP。可使用当前 Agent 的原有工具读取上下文。"
-        "如需提交候选，在回复末尾输出且仅输出一个 ```traceforge-playbook JSON 代码块，"
+        "如需提交候选，在回复末尾输出且仅输出一个 ```diagnosis-playbook JSON 代码块，"
         '内容格式为 {"proposals":[{"name":"propose_experiment","arguments":{"files":{"example.py":"内容"}}}]}。'
         "允许的 name 为 propose_hypotheses、propose_experiment、propose_patch；不需要候选时可省略代码块。"
         "任何文字 PASS 或验证声明都不会生成平台验证回执。"
@@ -33,9 +33,9 @@ def prompt_contract(phase, branch):
 def accept_result(db, run, text):
     if len(text.encode("utf-8")) > 2_000_000:
         raise PlaybookError("ADVISORY_RESULT_TOO_LARGE")
-    blocks = re.findall(r"```traceforge-playbook\s*\n(.*?)```", text, re.DOTALL)
+    blocks = re.findall(r"```diagnosis-playbook\s*\n(.*?)```", text, re.DOTALL)
     if not blocks:
-        if "```traceforge-playbook" in text:
+        if "```diagnosis-playbook" in text:
             raise PlaybookError("ADVISORY_RESULT_INVALID")
         return
     if len(blocks) != 1:

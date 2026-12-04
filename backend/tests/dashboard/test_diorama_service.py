@@ -68,9 +68,9 @@ def _init_git_repo(repo_dir: Path, files: dict[str, str], message: str) -> None:
     repo_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init"], cwd=repo_dir, check=True, capture_output=True)
     subprocess.run(
-        ["git", "config", "user.email", "test@traceforge.dev"], cwd=repo_dir, check=True, capture_output=True
+        ["git", "config", "user.email", "test@example.invalid"], cwd=repo_dir, check=True, capture_output=True
     )
-    subprocess.run(["git", "config", "user.name", "TraceForge Test"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Tolfane Test"], cwd=repo_dir, check=True, capture_output=True)
     for rel, content in files.items():
         full = repo_dir / rel
         full.parent.mkdir(parents=True, exist_ok=True)

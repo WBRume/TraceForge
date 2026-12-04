@@ -24,7 +24,7 @@ export async function initializeDesktopRuntime(): Promise<void> {
     import('@tauri-apps/api/window'),
   ])
   if (navigator.platform.startsWith('Win')) {
-    window.addEventListener('traceforge:app-ready', () => {
+    window.addEventListener('app:ready', () => {
       void invoke('desktop_invoke', { channel: 'sdd:workspace-window:ready', payload: null }).catch(console.error)
     }, { once: true })
   }

@@ -51,10 +51,23 @@ export const identifier = (value: string) => {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(value)) fail('INVALID_COLLABORATION_ID')
   return value
 }
+export const COLLABORATION_SCRATCH_DIR = '.workspace-sync'
+const privateParts = new Set(['.git', '.sdd'])
+const uuidPattern = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+const syncArtifact = new RegExp(`-sync-(?:barrier-[a-z0-9-]+|${uuidPattern}-(?:old|new)(?:\\.${uuidPattern}\\.tmp)?)$`)
+
+/** Hidden scratch paths are reserved by role, regardless of their namespace. */
+export function isCollaborationScratchPart(part: string) {
+  const name = part.toLowerCase()
+  return name.startsWith('.') && (name.endsWith('-sync') || name.endsWith('-collaboration') || syncArtifact.test(name))
+}
+export function isPrivateWorkspacePart(part: string) {
+  return privateParts.has(part.toLowerCase()) || isCollaborationScratchPart(part)
+}
 export function syncPath(relative: string) {
   if (typeof relative !== 'string' || relative.includes('\\') || relative.length > 2048
     || relative.split('/').some(part => !part || part === '.' || part === '..' || /[<>:"|?*\x00-\x1f]/.test(part)
-      || /^(\.git|\.sdd|\.traceforge-collaboration|\.traceforge-sync.*)$/i.test(part) || /[. ]$/.test(part)
+      || isPrivateWorkspacePart(part) || /[. ]$/.test(part)
       || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part))) fail('INVALID_COLLABORATION_PATH')
   return relative
 }
@@ -168,9 +181,9 @@ export function pathsInRepository(repo: LocalRepository, paths?: string[]) {
   const root = repo.local_worktree_path
   const { modes, placeholders } = repositoryFileModes(root, paths)
   const untracked = gitRaw(root, ['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', ...(paths ? ['--', ...paths] : [])]).toString().split('\0').filter(Boolean)
-    .filter(file => !file.split('/').some(part => /^\.traceforge-sync/.test(part) || /^\.env(?:\.|$)/.test(part)))
+    .filter(file => !file.split('/').some(part => /^\.env(?:\.|$)/.test(part)))
   const names = [...new Set([...modes.keys(), ...untracked])]
-    .filter(file => !file.split('/').some(part => ['.sdd', '.traceforge-collaboration'].includes(part) || /^\.traceforge-sync/.test(part))).sort()
+    .filter(file => !file.split('/').some(isPrivateWorkspacePart)).sort()
   const keys = new Set<string>()
   for (const name of names) {
     syncPath(name)

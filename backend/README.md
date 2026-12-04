@@ -1,4 +1,4 @@
-# TraceForge 后端启动与开发
+# Tolfane 后端启动与开发
 
 [项目首页](../README.md) · [全部文档](../README.md#文档导航) · [前端与桌面](../frontend/README.md) · [Docker 部署](../deploy/docker/README.md)
 
@@ -22,7 +22,7 @@ Copy-Item .env.example .env
 
 ### 2. 准备数据库和 Redis
 
-先启动带 pg_jieba 与 pgvector 的 PostgreSQL 18，以及 Redis。在 PostgreSQL 中创建一个空的 UTF-8 业务库，例如 `sdd_platform`。数据库迁移会创建扩展和业务表。运行迁移的账号需要在目标库安装扩展的权限，也可由数据库管理员预装两个扩展到 `public`。
+先启动带 pg_jieba 与 pgvector 的 PostgreSQL 18，以及 Redis。在 PostgreSQL 中创建一个空的 UTF-8 业务库，例如 `workspace_db`。数据库迁移会创建扩展和业务表。运行迁移的账号需要在目标库安装扩展的权限，也可由数据库管理员预装两个扩展到 `public`。
 
 编辑从[配置模板](.env.example)复制得到的本地 `.env`，至少核对以下项目：
 
@@ -55,7 +55,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 | Agent | 准备工作 | 环境配置 |
 | --- | --- | --- |
-| Claude Code | 在运行 TraceForge 后端的机器安装并完成登录或 API 授权，确认运行账号能执行 CLI | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
+| Claude Code | 在运行 Tolfane 后端的机器安装并完成登录或 API 授权，确认运行账号能执行 CLI | `AGENT_BACKEND=claude-code`、`CLAUDE_CLI_PATH=claude` |
 | OpenCode | 启动可访问的 OpenCode 服务，配置可用模型 | `AGENT_BACKEND=opencode`、`OPENCODE_SERVER_URL`；开启认证时填写 `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD` |
 | DSH | 准备可访问的 DSH 服务与可用模型 | `AGENT_BACKEND=dsh`、`DSH_SERVER_URL`；按服务要求填写 `DSH_BROWSER_TOKEN` / `DSH_BROWSER_COOKIE` |
 
@@ -65,7 +65,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 ### OpenCode / DSH 服务切换
 
-系统配置先验证新地址的连接、认证和协议，通过后保存并推进对应 Agent 的地址版本。后续派发使用新配置，已派发的作业继续关联原执行服务。TraceForge 展示已保存的聊天历史、作业结果和产物，Agent 上下文由 OpenCode 或 DSH 管理。备份、恢复和验证由运维人员在 Agent 侧完成。
+系统配置先验证新地址的连接、认证和协议，通过后保存并推进对应 Agent 的地址版本。后续派发使用新配置，已派发的作业继续关联原执行服务。Tolfane 展示已保存的聊天历史、作业结果和产物，Agent 上下文由 OpenCode 或 DSH 管理。备份、恢复和验证由运维人员在 Agent 侧完成。
 
 1. **清点未结束作业。** 在原服务上等待作业完成，或请求停止并确认结果。队列中心显示「旧服务不可达，执行结果未知」时，作业记录、已知进度和原服务关联会保留。原服务恢复后先核对结果，确认仍在运行时再停止。确认旧作业已结束或已停止前，同一工作区暂停派发替代作业。其他工作区可以使用新服务。
 2. **按 Agent 备份会话数据。** 以旧实例运行账号和实际部署配置为准，容器部署需核对挂载的持久化卷。
@@ -74,7 +74,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
    - **DSH**：备份实际配置的完整会话存储目录，保留按工作目录和会话 ID 组织的目录结构，以及会话目录内的持久化文件。使用 JSONL 持久化时，以部署配置指定的会话根目录为准。 [DSH 会话持久化说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/session/session-persistence-jsonl/README.md)
 
 3. **记录运行环境。** 记录 Agent 版本、启动配置和工作目录映射。更换主机时，另行备份工作区的未提交改动及需要保留的本地文件。
-4. **在目标服务验证后再下线旧服务。** 从 TraceForge 后端验证新地址和认证可用，在目标 Agent 上确认所需会话能按原 ID 打开、会话归属正确且工作目录匹配，并确认未结束作业已收尾。
+4. **在目标服务验证后再下线旧服务。** 从 Tolfane 后端验证新地址和认证可用，在目标 Agent 上确认所需会话能按原 ID 打开、会话归属正确且工作目录匹配，并确认未结束作业已收尾。
 5. **续接任务。** 地址切换后，打开存量任务时会在发送前核验原会话，并分批检查同一 Agent 地址版本下的其他存量会话。通过结果按原会话 ID 和工作目录保存，可在后续打开和发送时复用。在当前版本上新建的会话由实际创建确认，无需补查。原会话确认不可用时，任务保留历史，选择「新建会话」后才能发送。若在同一地址补恢复了原会话，刷新任务页面即可重新核验。手动新建时请补充所需背景，首条请求只使用本次输入。查询超时、服务不可达或认证失败时保留原会话关联，发送遇到这类异常时走普通会话中断流程。
 
 ### 接入新的 Agent
@@ -136,7 +136,7 @@ LOCAL_RESOURCES_ALLOWED_NETWORKS=<允许访问的客户端网段>
 
 ### 服务端工作区存储
 
-| 运行组合 | TraceForge API | 工作区和 OpenCode |
+| 运行组合 | Tolfane API | 工作区和 OpenCode |
 | --- | --- | --- |
 | inproc + worktree | 同机 | 默认兼容路径，Windows、macOS 和 Linux 可用 |
 | remote + worktree | 独立机器 | 执行机运行 workspace-agent，标准 Git worktree |
@@ -177,8 +177,8 @@ python -m benchmarks.workspace_reflink --root /path/on/xfs
 
 - **完整变量**：以 [`.env.example`](.env.example) 和 [`app/config.py`](app/config.py) 为准。配置文件固定读取 `backend/.env`，进程环境变量可覆盖它。
 - **持久化目录**：Skills、CLI 状态、上传文件、任务快照和工作区目录需要保留。主要存储路径的相对值以 `backend/` 为基准解析，部署时建议使用明确的绝对路径或持久化卷。
-- **结项证据附件**：在 `.env` 设置 `TASK_EVIDENCE_ATTACHMENT_ROOT` 后重启后端，例如 `TASK_EVIDENCE_ATTACHMENT_ROOT=G:/TraceForgeData/evidence-attachments`。默认值为 `storage/task-evidence-attachments`。切换目录时，先停后端并将原目录内按任务 ID 存放的文件复制到新目录，再启动后端。
-- **协同快照**：在 `.env` 设置 `COLLABORATION_SNAPSHOT_ROOT=G:/TraceForgeData/collaboration`，重启后端后，新建存储使用该目录；留空则使用 `TASK_SESSION_SNAPSHOT_ROOT/collaboration`。已有任务会保留原存储位置，配置修改不搬迁或删除旧数据。Git 文件内容复用 `TASK_SESSION_SNAPSHOT_ROOT` 下的会话快照，备份时需要同时保留两个目录与数据库。
+- **结项证据附件**：在 `.env` 设置 `TASK_EVIDENCE_ATTACHMENT_ROOT` 后重启后端，例如 `TASK_EVIDENCE_ATTACHMENT_ROOT=G:/workspace-data/evidence-attachments`。默认值为 `storage/task-evidence-attachments`。切换目录时，先停后端并将原目录内按任务 ID 存放的文件复制到新目录，再启动后端。
+- **协同快照**：在 `.env` 设置 `COLLABORATION_SNAPSHOT_ROOT=G:/workspace-data/collaboration`，重启后端后，新建存储使用该目录；留空则使用 `TASK_SESSION_SNAPSHOT_ROOT/collaboration`。已有任务会保留原存储位置，配置修改不搬迁或删除旧数据。Git 文件内容复用 `TASK_SESSION_SNAPSHOT_ROOT` 下的会话快照，备份时需要同时保留两个目录与数据库。
 - **配置密钥**：`FEATURE_CONFIG_MASTER_KEY` 用于保存功能配置中的密钥；未单独设置时从 JWT 密钥派生。与数据库一起备份相关密钥，避免换密钥后无法解密既有配置。
 - **计划文档**：在“设置 → 工作区设置 → 计划文档目录”配置相对任务根目录的路径。未配置时不扫描；历史任务缺少初始快照时会提示，不展示全部存量文档。
 - **可选能力**：[搜索与向量检索](../deploy/search/README.md)、[语音输入](../frontend/README.md#语音输入构建时选择-api--离线--关闭)、[诊断规程与实验环境](app/domains/diagnosis_playbook/README.md)分别配置。
@@ -193,7 +193,7 @@ python -m alembic upgrade head
 
 新增迁移和检查要求见 [Alembic 说明](alembic/README.md)。应用升级前先完成迁移，不通过重建数据库处理版本差异。
 
-业务并发测试通过 `TRACEFORGE_TEST_POSTGRES_URL` 连接 PostgreSQL。设置该变量后，相关测试在连接指定的数据库内自动创建并清理独立 schema，账号需要该库的 `CREATE` 权限。Git 资源准备测试另用 `TF_LIVE_PROVISION=1` 启用真实 PostgreSQL 和 Redis。MySQL 诊断测试使用独立的诊断连接配置。[诊断规程验证说明](app/domains/diagnosis_playbook/README.md#验证)
+业务并发测试通过 `TEST_POSTGRES_URL` 连接 PostgreSQL。设置该变量后，相关测试在连接指定的数据库内自动创建并清理独立 schema，账号需要该库的 `CREATE` 权限。Git 资源准备测试另用 `PROVISION_LIVE_TEST=1` 启用真实 PostgreSQL 和 Redis。MySQL 诊断测试使用独立的诊断连接配置。[诊断规程验证说明](app/domains/diagnosis_playbook/README.md#验证)
 
 ## 开发检查
 

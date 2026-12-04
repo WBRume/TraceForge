@@ -36,7 +36,7 @@ function writeDraft(key: string, content: string) {
 export function useChatTextDraft(getScope: () => ChatDraftScope | null) {
   const key = computed(() => {
     const scope = getScope()
-    return scope ? `traceforge:chat-draft:${JSON.stringify(scope)}` : ''
+    return scope ? `chat.draft:${JSON.stringify(scope)}` : ''
   })
   const content = shallowRef('')
 

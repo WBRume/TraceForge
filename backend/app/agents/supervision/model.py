@@ -26,12 +26,12 @@ from app.agents.contract import (
 
 # attempt 级 run token：spawn 时注入子进程 env（后代继承），reaper 的
 # token discovery 用它在 worker 重启后找回全部后代。
-RUN_TOKEN_ENV_VAR = "TRACEFORGE_RUN_TOKEN"
+RUN_TOKEN_ENV_VAR = "AGENT_RUN_TOKEN"
 
 # P0-3：per-spawn 谱系 token 环境变量。每次 spawn 生成 uuid4 注入子进程
 # env（后代继承），把"脱组后代"精确归属到单个 managed 进程；attempt 级
 # run token 仍然同时注入，供 reaper 的 token discovery 覆盖全部后代。
-SPAWN_TOKEN_ENV_VAR = "TRACEFORGE_SPAWN_TOKEN"
+SPAWN_TOKEN_ENV_VAR = "AGENT_SPAWN_TOKEN"
 
 # P0-3：全树完成检查无法收敛时的结构化 failure code。
 DETACHED_DESCENDANTS_UNRESOLVED = "DETACHED_DESCENDANTS_UNRESOLVED"

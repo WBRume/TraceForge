@@ -588,7 +588,7 @@ def capture(
             continue
         parts.append(
             Shadow(root, object_store, relative, source).capture(
-                groups[relative], "refs/traceforge/" + token, force_raw=force_raw
+                groups[relative], "refs/workspace/" + token, force_raw=force_raw
             )
         )
     metadata_dir = os.path.join(checkpoint, "git")
@@ -659,7 +659,7 @@ def retain_checkpoint(payload: dict, task_root: str, object_store: str, checkpoi
         directory = Path(part["git_dir"]).resolve(strict=True)
         if not directory.is_relative_to(Path(object_store).resolve()):
             raise ValueError("Pinned checkpoint Git directory escapes store")
-        part["ref"] = "refs/traceforge/" + token
+        part["ref"] = "refs/workspace/" + token
         shadow_git(str(directory), ["update-ref", part["ref"], part["tree"]])
     metadata = Path(checkpoint, "git")
     metadata.mkdir(parents=True, exist_ok=True)
@@ -884,9 +884,7 @@ def collect(object_store: str) -> None:
                 live.setdefault(part["git_dir"], set()).add(part["ref"])
     for directory in Path(object_store, "shadow").glob("*"):
         refs = (
-            shadow_git(str(directory), ["for-each-ref", "--format=%(refname)", "refs/traceforge/"])
-            .decode()
-            .splitlines()
+            shadow_git(str(directory), ["for-each-ref", "--format=%(refname)", "refs/workspace/"]).decode().splitlines()
         )
         for ref in set(refs) - live.get(str(directory), set()):
             shadow_git(str(directory), ["update-ref", "-d", ref])

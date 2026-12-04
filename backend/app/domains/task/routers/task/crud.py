@@ -56,12 +56,12 @@ def create_task(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if data.execution.location == "LOCAL" and request.headers.get("X-TraceForge-Client") != "desktop":
+    if data.execution.location == "LOCAL" and request.headers.get("X-Client-Platform") != "desktop":
         raise HTTPException(
             status_code=403,
             detail={
                 "code": "LOCAL_TASK_DESKTOP_REQUIRED",
-                "message": "本地资源任务仅允许在客户端创建，请使用 TraceForge 客户端",
+                "message": "本地资源任务仅允许在客户端创建，请使用 Tolfane 客户端",
             },
         )
 

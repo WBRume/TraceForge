@@ -377,7 +377,7 @@ async def build_profile(profile_id: str, request: Request, user=Depends(require_
     from app.domains.search.models import SearchBackfillRun
 
     # Stable name makes a repeated click idempotent for this immutable profile.
-    name = f"traceforge-search-v{SCHEMA_VERSION}-" + profile_id.replace("-", "")
+    name = f"workspace-search-v{SCHEMA_VERSION}-" + profile_id.replace("-", "")
     result = await create_index(request.app.state.search_es, name, profile_id)
 
     def enqueue(db):

@@ -152,11 +152,9 @@ def capture_diff(root, store, repository_paths, generation, revision, manifest, 
     else:
         with snapshot_files.store_lock(str(cache)):
             shadow = git_store.Shadow(str(root), str(cache), ".", None)
-            part = shadow.capture(_workspace_paths(root, policy, excluded_roots), "refs/traceforge/workspace-review")
+            part = shadow.capture(_workspace_paths(root, policy, excluded_roots), "refs/workspace/workspace-review")
             # Exports issued from older drawer views still refer to this immutable cut.
-            git_store.shadow_git(
-                part["git_dir"], ["update-ref", "refs/traceforge-review/" + part["tree"], part["tree"]]
-            )
+            git_store.shadow_git(part["git_dir"], ["update-ref", "refs/workspace-review/" + part["tree"], part["tree"]])
             snapshot_files.write_json(str(pointer), {"key": key, "partition": part})
     if part is None:
         return [], running

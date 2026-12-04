@@ -520,14 +520,41 @@ def test_private_untracked_environment_and_ignored_files_never_enter_manifest(en
     (root / "api/.sdd").mkdir()
     (root / "api/.sdd/internal").write_bytes(b"private")
     (root / "api/new.txt").write_bytes(b"include")
+    backup = root / "api/nested/.Team-one-SYNC/backup.txt"
+    backup.parent.mkdir(parents=True)
+    backup.write_bytes(b"private backup")
+    git(root / "api", "add", "--", "nested/.Team-one-SYNC/backup.txt")
     state = enabled(environment)
     manifest = service.get_snapshot(db, "t", state["snapshot_id"])
     paths = {entry["path"] for entry in manifest["repositories"][0]["files"]}
     assert paths == {"same.txt", "binary.bin", ".gitignore", "new.txt"}
 
+    scratch = root / "api/.team-two-collaboration"
+    scratch.mkdir()
+    (scratch / "backup.txt").write_bytes(b"private backup")
+    (root / "api/.team-two-sync-8a56aa29-7b0e-43b7-8dc4-9b2d644b2c6f-old").write_bytes(b"private displacement")
+    (root / "api/.team-two-sync-config.json").write_bytes(b"ordinary configuration")
+    updated = content.capture_task(root, content.ObjectStore(task), service.repository_metadata(db, task), stable=False)
+    assert {entry["path"] for entry in updated[0]["files"]} == paths | {".team-two-sync-config.json"}
+
 
 @pytest.mark.parametrize(
-    "relative", ["../x", "/tmp/x", "C:/x", "a\\b", "a/.git/config", ".sdd/state", "CON.txt", "a//b", "x."]
+    "relative",
+    [
+        "../x",
+        "/tmp/x",
+        "C:/x",
+        "a\\b",
+        "a/.git/config",
+        ".sdd/state",
+        "CON.txt",
+        "a//b",
+        "x.",
+        "nested/.team-SYNC/backup.txt",
+        ".other-team-collaboration/backup.txt",
+        ".old-team-sync-barrier-8a56aa29-7b0e-43b7-8dc4-9b2d644b2c6f",
+        ".old-team-sync-8a56aa29-7b0e-43b7-8dc4-9b2d644b2c6f-new.8a56aa29-7b0e-43b7-8dc4-9b2d644b2c6f.tmp",
+    ],
 )
 def test_unsafe_paths_rejected(relative):
     with pytest.raises(ValueError):

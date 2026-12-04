@@ -1,4 +1,4 @@
-# TraceForge 前端和双桌面构建
+# Tolfane 前端和双桌面构建
 
 [项目首页](../README.md) · [全部文档](../README.md#文档导航) · [后端启动](../backend/README.md) · [Docker 部署](../deploy/docker/README.md)
 
@@ -20,7 +20,7 @@ npm run dev:electron    # Electron 桌面端，不需要 Rust
 
 Electron 开发沿用快速启动流程，预热入口和首页，在初始路由完成渲染后显示窗口。Vite 仅扫描 `index.html`，不把 Tauri 编译缓存或安装包内的 HTML 当作入口，文件监听也排除这些构建产物。Electron 使用已有 preload，仅 Tauri 等待异步桥接和原生 HTTP 初始化。桌面开发使用系统字体，避免外部字体网络请求。开发端口固定为 `127.0.0.1:5173`，端口占用会直接报错。
 
-开发工具按需打开，按 `F12` 切换。设置 `TRACEFORGE_DEVTOOLS=1` 可恢复启动时自动打开。
+开发工具按需打开，按 `F12` 切换。设置 `DESKTOP_DEVTOOLS=1` 可恢复启动时自动打开。
 
 Tauri 开发另外需要 Rust stable 和系统构建工具。Windows 安装 Visual Studio C++ Build Tools 和 WebView2，然后执行 `npm run dev:tauri`。Bun 由 npm 开发依赖提供，不要求全局安装。桌面用户无需安装 Node、Bun 或 Rust；本地 Agent 和 Git 的要求与原 Electron 相同。
 
@@ -44,6 +44,8 @@ Tauri 开发另外需要 Rust stable 和系统构建工具。Windows 安装 Visu
 4. Agent 执行期间仍可编辑本地文件。收到云端结果后查看差异；冲突按文件处理，恢复所选文件前保留备份，不整体重置本地仓库。
 5. 离开会话时按提示选择仅接收或挂起；重新进入后可恢复协同。任务收尾使用已确认的云端版本，需要纳入的本地修改应先完成交接。
 
+协同传输会跳过以 `-sync` 或 `-collaboration` 结尾的隐藏目录，以及协同生成的备份和暂存文件。
+
 本地协同与“在本机运行 Agent”是两种使用方式；后者的内网资源配置见[后端说明](../backend/README.md#本机-agent-资源)。
 
 ## Windows x64 安装包
@@ -53,9 +55,11 @@ npm run build:electron -- --win --x64
 npm run build:tauri -- --bundles nsis
 ```
 
-两种桌面应用均以 `TraceForge` 作为应用名称、窗口标题和主程序名（Windows 为 `TraceForge.exe`）。npm 包名为 `traceforge`。
+两种桌面应用均以 `Tolfane` 作为应用名称、窗口标题和主程序名（Windows 为 `Tolfane.exe`）。npm 包名为 `tolfane`。
 
-两种安装包按桌面运行时分目录输出：Electron 为 `release/electron/TraceForge Setup <版本>.exe`，Tauri 为 `release/tauri/TraceForge_<版本>_x64-setup.exe`。CI 上传时保留 `electron/` 和 `tauri/` 目录。Electron 使用安装向导，支持选择安装目录。Tauri 的 `target/` 保留编译缓存和原始打包文件。
+桌面端使用各自的固定应用标识定位默认配置和浏览器数据目录。
+
+两种安装包按桌面运行时分目录输出：Electron 为 `release/electron/Tolfane Setup <版本>.exe`，Tauri 为 `release/tauri/Tolfane_<版本>_x64-setup.exe`。CI 上传时保留 `electron/` 和 `tauri/` 目录。Electron 使用安装向导，支持选择安装目录。Tauri 的 `target/` 保留编译缓存和原始打包文件。
 
 Tauri 的业务 HTTP 请求使用原生 HTTP 通道，支持已配置的 HTTP/HTTPS 后端地址，避免 WebView 来源导致的 CORS 拒绝；Axios 的认证头、错误拦截器和超时行为继续生效。
 
@@ -67,7 +71,7 @@ Tauri 包含编译后的桌面服务和内置本地资源 Worker，使用系统 
 
 `desktop/api.ts` 维护统一命令和事件协议。Electron preload 与 `src/desktop/initialize.ts` 的 Tauri 适配器复用它。Vue 入口在加载路由和 API 模块前安装适配器。`desktop/native.ts` 定义原生依赖边界，Tauri 端通过 `tauri-native.ts` 复用 `electron/ipc/` 中的业务实现。Rust 为本地工作区窗口提供原生对话框、外部打开和服务生命周期管理。主窗口管理会话浮窗，工作区标签布局由两个运行时共用的 `desktop/workspaceWindows.ts` 管理。
 
-本地资源实现位于 `desktop/local-resource/`。请求拦截器按原生桥接设置 `X-TraceForge-Client: desktop` 或 `web`；创建 API 拒绝没有桌面标识的 `LOCAL` 请求，返回 `403 / LOCAL_TASK_DESKTOP_REQUIRED`，不会创建任务或资源准备作业。
+本地资源实现位于 `desktop/local-resource/`。请求拦截器按原生桥接设置 `X-Client-Platform: desktop` 或 `web`；创建 API 拒绝没有桌面标识的 `LOCAL` 请求，返回 `403 / LOCAL_TASK_DESKTOP_REQUIRED`，不会创建任务或资源准备作业。
 
 常规 Web 检查：
 
@@ -95,7 +99,7 @@ Tauri 的当前 CI 发布目标是 Windows x64，其他平台的安装器尚未�
 
 聊天输入框提供录音、停止和取消操作，页面不提供功能开关或模式选择。WebSocket 模式的识别结果实时写入输入框光标处，同一句的中间结果在原位置修订，停止时不会重复追加；HTTP 模式在停止录音、上传转写完成后写入，离线模式在本地推理完成后写入。输入框原有内容保留，不自动发送；取消或断线保留已经写入的文字。录音期间暂停发送，切换会话、离开页面或取消会释放麦克风并丢弃迟到结果。手动修改正在识别的文字时会结束本次语音输入，保留手动修改。每段最多 60 秒。
 
-`TRACEFORGE_SPEECH_MODE` 在**前端构建进程的环境变量**中配置，修改后需要重新构建前端及桌面主进程：
+`SPEECH_BUILD_MODE` 在**前端构建进程的环境变量**中配置，修改后需要重新构建前端及桌面主进程：
 
 | 值 | 浏览器 | Electron / Tauri | 附加资源 |
 | --- | --- | --- | --- |
@@ -104,14 +108,14 @@ Tauri 的当前 CI 发布目标是 Windows x64，其他平台的安装器尚未�
 | `off` | 不显示录音入口 | 不显示录音入口 | 无 |
 
 ```powershell
-$env:TRACEFORGE_SPEECH_MODE = 'api'  # 也可为 offline / off
-$env:TRACEFORGE_BUNDLE_SPEECH = '0'
+$env:SPEECH_BUILD_MODE = 'api'  # 也可为 offline / off
+$env:SPEECH_BUNDLE_ASSETS = '0'
 npm run build                       # Web
 npm run build:electron -- --win --x64
 npm run build:tauri -- --bundles nsis
 ```
 
-开发命令同样读取上述环境变量。Docker Web 镜像支持同名 build argument；Compose 使用 `${TRACEFORGE_SPEECH_MODE:-api}`。桌面 CI 读取同名仓库变量，默认 API 模式、不附带语音资源。不要将长期 API Key 写进任何 `VITE_*` 或前端构建变量。
+开发命令同样读取上述环境变量。Docker Web 镜像支持同名 build argument；Compose 使用 `${SPEECH_BUILD_MODE:-api}`。桌面 CI 读取同名仓库变量，默认 API 模式、不附带语音资源。不要将长期 API Key 写进任何 `VITE_*` 或前端构建变量。
 
 ### API 模式：供应商插件
 
@@ -154,7 +158,7 @@ HTTP 插件的“测试连接”会发送 0.1 秒静音音频，可能产生少�
 
 #### 百炼直连与录音生命周期
 
-登录用户通过 `POST /api/speech/sessions` 领取短期 `st-` 凭证，响应禁止缓存；Redis 按用户限制签发次数，Redis 不可用时返回 503。前端仅将临时凭证保存在本次录音的内存中，通过 `wss://dashscope.aliyuncs.com/api-ws/v1/inference?api_key=<临时凭证>` 直连百炼；音频不经过 TraceForge 后端。新加坡 Key 使用 `SPEECH_API_REGION=singapore`，两个地域的 Key 不能混用。
+登录用户通过 `POST /api/speech/sessions` 领取短期 `st-` 凭证，响应禁止缓存；Redis 按用户限制签发次数，Redis 不可用时返回 503。前端仅将临时凭证保存在本次录音的内存中，通过 `wss://dashscope.aliyuncs.com/api-ws/v1/inference?api_key=<临时凭证>` 直连百炼；音频不经过 Tolfane 后端。新加坡 Key 使用 `SPEECH_API_REGION=singapore`，两个地域的 Key 不能混用。
 
 聊天输入组件可用时自动领取短期凭证、建立 WebSocket 并启动识别任务，不依赖输入框聚焦、鼠标悬停或点击，点击前不访问麦克风。页面保持在前台且输入可用时保持任务待命，每秒发送 100 毫秒合成静音保活，约增加每分钟前台待命 6 秒的上传音频（实际计费以百炼用量为准）。窗口失焦、页面隐藏、输入禁用或组件卸载时释放闲置连接，恢复可用后自动准备；后台失败采用递增退避，遇到签发限流至少等 60 秒重试。短期凭证仅缓存在组件内存，在失效前 15 秒更新，后续录音复用尚有效的凭证，切换服务器时清除；后端复用 HTTP 连接并在应用退出时释放。
 
@@ -175,15 +179,15 @@ HTTP 插件的“测试连接”会发送 0.1 秒静音音频，可能产生少�
 ```powershell
 # 在 frontend/ 下执行，仅部署者准备离线版时下载一次。
 npm run speech:prepare
-$env:TRACEFORGE_SPEECH_MODE = 'offline'
-$env:TRACEFORGE_SPEECH_ASSETS = (Resolve-Path './offline-speech').Path
-$env:TRACEFORGE_BUNDLE_SPEECH = '0'  # 外置资源，保持客户端安装包体积
+$env:SPEECH_BUILD_MODE = 'offline'
+$env:SPEECH_ASSETS_DIR = (Resolve-Path './offline-speech').Path
+$env:SPEECH_BUNDLE_ASSETS = '0'  # 外置资源，保持客户端安装包体积
 npm run dev:electron                # 或 npm run dev:tauri
 ```
 
-准备脚本固定 Sherpa-ONNX 1.13.8（Windows x64 shared-MT/no-tts）和官方 SenseVoice-Small INT8 2024-07-17 模型，校验下载文件 SHA-256，只保留识别需要的可执行文件、DLL、模型、词表和许可证。**实际识别官方中文样例成功后**才生成最终资源目录及 `manifest.json`。下载失败、校验失败、DLL/模型无法加载都会报错，不留下半成品资源目录。目标目录已存在时不会覆盖；更换版本请指定新的 `TRACEFORGE_SPEECH_ASSETS`。
+准备脚本固定 Sherpa-ONNX 1.13.8（Windows x64 shared-MT/no-tts）和官方 SenseVoice-Small INT8 2024-07-17 模型，校验下载文件 SHA-256，只保留识别需要的可执行文件、DLL、模型、词表和许可证。**实际识别官方中文样例成功后**才生成最终资源目录及 `manifest.json`。下载失败、校验失败、DLL/模型无法加载都会报错，不留下半成品资源目录。目标目录已存在时不会覆盖；更换版本请指定新的 `SPEECH_ASSETS_DIR`。
 
-下载缓存默认在系统临时目录的 `traceforge-speech-cache/`，可用 `TRACEFORGE_SPEECH_CACHE` 指定。断网准备环境可提前复制完整缓存（文件名和 SHA-256 见 `desktop/speech/prepare.ts`），随后运行同一命令。其他平台须准备匹配目标 OS/架构的官方运行库；自动准备及真实推理当前验收平台为 Windows x64。
+下载缓存默认在系统临时目录的 `speech-assets-cache/`，可用 `SPEECH_CACHE_DIR` 指定。断网准备环境可提前复制完整缓存（文件名和 SHA-256 见 `desktop/speech/prepare.ts`），随后运行同一命令。其他平台须准备匹配目标 OS/架构的官方运行库；自动准备及真实推理当前验收平台为 Windows x64。
 
 资源目录布局如下：
 
@@ -198,21 +202,21 @@ offline-speech/
   manifest.json              # 准备脚本生成的来源、版本、平台、文件 SHA-256
 ```
 
-`TRACEFORGE_SPEECH_MODE=offline`、`TRACEFORGE_BUNDLE_SPEECH=0` 可在没有资源的构建机上打包。运行时通过环境变量 `TRACEFORGE_SPEECH_ASSETS` 指定本地目录，或将资源放到应用资源目录下的 `offline-speech/`（Electron 开发默认 `frontend/offline-speech/`）。缺失资源时录音按钮不可用，并提供缺失提示。
+`SPEECH_BUILD_MODE=offline`、`SPEECH_BUNDLE_ASSETS=0` 可在没有资源的构建机上打包。运行时通过环境变量 `SPEECH_ASSETS_DIR` 指定本地目录，或将资源放到应用资源目录下的 `offline-speech/`（Electron 开发默认 `frontend/offline-speech/`）。缺失资源时录音按钮不可用，并提供缺失提示。
 
-只有显式设置 `TRACEFORGE_BUNDLE_SPEECH=1` 才将 `TRACEFORGE_SPEECH_ASSETS`（默认 `frontend/offline-speech/`）复制到安装包；仅允许与 `offline` 模式组合，资源或 Windows ONNX DLL 缺失、manifest 标注了不匹配的模型/平台/架构时会终止打包。关闭此选项时不会检测/下载/携带模型，构建机无需安装 Sherpa-ONNX。不要把整个上游开发包、测试音频或其他模型放入打包目录。
+只有显式设置 `SPEECH_BUNDLE_ASSETS=1` 才将 `SPEECH_ASSETS_DIR`（默认 `frontend/offline-speech/`）复制到安装包；仅允许与 `offline` 模式组合，资源或 Windows ONNX DLL 缺失、manifest 标注了不匹配的模型/平台/架构时会终止打包。关闭此选项时不会检测/下载/携带模型，构建机无需安装 Sherpa-ONNX。不要把整个上游开发包、测试音频或其他模型放入打包目录。
 
 离线音频通过桌面 IPC 传递，校验为 16 kHz 单声道 PCM16 WAV，并在独立临时目录识别；完成或取消后清理音频。识别进程有 120 秒超时，应用正常退出时等待识别进程终止和临时音频删除。
 
 真实桌面服务回归命令（需要本地资源，独立于不带模型的普通 CI）：
 
 ```powershell
-$env:TRACEFORGE_SPEECH_MODE = 'offline'
+$env:SPEECH_BUILD_MODE = 'offline'
 npm run build:desktop:host
-$env:TRACEFORGE_SPEECH_TEST_WAV = 'C:\path\to\test_wavs\zh.wav'
+$env:SPEECH_TEST_WAV = 'C:\path\to\test_wavs\zh.wav'
 npm run test:desktop:speech
 ```
 
-该检查直接调用编译后的 Tauri sidecar，使用官方样例执行真实识别、取消、再次识别、退出中断和临时音频清理。默认验证 `frontend/offline-speech/` 资源路径；设 `TRACEFORGE_SPEECH_TEST_RESOURCE_ROOT` 可验证打包产物中包含 `offline-speech/` 的资源父目录。
+该检查直接调用编译后的 Tauri sidecar，使用官方样例执行真实识别、取消、再次识别、退出中断和临时音频清理。默认验证 `frontend/offline-speech/` 资源路径；设 `SPEECH_TEST_RESOURCE_ROOT` 可验证打包产物中包含 `offline-speech/` 的资源父目录。
 
 2026-10-06 Windows x64 验收：Electron 实际打包程序通过样例麦克风输入，断网完成「录音按钮 → AudioWorklet → preload IPC → 包内 Sherpa → 草稿追加」，同时验证草稿保留、不自动发送、取消和麦克风释放；Tauri 通过编译服务的真实推理/取消/退出清理，并完成携带资源的 NSIS 构建。Tauri WebView 前台录音及物理麦克风/系统授权仍需人工验收，不能用样例注入或服务测试替代。

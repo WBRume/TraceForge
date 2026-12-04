@@ -17,9 +17,7 @@ from app.agents.errors import AgentConfigurationError
 
 
 def backend_stub():
-    response = SimpleNamespace(
-        json=lambda: {"data": [{"name": "traceforge_domain", "status": {"status": "connected"}}]}
-    )
+    response = SimpleNamespace(json=lambda: {"data": [{"name": "domain_tools", "status": {"status": "connected"}}]})
     original = SimpleNamespace(
         json=lambda: {"data": {"permissions": [{"action": "read", "effect": "allow", "resource": "*"}]}}
     )
