@@ -4889,6 +4889,7 @@
     "case_adopted_label": "Adopted",
     "summary_started": "Started generating the diagnosis result, please wait",
     "summary_failed": "Failed to generate diagnosis result",
+    "summary_interrupted": "The diagnosis summary was interrupted.",
     "summary_job_missing": "No summary job was returned",
     "summary_blocked_by_chat": "A chat session is active; stop it or wait for it to finish before summarizing",
     "export_markdown": "Export Markdown",

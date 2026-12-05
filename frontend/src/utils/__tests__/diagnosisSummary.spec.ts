@@ -3,6 +3,7 @@ import {
   isDiagnosisSummaryActive,
   isDiagnosisSummaryActiveForTask,
   isDiagnosisSummaryJob,
+  isDiagnosisSummaryTerminal,
   resolveDiagnosisSummaryStartedMs,
   type DiagnosisSummaryJobLite,
   type DiagnosisSummaryJobStatus,
@@ -30,14 +31,23 @@ describe('isDiagnosisSummaryJob', () => {
 })
 
 describe('isDiagnosisSummaryActive', () => {
-  it('is active only while PENDING/RUNNING', () => {
+  it('stays active through execution and cleanup', () => {
     expect(isDiagnosisSummaryActive(summaryJob('PENDING'))).toBe(true)
     expect(isDiagnosisSummaryActive(summaryJob('RUNNING'))).toBe(true)
+    expect(isDiagnosisSummaryActive(summaryJob('TERMINATING'))).toBe(true)
+    expect(isDiagnosisSummaryActive(summaryJob('ORPHANED'))).toBe(true)
     expect(isDiagnosisSummaryActive(summaryJob('SUCCESS'))).toBe(false)
     expect(isDiagnosisSummaryActive(summaryJob('FAILED'))).toBe(false)
     expect(isDiagnosisSummaryActive(summaryJob('CANCELLED'))).toBe(false)
     expect(isDiagnosisSummaryActive(summaryJob('INTERRUPTED'))).toBe(false)
-    expect(isDiagnosisSummaryActive(summaryJob('WAITING_HITL'))).toBe(false)
+    expect(isDiagnosisSummaryActive(summaryJob('WAITING_HITL'))).toBe(true)
+  })
+
+  it('can stop polling an interrupted summary while continuing to wait for cleanup', () => {
+    expect(isDiagnosisSummaryTerminal('INTERRUPTED')).toBe(true)
+    expect(isDiagnosisSummaryTerminal('REVERTED')).toBe(true)
+    expect(isDiagnosisSummaryTerminal('ORPHANED')).toBe(false)
+    expect(isDiagnosisSummaryTerminal('TERMINATING')).toBe(false)
   })
 })
 
@@ -75,6 +85,15 @@ describe('resolveDiagnosisSummaryStartedMs', () => {
   it('falls back to started_at when created_at is missing', () => {
     const job = { ...summaryJob('RUNNING'), started_at: started }
     expect(resolveDiagnosisSummaryStartedMs([job], 'task-1')).toBe(Date.parse(started))
+  })
+
+  it.each([
+    '2026-08-28T06:00:00.000000',
+    '2026-08-28T06:00:00+00:00',
+    '2026-08-28T14:00:00+08:00',
+  ])('keeps the UTC instant for %s across client time zones', (created_at) => {
+    const job = { ...summaryJob('RUNNING'), created_at }
+    expect(resolveDiagnosisSummaryStartedMs([job], 'task-1')).toBe(Date.UTC(2026, 7, 28, 6))
   })
 
   it('returns 0 when no timestamp, not active, or not the target task', () => {

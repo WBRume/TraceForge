@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from app.domains.workspace_asset.services.requirements.preview import hosted
+from app.workspace_host import preview_client
 
 PREPARED = {"workspace_preview": {"profile": {}}, "backend_name": "opencode"}
 
@@ -16,7 +17,7 @@ async def test_hosted_checkout_releases_on_every_exit(monkeypatch, failure):
         operations.append((operation, kwargs["preview_id"]))
         return {"path": "/node/preview", "binding": {}}
 
-    monkeypatch.setattr(hosted, "run_git_job", call)
+    monkeypatch.setattr(preview_client, "run_git_job", call)
 
     async def run():
         async with hosted.checkout(PREPARED, "job", "attempt", split=False) as (path, _):
@@ -46,7 +47,7 @@ async def test_cancellation_during_prepare_waits_for_release_in_order(monkeypatc
             return {"path": "/node/preview", "binding": {}}
         return None
 
-    monkeypatch.setattr(hosted, "run_git_job", call)
+    monkeypatch.setattr(preview_client, "run_git_job", call)
 
     async def run():
         async with hosted.checkout(PREPARED, "job", "attempt", split=False):

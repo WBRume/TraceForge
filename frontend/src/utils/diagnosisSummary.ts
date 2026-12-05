@@ -3,9 +3,8 @@
  * 数据来源：TASK_CHAT 频道的 AI job（status + context_json.job_kind）。
  */
 
-// Keep this boundary open to the unified AI-job status vocabulary.  The
-// diagnosis helper only cares about PENDING/RUNNING; task-chat jobs can also
-// legitimately arrive here with statuses such as REVERTED.
+import { isJobTerminal } from './jobSnapshot'
+
 export type DiagnosisSummaryJobStatus = string
 
 export interface DiagnosisSummaryJobLite {
@@ -22,9 +21,13 @@ export const DIAGNOSIS_SUMMARY_JOB_KIND = 'DIAGNOSIS_SUMMARY'
 export const isDiagnosisSummaryJob = (job: DiagnosisSummaryJobLite | undefined | null): boolean =>
   Boolean(job && String(job.context_json?.job_kind || '').toUpperCase() === DIAGNOSIS_SUMMARY_JOB_KIND)
 
-/** 一键总结仍在进行中（PENDING/RUNNING 才算，终态/中断不计入加载态）。 */
+export const isDiagnosisSummaryTerminal = (status: DiagnosisSummaryJobStatus): boolean =>
+  status === 'INTERRUPTED' || isJobTerminal(status)
+
+/** 一键总结在排队、执行或回收资源期间仍占用总结入口。 */
 export const isDiagnosisSummaryActive = (job: DiagnosisSummaryJobLite | undefined | null): boolean =>
-  isDiagnosisSummaryJob(job) && (job?.status === 'PENDING' || job?.status === 'RUNNING')
+  isDiagnosisSummaryJob(job) &&
+  ['PENDING', 'RUNNING', 'WAITING_HITL', 'TERMINATING', 'ORPHANED'].includes(job?.status || '')
 
 /** 指定任务是否存在进行中的一键总结 job（jobs 支持 Record 或数组两种形态）。 */
 export const isDiagnosisSummaryActiveForTask = (
@@ -72,9 +75,10 @@ export const resolveDiagnosisSummaryStartedMs = (
   for (const job of list) {
     if (!isDiagnosisSummaryActive(job)) continue
     if (tid && String(job?.task_id || '') !== tid) continue
-    const iso = job?.created_at || job?.started_at || ''
+    const iso = (job?.created_at || job?.started_at || '').trim()
     if (!iso) return 0
-    const t = Date.parse(iso)
+    // Job timestamps stored as UTC may arrive without an offset from older servers.
+    const t = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`)
     return Number.isFinite(t) ? t : 0
   }
   return 0

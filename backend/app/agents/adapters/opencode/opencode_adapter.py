@@ -60,7 +60,7 @@ class OpenCodeAdapter(AgentBackend):
                 request,
                 managed["binding"],
                 tool_names=[tool.name for tool in tools.definitions],
-                scoped_directory=request.project_path,
+                scoped_directory=managed["directory"],
             ) as scoped:
                 yield scoped
             return
@@ -1073,11 +1073,35 @@ class OpenCodeAdapter(AgentBackend):
         return str(new_id)
 
     async def _fork_move(self, client: httpx.AsyncClient, session_id: str, target_dir: str) -> None:
-        response = await client.post(self._session_url(session_id, "/move"), json={"directory": target_dir})
         try:
+            response = await client.post(
+                self._session_url(session_id, "/move"), json={"directory": target_dir, "delivery": "steer"}
+            )
             self._check_response(response, "move")
+            # OpenCode acknowledges the move when it enters the session inbox.
+            async with asyncio.timeout(10):
+                while True:
+                    response = await client.get(self._session_url(session_id))
+                    self._check_response(response, "verify session move")
+                    directory = (response.json()["data"].get("location") or {}).get("directory")
+                    if directory and same_directory(directory, target_dir):
+                        return
+                    await asyncio.sleep(0.1)
+        except TimeoutError as exc:
+            raise SessionForkError("OpenCode did not complete the session directory move") from exc
         except AgentError as exc:
             raise SessionForkError(str(exc)) from exc
+
+    async def _clear_fork_notifications(self, client: httpx.AsyncClient, session_id: str) -> None:
+        response = await client.get(self._session_url(session_id, "/inbox"))
+        self._check_response(response, "fork inbox")
+        notifications = response.json()["data"]
+        if any(item.get("type") != "synthetic" for item in notifications):
+            raise SessionForkError("OpenCode fork has unexpected pending input")
+        # This private session has not received any input. Its native fork
+        # notification would start a model turn ahead of the queued move.
+        for item in notifications:
+            await self._cancel_inbox_input(client, session_id, item["id"])
 
     async def delete_session(self, session_id: str) -> bool:
         client = await self._ensure_client()
@@ -1103,6 +1127,7 @@ class OpenCodeAdapter(AgentBackend):
             # baseline 已直接在任务目录执行时，fork 出的新会话目录与源一致，
             # 无需再 move；仅当源/目标目录不同才迁移。
             if (source_dir or "").replace("\\", "/").rstrip("/") != (target_dir or "").replace("\\", "/").rstrip("/"):
+                await self._clear_fork_notifications(client, new_id)
                 await self._fork_move(client, new_id, target_dir)
             await self._ensure_workspace_permissions(new_id, target_dir)
         except (AgentError, httpx.HTTPError) as exc:

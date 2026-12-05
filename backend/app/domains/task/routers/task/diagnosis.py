@@ -10,7 +10,8 @@ from app.core.logging import audit_log, bind_task_context, get_logger
 from app.dependencies import get_current_user, get_db
 from app.domains.ai.models.ai_job import SddAiJob
 from app.domains.ai.services.jobs import publishing as ai_job_publishing
-from app.domains.ai.services.jobs.store import serialize_job
+from app.domains.ai.services.jobs.constants import JOB_KIND_DIAGNOSIS_SUMMARY
+from app.domains.ai.services.jobs.store import job_kind_of, serialize_job
 from app.domains.asset.services.document import versioning as document_versioning
 from app.domains.auth.models.user import User, WorkspacePermission
 from app.domains.case_center.schemas.case import CaseDraftCreateRequest, CaseResponse
@@ -296,16 +297,21 @@ def get_diagnosis_summary_status(
         .filter(
             SddAiJob.id == job_id,
             SddAiJob.task_id == task_id,
+            SddAiJob.workspace_id == ws_id,
         )
         .first()
     )
-    if not job:
+    if not job or job_kind_of(job) != JOB_KIND_DIAGNOSIS_SUMMARY:
         raise HTTPException(status_code=404, detail="Diagnosis summary job not found")
     payload = serialize_job(job)
     return {
         "job_id": job.id,
         "task_id": task_id,
         "status": str(payload.get("status") or ""),
+        "version": payload.get("version"),
+        "progress": payload.get("progress"),
         "message": payload.get("message"),
+        "error_message": payload.get("error_message"),
+        "created_at": payload.get("created_at"),
         "completion": payload.get("completion"),
     }

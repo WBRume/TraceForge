@@ -654,11 +654,19 @@ class WorkspaceHost:
         pins: dict[str, str],
         remote_tools: bool = False,
         split: bool = False,
+        tool_kind: Literal["requirements", "diagnosis"] = "requirements",
     ) -> dict:
         from . import preview
 
         return preview.prepare(
-            self, workspace_path, preview_id, repositories, pins, remote_tools=remote_tools, split=split
+            self,
+            workspace_path,
+            preview_id,
+            repositories,
+            pins,
+            remote_tools=remote_tools,
+            split=split,
+            tool_kind=tool_kind,
         )
 
     def preview_result(self, preview_id: str) -> dict:

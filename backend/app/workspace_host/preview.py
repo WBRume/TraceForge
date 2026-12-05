@@ -1,4 +1,4 @@
-"""Isolated, pinned repository views for requirement preview attempts."""
+"""Isolated workspaces and domain-tool endpoints for node-owned attempts."""
 
 import hmac
 import logging
@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from app.agents.domain_tools import DomainTool, DomainToolError, DomainToolRun
-from app.agents.domain_tools.contracts import RequirementSubmission
+from app.agents.domain_tools.contracts import DiagnosisSubmission, RequirementSubmission
 from app.agents.tool_transports.mcp import dispatch, handle_request
 from app.config import settings
 from app.domains.task.services.git_worktree_service import GitWorktreeError
@@ -41,7 +41,9 @@ def _binding(preview_id: str, token: str) -> dict:
     return {"type": "http", "url": f"{url}/preview-tools/{preview_id}", "headers": {"Authorization": "Bearer " + token}}
 
 
-def prepare(host, workspace_path: str, preview_id: str, specs, pins, *, remote_tools: bool, split: bool) -> dict:
+def prepare(
+    host, workspace_path: str, preview_id: str, specs, pins, *, remote_tools: bool, split: bool, tool_kind: str
+) -> dict:
     record, directory = _record(host, preview_id)
     with host.layout.lock("preview", preview_id):
         if record.with_suffix(".released").exists():
@@ -50,6 +52,8 @@ def prepare(host, workspace_path: str, preview_id: str, specs, pins, *, remote_t
         token = (current or {}).get("token") or secrets.token_urlsafe(32)
         binding = _binding(preview_id, token) if remote_tools else None
         if current and current.get("ready"):
+            if current.get("tool_kind", "requirements") != tool_kind:
+                raise GitWorktreeError("预览作业工具类型与已有租约不匹配。", status_code=409)
             return {"path": directory.as_posix(), "binding": binding}
         if current:
             _discard(host, record, directory, current)
@@ -59,6 +63,7 @@ def prepare(host, workspace_path: str, preview_id: str, specs, pins, *, remote_t
                 "token": token,
                 "expires": time.time() + 24 * 3600,
                 "entries": entries,
+                "tool_kind": tool_kind,
                 "split": split,
                 "ready": False,
             }
@@ -153,15 +158,16 @@ class PreviewTools(DomainToolRun):
                 not current.get("ready") or current.get("token") != state["token"] or current["expires"] <= time.time()
             )
 
-        super().__init__(
-            DomainTool(
+        if state.get("tool_kind") == "diagnosis":
+            tool = DomainTool("submit_diagnosis", "正在总结问题案例", DiagnosisSubmission)
+        else:
+            tool = DomainTool(
                 "submit_requirements",
                 "正在生成需求草案",
                 RequirementSubmission,
                 _validate_split if state["split"] else None,
-            ),
-            should_cancel=revoked,
-        )
+            )
+        super().__init__(tool, should_cancel=revoked)
         self.project_path = str(directory)
         self.receipt_path = path
         self.host = host

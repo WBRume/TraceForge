@@ -208,15 +208,32 @@ async def test_invalid_binding_or_permission_update_stops_before_prompt(failure)
 
 @pytest.mark.asyncio
 async def test_fork_refreshes_inherited_whitelist_for_target_task():
-    session = {"location": {"directory": "/tasks/task-b"}, "permissions": workspace_permissions("/tasks/task-a")}
+    source = "/tasks/task-a"
+    target = "/tasks/task-b"
+    session = {"location": {"directory": source}, "permissions": workspace_permissions(source)}
+    notification_pending = True
+    move_queued = False
 
     def handler(request):
+        nonlocal notification_pending, move_queued
         if request.url.path.endswith("/fork"):
             return httpx.Response(200, json={"data": {"id": "ses_fork"}})
+        if request.url.path.endswith("/inbox"):
+            return httpx.Response(200, json={"data": [{"id": "msg_notice", "type": "synthetic"}]})
+        if request.url.path.endswith("/inbox/msg_notice"):
+            assert request.method == "DELETE"
+            notification_pending = False
+            return httpx.Response(204)
         if request.url.path.endswith("/move"):
+            assert not notification_pending
+            assert json.loads(request.content) == {"directory": target, "delivery": "steer"}
+            move_queued = True
             return httpx.Response(204)
         if request.method == "GET":
-            return httpx.Response(200, json={"data": session})
+            response = httpx.Response(200, json={"data": session})
+            if move_queued:
+                session["location"] = {"directory": target}
+            return response
         assert request.method == "PATCH"
         session["permissions"] = json.loads(request.content)["permissions"]
         return httpx.Response(204)
@@ -224,7 +241,7 @@ async def test_fork_refreshes_inherited_whitelist_for_target_task():
     adapter = OpenCodeAdapter("http://agent")
     adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
-        assert await adapter.fork_session("base", source_dir="/tasks/task-a", target_dir="/tasks/task-b") == "ses_fork"
+        assert await adapter.fork_session("base", source_dir=source, target_dir=target) == "ses_fork"
         assert decision(session["permissions"], "external_directory", "/tasks/task-a/*") == "deny"
         assert decision(session["permissions"], "external_directory", "/tasks/task-b/*") == "allow"
     finally:

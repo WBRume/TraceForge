@@ -28,6 +28,7 @@ from app.agents.service_binding import OLD_SERVICE_UNKNOWN, SERVER_AGENTS, confi
 from app.config import settings
 from app.core.logging import get_logger
 from app.core.offload import run_db
+from app.core.timestamps import utc_isoformat
 from app.database import SessionLocal
 from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
 from app.domains.ai.services.jobs import constants
@@ -281,8 +282,8 @@ def serialize_job(job: SddAiJob) -> dict[str, Any]:
         "interrupted_by_id": job.interrupted_by_id,
         "interrupted_at": job.interrupted_at.isoformat() if job.interrupted_at else None,
         "creator_id": job.creator_id,
-        "started_at": job.started_at.isoformat() if job.started_at else None,
-        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "started_at": utc_isoformat(job.started_at) if job.started_at else None,
+        "finished_at": utc_isoformat(job.finished_at) if job.finished_at else None,
         "attempt_count": int(job.attempt_count or 0),
         "max_attempts": int(job.max_attempts or 1),
         "run_token": job.run_token,
@@ -310,7 +311,7 @@ def serialize_job(job: SddAiJob) -> dict[str, Any]:
         "manual_intervention_operator_id": job.manual_intervention_operator_id,
         "manual_intervention_reason": job.manual_intervention_reason,
         "manual_intervention_evidence": job.manual_intervention_evidence,
-        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "created_at": utc_isoformat(job.created_at) if job.created_at else None,
         "updated_at": job.updated_at.isoformat() if job.updated_at else None,
     }
 
@@ -782,7 +783,8 @@ def take_next_pending_job_id_sync(queue_key: str) -> str | None:
         if is_task_queue_paused(db, queue_key):
             return None
         blocking = SddAiJob.status.in_(BLOCKING_STATUSES)
-        if task_id_from_queue_key(queue_key):
+        if task_id_from_queue_key(queue_key) or queue_key.startswith(f"{constants.QUEUE_KEY_DIAGNOSIS_SUMMARY}:"):
+            # A cleaned-up summary can be regenerated even while the source chat stays interrupted.
             blocking = blocking & ((SddAiJob.status != AiJobStatus.INTERRUPTED) | attempt_ownership_predicate())
         # Cancelled domain workflows may still need a worker for compensation.
         can_claim = True if is_domain_queue else SddAiJob.cancel_requested_at.is_(None)

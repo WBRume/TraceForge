@@ -6,10 +6,13 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
 from app.domains.ai.services.jobs import (
     provider_turn as ai_provider_turn,
@@ -100,6 +103,31 @@ def test_trigger_diagnosis_summary_creates_job_and_polls_status(monkeypatch):
         assert status_resp.status_code == 200, status_resp.text
         assert status_resp.json()["job_id"] == job_id
         assert status_resp.json()["status"] == AiJobStatus.PENDING.value
+        assert datetime.fromisoformat(status_resp.json()["created_at"]).utcoffset() == timedelta(0)
+
+        with _session(SessionLocal) as db:
+            job = db.get(SddAiJob, job_id)
+            job.status = AiJobStatus.INTERRUPTED
+            job.error_message = "Summary worker interrupted"
+            job.version += 1
+            unrelated = SddAiJob(
+                workspace_id=ws_id,
+                task_id=task_id,
+                channel=AiJobChannel.TASK_CHAT,
+                queue_key="unrelated",
+                creator_id=job.creator_id,
+            )
+            db.add(unrelated)
+            db.commit()
+            unrelated_id = unrelated.id
+
+        interrupted = client.get(f"/api/workspaces/{ws_id}/tasks/{task_id}/diagnosis-summary/{job_id}").json()
+        assert interrupted["status"] == AiJobStatus.INTERRUPTED.value
+        assert interrupted["version"] > status_resp.json()["version"]
+        assert interrupted["error_message"] == "Summary worker interrupted"
+        assert (
+            client.get(f"/api/workspaces/{ws_id}/tasks/{task_id}/diagnosis-summary/{unrelated_id}").status_code == 404
+        )
     finally:
         engine.dispose()
 
@@ -153,7 +181,8 @@ def test_diagnosis_summary_job_marker_blocks_auto_fill():
         engine.dispose()
 
 
-def test_diagnosis_summary_independent_queue_runs_while_chat_is_interrupted(monkeypatch):
+@pytest.mark.parametrize("summary_still_owns_attempt", [False, True])
+def test_diagnosis_summary_queue_reclaims_only_released_attempts(monkeypatch, summary_still_owns_attempt):
     engine, SessionLocal = _build_db()
     try:
         with _session(SessionLocal) as db:
@@ -175,6 +204,15 @@ def test_diagnosis_summary_independent_queue_runs_while_chat_is_interrupted(monk
                 session_id="source-session",
             )
             db.add(interrupted)
+            prior_summary = ai_store.create_diagnosis_summary_job(
+                db,
+                workspace_id=workspace.id,
+                task_id=task.id,
+                creator_id=user.id,
+            )
+            prior_summary.status = AiJobStatus.INTERRUPTED
+            if summary_still_owns_attempt:
+                prior_summary.run_token = "attempt-still-owned"
             db.commit()
             summary = ai_store.create_diagnosis_summary_job(
                 db,
@@ -187,14 +225,17 @@ def test_diagnosis_summary_independent_queue_runs_while_chat_is_interrupted(monk
             summary_id = summary.id
 
         patch_ai_job_db(monkeypatch, SessionLocal)
-        assert ai_store.take_next_pending_job_id_sync(queue_key) == summary_id
+        assert ai_store.take_next_pending_job_id_sync(queue_key) == (None if summary_still_owns_attempt else summary_id)
     finally:
         engine.dispose()
 
 
-def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path):
+@pytest.mark.parametrize("managed", [False, True])
+def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path, managed):
     engine, SessionLocal = _build_db()
     captured = {}
+    operations = []
+    submission = {"summary": "summary", "root_cause": "cause", "evidence": ["log"], "fix_steps": ["fix"]}
     try:
         with _session(SessionLocal) as db:
             user, workspace, task = _seed_diagnosis_task(
@@ -204,6 +245,9 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path)
             )
             task.session_id = "source-session"
             task.project_path = str(tmp_path)
+            if managed:
+                workspace.project_path = "/node/workspaces/example"
+                task.task_meta_json = {**task.task_meta_json, "workspace_host": {"node_id": "test-node"}}
             db.commit()
             summary = ai_store.create_diagnosis_summary_job(
                 db,
@@ -214,24 +258,32 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path)
             summary_id = summary.id
 
         async def _fake_run(prompt, project_path, **kwargs):
+            assert project_path == str(tmp_path)
             captured.update(kwargs)
             from app.agents.domain_tools.invocation import active_domain_run
 
             run = active_domain_run.get()
-            await run.invoke(
-                run.tool.name,
-                {
-                    "summary": "summary",
-                    "root_cause": "cause",
-                    "evidence": ["log"],
-                    "fix_steps": ["fix"],
-                },
-                "one",
-            )
+            if managed:
+                assert run.managed_tools["directory"] == "/node/preview"
+            else:
+                await run.invoke(run.tool.name, submission, "one")
             return {"text": "Submitted", "session_id": "forked-session"}
 
         async def _fake_fork(*_args, **_kwargs):
+            assert not managed, "The managed binder owns the fork"
             return "forked-session"
+
+        def _call_node(operation, **payload):
+            operations.append((operation, payload["preview_id"]))
+            if operation == "workspace.preview_prepare":
+                assert payload["tool_kind"] == "diagnosis"
+                assert payload["workspace_path"] == "/node/workspaces/example"
+                assert payload["repositories"] == []
+                return {"path": "/node/preview", "binding": {}}
+            if operation == "workspace.preview_result":
+                return submission
+            assert operation == "workspace.preview_release"
+            return None
 
         async def _ignore_broadcast(*_args, **_kwargs):
             return None
@@ -241,13 +293,23 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path)
         monkeypatch.setattr(ai_diagnosis_summary, "resolve_task_backend", lambda *_args: "opencode")
         monkeypatch.setattr(ai_diagnosis_summary, "backend_supports_fork", lambda *_args: True)
         monkeypatch.setattr(ai_diagnosis_summary, "fork_session_for_backend", _fake_fork)
+        if managed:
+            monkeypatch.setattr(settings, "WORKSPACE_HOST_MODE", "remote")
+            monkeypatch.setattr(ai_diagnosis_summary.workspace_host, "call", _call_node)
         monkeypatch.setattr(ai_provider_turn, "run_cli_single_turn", _fake_run)
         monkeypatch.setattr(ai_publishing, "broadcast_job_payload", _ignore_broadcast)
         asyncio.run(ai_diagnosis_summary.execute_diagnosis_summary_job(summary_id))
 
-        assert captured["session_id"] == "forked-session"
+        assert captured["session_id"] == ("source-session" if managed else "forked-session")
         assert captured["fork_session"] is False
         assert captured["permission_mode"] == "read-only"
+        if managed:
+            assert [name for name, _ in operations] == [
+                "workspace.preview_prepare",
+                "workspace.preview_result",
+                "workspace.preview_release",
+            ]
+            assert len({preview_id for _, preview_id in operations}) == 1
     finally:
         engine.dispose()
 

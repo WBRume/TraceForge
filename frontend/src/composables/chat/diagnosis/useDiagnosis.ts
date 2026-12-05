@@ -8,6 +8,7 @@ import {
   isChatActiveForTask,
   isDiagnosisSummaryActiveForTask,
   isDiagnosisSummaryJob,
+  isDiagnosisSummaryTerminal,
   resolveDiagnosisSummaryStartedMs,
 } from '@/utils/diagnosisSummary'
 import { normalizeDiagnosisPayload, type DiagnosisResultPayload } from '@/types/diagnosis'
@@ -47,7 +48,7 @@ export function useDiagnosis(options: {
     ?.context_json?.domain_milestones)
 
   // 「一键总结/重新生成」的 loading 状态以后端真实 job 状态为唯一事实源：
-  // 识别 TASK_CHAT 中 job_kind=DIAGNOSIS_SUMMARY 且仍在 PENDING/RUNNING 的任务，
+  // 识别 TASK_CHAT 中 job_kind=DIAGNOSIS_SUMMARY 且仍在执行或回收的任务，
   // 与停止按钮一样跟随 activeChatJobs（由 WebSocket chat_job_update/done/failed 与快照实时驱动）。
   const diagnosisSummarizing = computed<boolean>(() =>
     isDiagnosisSummaryActiveForTask(options.activeChatJobs.value, options.currentTask.value?.id),
@@ -76,7 +77,7 @@ export function useDiagnosis(options: {
       window.clearInterval(diagnosisSummaryElapsedTimer)
       diagnosisSummaryElapsedTimer = null
     }
-  })
+  }, { immediate: true })
   const diagnosisSummarizingElapsed = computed(() => {
     const startedMs = diagnosisSummaryJobStartedMs.value
     if (!startedMs || !diagnosisSummarizing.value) return 0
@@ -144,7 +145,7 @@ export function useDiagnosis(options: {
     if (!isDiagnosisSummaryJob(job)) return
     const jobTaskId = String(job.task_id || '')
     if (!jobTaskId || jobTaskId !== taskId()) return
-    if (job.status === 'SUCCESS' || job.status === 'FAILED' || job.status === 'CANCELLED') {
+    if (isDiagnosisSummaryTerminal(job.status)) {
       void loadDiagnosisResult()
     }
   }
@@ -210,62 +211,55 @@ export function useDiagnosis(options: {
     }
   }
 
-  const waitForDiagnosisSummary = async (jobId: string, id: string): Promise<string> => {
-    // 轮询后端任务状态直至收敛（SUCCESS / FAILED / CANCELLED）。
-    // 不再设 3 分钟硬上限：模型生成多久，加载动效就保持多久。
-    // WebSocket chat_job_done/failed 会先行收敛（终态被 ingest 移出 activeChatJobs），
-    // 这里作为无 WebSocket / 断线场景的兜底，负责把终态同步回本地状态。
-    const terminal = new Set(['SUCCESS', 'FAILED', 'CANCELLED'])
-    let terminalStatus = ''
+  const waitForDiagnosisSummary = async (jobId: string, id: string, workspaceId: string) => {
+    const isCurrent = () => diagnosisSummaryJobId.value === jobId &&
+      options.getWorkspaceId() === workspaceId && taskId() === id
     let missingCount = 0
-    while (!terminalStatus) {
+    while (isCurrent()) {
       await new Promise((resolve) => window.setTimeout(resolve, 2000))
+      if (!isCurrent()) return
       try {
-        const res = await api.get(
-          `/workspaces/${options.getWorkspaceId()}/tasks/${id}/diagnosis-summary/${jobId}`,
-        )
+        const res = await api.get(`/workspaces/${workspaceId}/tasks/${id}/diagnosis-summary/${jobId}`)
+        if (!isCurrent()) return
         missingCount = 0
         const status = String(res.data?.status || '')
-        if (terminal.has(status)) {
-          terminalStatus = status
-          break
+        if (!isDiagnosisSummaryTerminal(status)) continue
+        const wasActive = Boolean(options.activeChatJobs.value[jobId])
+        const error = res.data.error_message
+        options.ingestJob({
+          id: jobId,
+          task_id: id,
+          status: status as ChatAiJob['status'],
+          version: res.data.version,
+          progress: res.data.progress ?? 0,
+          message: res.data.message,
+          error_message: error,
+          context_json: { job_kind: 'DIAGNOSIS_SUMMARY' },
+          created_at: res.data.created_at,
+        })
+        if (status === 'INTERRUPTED') {
+          ElMessage.error(t('diagnosis.summary_interrupted') + (error ? ` ${error}` : ''))
+        } else if (status === 'FAILED' && wasActive) {
+          ElMessage.error(error || t('diagnosis.summary_failed'))
         }
+        return
       } catch (e: any) {
+        if (!isCurrent()) return
         if (e?.response?.status === 404) {
-          // job 记录已不存在（如任务被清理）：给几次重试后按失败收敛，避免无限轮询
           missingCount += 1
           if (missingCount >= 3) {
-            console.warn('Diagnosis summary job disappeared', { jobId, taskId: id })
-            break
+            const active = options.activeChatJobs.value[jobId]
+            if (active) {
+              options.ingestJob({ ...active, status: 'FAILED', version: (active.version ?? 0) + 1 })
+              ElMessage.error(t('diagnosis.summary_job_missing'))
+            }
+            return
           }
         } else {
           console.warn('Failed to poll diagnosis summary status', e)
-          // 短时抖动不终止轮询，继续等待终态
         }
       }
     }
-    // 无论经哪条路径收敛，都把当前总结 job 同步进 activeChatJobs：
-    // 终态会被 ingest 移出列表 → diagnosisSummarizing 自动关闭。
-    // 若该 job 已被 WebSocket 终态消息移出，说明已收敛过，跳过重复提示。
-    const alreadySynced = !options.activeChatJobs.value[jobId]
-    options.ingestJob({
-      id: jobId,
-      task_id: id,
-      status: (terminalStatus || 'FAILED') as ChatAiJob['status'],
-      progress: terminalStatus ? 100 : 0,
-      message: terminalStatus ? null : t('diagnosis.summary_failed'),
-      context_json: { job_kind: 'DIAGNOSIS_SUMMARY' },
-      created_at: new Date().toISOString(),
-    })
-    if (!terminalStatus && !alreadySynced) {
-      ElMessage.error(t('diagnosis.summary_failed'))
-    }
-    // 延迟一拍再拉取，确保定位结果卡片已由后端写入并广播
-    await new Promise((resolve) => window.setTimeout(resolve, 1500))
-    if (taskId() === id) {
-      await loadDiagnosisResult()
-    }
-    return terminalStatus
   }
 
   const generateDiagnosisSummary = async (): Promise<boolean> => {
@@ -280,12 +274,14 @@ export function useDiagnosis(options: {
       return false
     }
     diagnosisSummaryJobId.value = ''
+    const workspaceId = options.getWorkspaceId()
     try {
-      const res = await api.post(`/workspaces/${options.getWorkspaceId()}/tasks/${id}/diagnosis-summary`)
+      const res = await api.post(`/workspaces/${workspaceId}/tasks/${id}/diagnosis-summary`)
       const jobId = String(res.data?.job_id || '')
       if (!jobId) {
         throw new Error(t('diagnosis.summary_job_missing'))
       }
+      if (taskId() !== id || options.getWorkspaceId() !== workspaceId) return true
       diagnosisSummaryJobId.value = jobId
       // 立即播种 PENDING 状态，避免 WebSocket 事件未到达前出现动效空窗；
       // 后续由 chat_job_update / 轮询驱动真实状态。
@@ -299,7 +295,7 @@ export function useDiagnosis(options: {
         created_at: new Date().toISOString(),
       } as ChatAiJob)
       ElMessage.success(t('diagnosis.summary_started'))
-      await waitForDiagnosisSummary(jobId, id)
+      await waitForDiagnosisSummary(jobId, id, workspaceId)
       return true
     } catch (e) {
       ElMessage.error(formatApiError(e, t('diagnosis.summary_failed'), t))

@@ -1,18 +1,12 @@
 """Resolve and lease node-owned project views for requirement previews."""
 
-import asyncio
 from contextlib import asynccontextmanager
 from uuid import NAMESPACE_URL, uuid5
 
 from app.config import settings
-from app.core.background_tasks import retain_background_task
-from app.core.logging import get_logger
-from app.core.offload import run_git_job
 from app.domains.auth.models.user import Workspace
 from app.domains.workspace_asset.services.common.errors import WorkspaceAssetError
-from app.workspace_host import client as workspace_host
-
-logger = get_logger(__name__, category="workspace_asset")
+from app.workspace_host import preview_client
 
 
 def specification(db, workspace_id: str) -> dict | None:
@@ -46,41 +40,5 @@ async def checkout(prepared, job_id, run_token, *, split: bool):
     if remote and prepared["backend_name"] != "opencode":
         raise WorkspaceAssetError("远程节点的需求预览需要 OpenCode。", status_code=409)
     preview_id = str(uuid5(NAMESPACE_URL, f"requirements:{job_id}:{run_token or 'initial'}"))
-    preparation = asyncio.create_task(
-        run_git_job(
-            workspace_host.call,
-            "workspace.preview_prepare",
-            operation_key=preview_id,
-            preview_id=preview_id,
-            remote_tools=remote,
-            split=split,
-            **source,
-        )
-    )
-    try:
-        result = await asyncio.shield(preparation)
-        options = (
-            {"binding": result["binding"], "profile": source["profile"], "preview_id": preview_id} if remote else None
-        )
-        yield result["path"], options
-    finally:
-        cleanup = retain_background_task(asyncio.create_task(_release(preparation, preview_id, source["profile"])))
-        await asyncio.shield(cleanup)
-
-
-async def _release(preparation: asyncio.Task, preview_id: str, profile: dict) -> None:
-    try:
-        await preparation
-    except Exception:
-        # A timed-out request can still have created a checkout on the node.
-        pass
-    try:
-        await run_git_job(
-            workspace_host.call,
-            "workspace.preview_release",
-            profile=profile,
-            preview_id=preview_id,
-            operation_key=preview_id,
-        )
-    except (OSError, ValueError) as exc:
-        logger.warning("Preview checkout release deferred for {}: {}", preview_id, exc)
+    async with preview_client.checkout(source, preview_id, remote_tools=remote, split=split) as view:
+        yield view
