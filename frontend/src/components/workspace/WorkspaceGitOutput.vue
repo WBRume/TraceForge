@@ -20,7 +20,7 @@ function updateFollow() {
   if (node) follow.value = node.scrollHeight - node.scrollTop - node.clientHeight < 24
 }
 
-watch([terminal, output], () => {
+watch([terminal, output, failed], () => {
   const node = terminal.value
   if (follow.value && node) node.scrollTop = node.scrollHeight
 }, { flush: 'post' })
@@ -103,6 +103,10 @@ async function copy() {
 }
 
 .git-output-body {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  block-size: min(17.25rem, 40vh);
   border-top: 1px solid #253148;
 }
 
@@ -113,15 +117,17 @@ async function copy() {
 }
 
 .git-output-body pre {
-  min-height: 76px;
-  max-height: 276px;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 12px/1.6 var(--app-font-mono, monospace);
 }
 
 .git-output-body p {
+  flex-shrink: 0;
   color: #bac7d8;
   font-size: 12px;
 }

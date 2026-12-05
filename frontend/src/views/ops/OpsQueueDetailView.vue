@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import { ExternalLink, Loader2 } from '@/components/icons'
 import WorkspaceGitOutput from '@/components/workspace/WorkspaceGitOutput.vue'
@@ -48,6 +49,8 @@ let disposed = false
 const source = computed(() => String(route.params.source || '').trim() as QueueSource)
 const jobId = computed(() => String(route.params.jobId || '').trim())
 const progress = computed(() => Math.max(0, Math.min(100, Number(job.value?.progress || 0))))
+const jobTitle = computed(() => job.value ? `${queueJobTypeLabel(job.value, t)} - ${shortQueueId(job.value.job_id)}` : '')
+const jobStage = computed(() => job.value ? queueStageLabel(job.value, t) : '')
 const jobMessage = computed(() => job.value ? queueJobMessage(job.value, t) : '')
 const failure = computed(() => job.value?.failure ? workspaceFailureText(job.value.failure, t) : null)
 
@@ -57,6 +60,7 @@ const workspaceNameMap = computed<Record<string, string>>(() => {
   const pairs = workspaceStore.workspaces.map((ws) => [String(ws.id || ''), String(ws.name || ws.id || '')] as const)
   return Object.fromEntries(pairs.filter((pair) => pair[0]))
 })
+const jobScope = computed(() => job.value ? queueScopeLabel(job.value, t, workspaceNameMap.value) : '')
 
 const formatQueueDate = (value?: string | null) => {
   if (!value) return '-'
@@ -88,18 +92,27 @@ const loadJob = async ({ silent = false }: { silent?: boolean } = {}) => {
   const request = ++requestGeneration
   const requestedId = jobId.value
   const requestedSource = source.value
+  const hasSnapshot = job.value?.job_id === requestedId && job.value.source === requestedSource
   fetching.value = true
-  if (!silent) loading.value = true
-  errorMessage.value = ''
+  if (!silent && !hasSnapshot) {
+    loading.value = true
+    errorMessage.value = ''
+  }
   try {
     const incoming = await fetchQueueJob(requestedSource, requestedId)
     if (request !== requestGeneration || requestedId !== jobId.value || requestedSource !== source.value) return
+    errorMessage.value = ''
     if (job.value?.job_id !== incoming.job_id || acceptsJobSnapshot(
       job.value ? { ...job.value, version: job.value.version ?? undefined } : null,
       { ...incoming, version: incoming.version ?? undefined },
     )) job.value = incoming
   } catch (err) {
     if (request !== requestGeneration) return
+    const status = isAxiosError(err) ? err.response?.status : undefined
+    if (hasSnapshot && isAxiosError(err) && (status === undefined || status === 408 || status === 429 || status >= 500)) {
+      if (!silent) ElMessage.error(formatApiError(err, t('queue_ops.detail_load_failed'), t))
+      return
+    }
     job.value = null
     errorMessage.value = formatApiError(err, t('queue_ops.detail_load_failed'), t)
   } finally {
@@ -203,7 +216,7 @@ watch(
     <div class="detail-wrap">
       <header class="detail-header" v-if="job">
         <div class="header-left">
-          <h1>{{ queueJobTypeLabel(job, t) }} - {{ shortQueueId(job.job_id) }}</h1>
+          <h1 :title="jobTitle">{{ jobTitle }}</h1>
         </div>
 
         <div class="header-actions" v-if="job">
@@ -256,7 +269,7 @@ watch(
               <span class="queue-status-hero" :class="queueJobStatusClass(job)">
                 {{ queueJobStatusLabel(job, t) }}
               </span>
-              <span class="hero-stage">{{ queueStageLabel(job, t) }}</span>
+              <span class="hero-stage" :title="jobStage">{{ jobStage }}</span>
             </div>
 
             <div class="hero-progress">
@@ -282,7 +295,9 @@ watch(
                 {{ $t('workspaces.queue.workspace_failure.resume_hint') }}
               </p>
             </div>
-            <div v-else-if="jobMessage" class="hero-message" :class="{ 'is-error': !!job.error_message }">
+            <div v-else class="hero-message hero-message-live"
+              :class="{ 'is-error': !!job.error_message, 'is-empty': !jobMessage }"
+              :aria-label="t('queue_ops.message')" :tabindex="jobMessage ? 0 : undefined">
               <p>{{ jobMessage }}</p>
             </div>
           </section>
@@ -310,7 +325,7 @@ watch(
               </div>
               <div class="meta-item">
                 <span class="meta-label">{{ $t('workspaces.queue.columns.scope') }}</span>
-                <span class="meta-value">{{ queueScopeLabel(job, t, workspaceNameMap) }}</span>
+                <span class="meta-value meta-scope" :title="jobScope">{{ jobScope }}</span>
               </div>
               <div class="meta-item">
                 <span class="meta-label">{{ $t('workspaces.queue.columns.updated_at') }}</span>
@@ -361,12 +376,12 @@ watch(
 <style scoped>
 
 .queue-detail-page {
-  display: flex;
   font-family: var(--font-body);
   color: #1e3a8a;
 }
 
 .detail-wrap {
+  width: 100%;
   max-width: 1100px;
   margin: 0 auto;
 }
@@ -386,13 +401,13 @@ watch(
   align-items: center;
   justify-content: space-between;
   margin-bottom: 2rem;
-  flex-wrap: wrap;
   gap: 1rem;
 }
 
 .header-left {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 1rem;
 }
 
@@ -403,6 +418,10 @@ watch(
   font-weight: 700;
   color: #0f172a;
   letter-spacing: -0.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 
@@ -411,6 +430,7 @@ watch(
 .header-actions {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 0.75rem;
 }
 
@@ -488,14 +508,14 @@ watch(
 /* Layout Grid */
 .content-grid {
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 1.5rem;
   align-items: start;
 }
 
 @media (max-width: 900px) {
   .content-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -509,17 +529,21 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
   margin-bottom: 2rem;
 }
 
 .queue-status-hero {
   display: inline-flex;
   align-items: center;
+  flex: none;
   border-radius: 9999px;
   padding: 0.4rem 1rem;
   font-family: var(--font-heading);
   font-weight: 600;
   font-size: 1rem;
+  line-height: 1.5;
+  white-space: nowrap;
   letter-spacing: 0.02em;
 }
 
@@ -532,7 +556,13 @@ watch(
   font-family: var(--font-heading);
   font-weight: 600;
   font-size: 1.25rem;
+  line-height: 1.3;
   color: #0f172a;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .hero-progress {
@@ -543,6 +573,8 @@ watch(
 
 .progress-bar-wrap {
   flex: 1;
+  min-width: 0;
+  position: relative;
   height: 16px;
   border-radius: 9999px;
   background: #e2e8f0;
@@ -551,7 +583,9 @@ watch(
 }
 
 .progress-fill {
-  height: 100%;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
   background: linear-gradient(90deg, #0ea5e9 0%, #3b82f6 100%);
   border-radius: 9999px;
   transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
@@ -561,12 +595,15 @@ watch(
   font-family: var(--font-heading);
   font-weight: 700;
   font-size: 2rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
   background: linear-gradient(135deg, #0ea5e9 0%, #3b82f6 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  min-width: 80px;
+  flex: 0 0 5.5rem;
   text-align: right;
+  white-space: nowrap;
 }
 
 .hero-message {
@@ -578,6 +615,22 @@ watch(
   color: #334155;
   font-size: 0.95rem;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.hero-message-live {
+  box-sizing: border-box;
+  block-size: calc(2lh + 2rem);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.hero-message-live p {
+  margin: 0;
+}
+
+.hero-message-live.is-empty {
+  visibility: hidden;
 }
 
 .hero-message.is-error {
@@ -626,7 +679,7 @@ watch(
 
 .context-meta-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.5rem;
 }
 
@@ -653,6 +706,12 @@ watch(
 .meta-value {
   font-size: 0.95rem;
   color: #0f172a;
+}
+
+.meta-scope {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .badge-source {
@@ -697,6 +756,7 @@ watch(
   display: flex;
   gap: 0.75rem;
   line-height: 1.4;
+  min-height: 2.8em;
 }
 
 .term-prompt {

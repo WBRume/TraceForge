@@ -18,6 +18,36 @@ vi.mock('@/composables/queue/queueJobOperations', () => ({ fetchQueueJob }))
 vi.mock('@/utils/api', () => ({ default: { get: async () => ({ data: { revision: '', lines: null } }) } }))
 
 describe('workspace creation diagnostics', () => {
+  it('keeps the current cards visible during a transient poll failure', async () => {
+    vi.useFakeTimers()
+    const snapshot = {
+      source: 'provision', job_type: 'CREATE_WORKSPACE', job_id: 'create-job', status: 'RUNNING',
+      stage: 'MATERIALIZE_REPOS', progress: 40, version: 1, actions: { can_stop: true },
+    }
+    fetchQueueJob.mockResolvedValueOnce(snapshot)
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 503 } })
+      .mockResolvedValueOnce({ ...snapshot, progress: 75, version: 2 })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403 } })
+    const wrapper = mount(OpsQueueDetailView, {
+      global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })] },
+    })
+    try {
+      await flushPromises()
+      const card = wrapper.get('.hero-card').element
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(wrapper.get('.hero-card').element).toBe(card)
+      expect(wrapper.get('.progress-text').text()).toBe('40%')
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(wrapper.get('.progress-text').text()).toBe('75%')
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(wrapper.find('.hero-card').exists()).toBe(false)
+      expect(wrapper.get('.error-panel').isVisible()).toBe(true)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it.each([
     ['WORKSPACE_AGENT_REPLY_TIMEOUT', '等待执行节点回执超时', '结果待确认', '继续此操作', 285, 'status'],
     ['GIT_CLONE_TIMEOUT', 'Git 克隆超时', '已失败', '重试', 900, 'alert'],

@@ -161,7 +161,7 @@ const goBack = () => {
       @back="goBack"
     />
 
-    <main class="mgmt-content" :class="{ 'full-bleed': isEditorRoute }">
+    <main class="mgmt-content" :class="{ 'full-bleed': isEditorRoute, 'queue-detail-content': routeName === 'opsQueueDetail' }">
       <router-view />
     </main>
   </div>
@@ -169,6 +169,8 @@ const goBack = () => {
 
 <style scoped src="@/styles/management/management-shared.css"></style>
 <style scoped>
+.queue-detail-content { scrollbar-gutter: stable; }
+
 @media (max-width: 700px) {
   .mgmt-content { padding: 16px 12px; }
 }
