@@ -437,3 +437,134 @@ button {
 .el-textarea__inner:focus {
   box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.2) inset, 0 0 0 1px #0284c7 inset !important;
 }
+
+/* ─── Element Plus 顶部通知 ElMessage（B1 · 晨雾白玻磨砂胶囊） ─── */
+.el-message,
+.el-message.is-plain {
+  --el-message-pill-accent: var(--color-primary-600);
+  --el-message-pill-soft: rgba(14, 165, 233, 0.12);
+
+  min-width: 210px;
+  max-width: min(468px, calc(100vw - 32px)) !important;
+  padding: 9px 16px 9px 10px !important;
+  gap: 10px !important;
+  border-radius: 22px !important;
+  background-color: rgba(255, 255, 255, 0.85) !important;
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.92) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 14px 34px -8px rgba(15, 23, 42, 0.16),
+    0 0 0 1px rgba(148, 163, 184, 0.22) !important;
+  transition:
+    opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    top 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    bottom 260ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.el-message--success {
+  --el-message-pill-accent: #059669;
+  --el-message-pill-soft: rgba(16, 185, 129, 0.13);
+}
+
+.el-message--warning {
+  --el-message-pill-accent: #d97706;
+  --el-message-pill-soft: rgba(245, 158, 11, 0.14);
+}
+
+.el-message--error {
+  --el-message-pill-accent: #e11d48;
+  --el-message-pill-soft: rgba(244, 63, 94, 0.13);
+}
+
+.el-message--info,
+.el-message--primary {
+  --el-message-pill-accent: var(--color-primary-600);
+  --el-message-pill-soft: rgba(14, 165, 233, 0.12);
+}
+
+.el-message .el-message__icon {
+  box-sizing: border-box;
+  width: 24px !important;
+  height: 24px !important;
+  padding: 4px;
+  border-radius: 50%;
+  background-color: var(--el-message-pill-soft);
+  color: var(--el-message-pill-accent) !important;
+  font-size: 16px !important;
+  flex-shrink: 0;
+}
+
+.el-message .el-message__content {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px !important;
+  font-weight: 600;
+  line-height: 1.5 !important;
+  color: var(--color-text-title) !important;
+  overflow-wrap: break-word;
+}
+
+.el-message .el-message__closeBtn {
+  width: 22px !important;
+  height: 22px !important;
+  margin-right: -4px;
+  border-radius: 50%;
+  font-size: 13px !important;
+  color: #94a3b8 !important;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.el-message .el-message__closeBtn:hover {
+  background-color: rgba(15, 23, 42, 0.07);
+  color: var(--color-text-title) !important;
+}
+
+.el-message .el-message__badge {
+  top: -7px;
+  right: -7px;
+}
+
+.el-message .el-message__badge .el-badge__content {
+  border-radius: 999px;
+  background-color: var(--el-message-pill-accent);
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+}
+
+.el-message-fade-enter-from.is-center,
+.el-message-fade-leave-to.is-center {
+  opacity: 0;
+  transform: translate(-50%, -14px) scale(0.94) !important;
+}
+
+.el-message-fade-enter-from.is-center.is-bottom,
+.el-message-fade-leave-to.is-center.is-bottom {
+  opacity: 0;
+  transform: translate(-50%, 14px) scale(0.94) !important;
+}
+
+.el-message-fade-enter-from.is-left,
+.el-message-fade-enter-from.is-right,
+.el-message-fade-leave-to.is-left,
+.el-message-fade-leave-to.is-right {
+  opacity: 0;
+  transform: translateY(-14px) scale(0.94) !important;
+}
+
+.el-message-fade-enter-from.is-left.is-bottom,
+.el-message-fade-enter-from.is-right.is-bottom,
+.el-message-fade-leave-to.is-left.is-bottom,
+.el-message-fade-leave-to.is-right.is-bottom {
+  opacity: 0;
+  transform: translateY(14px) scale(0.94) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .el-message {
+    transition: opacity 120ms ease !important;
+  }
+}
