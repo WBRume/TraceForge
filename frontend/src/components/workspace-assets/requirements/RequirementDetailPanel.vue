@@ -214,7 +214,7 @@ function submitLink() {
 }
 
 .detail-head h3 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 700;
   margin: 0;
@@ -328,7 +328,7 @@ function submitLink() {
 }
 
 .section-head h4 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.125rem;
   font-weight: 700;
   margin: 0;

@@ -314,6 +314,6 @@ function handleRowClick(row: TaskSummary) {
   color: #0ea5e9;
   font-weight: 700;
   font-size: 15px;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
 }
 </style>

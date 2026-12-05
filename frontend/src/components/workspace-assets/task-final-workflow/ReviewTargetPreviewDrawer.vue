@@ -305,7 +305,7 @@ function isTextBlock(block: ReviewTargetPreviewBlock) {
   border-radius: 8px;
   background: #0f172a;
   color: #e2e8f0;
-  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   line-height: 1.55;
   white-space: pre-wrap;

@@ -33,7 +33,7 @@ defineProps<{
   border: 1px dashed #bae6fd;
   border-radius: 2rem;
   box-shadow: 0 20px 25px -5px rgba(14, 165, 233, 0.08);
-  font-family: 'Open Sans', sans-serif;
+  font-family: var(--font-body);
 }
 
 .construction-icon {
@@ -70,7 +70,7 @@ defineProps<{
 
 .construction-panel h3 {
   margin: 0;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 800;
   color: #1e3a8a;

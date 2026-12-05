@@ -84,7 +84,7 @@ const { loading, submitting, discarding, discardConfirmOpen, parentRequirement, 
   padding: 20px 28px;
   background-color: #f8fafc;
   color: #0f172a;
-  font-family: 'Open Sans', var(--font-body);
+  font-family: var(--font-body);
   overflow: hidden;
 }
 .top-nav-bar {
@@ -154,7 +154,7 @@ const { loading, submitting, discarding, discardConfirmOpen, parentRequirement, 
   flex-shrink: 0;
 }
 .nav-requirement-title {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.15rem;
   font-weight: 700;
   color: #0f172a;

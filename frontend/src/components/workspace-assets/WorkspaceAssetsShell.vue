@@ -147,7 +147,6 @@ watch(
       </main>
     </div>
   </template><style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap');
 
 .workspace-assets {
   min-height: 100%;
@@ -161,7 +160,7 @@ watch(
     radial-gradient(circle at 10% 20%, #eff6ff 0%, transparent 45%),
     radial-gradient(circle at 90% 80%, #f0f9ff 0%, transparent 45%);
   color: #1e3a8a;
-  font-family: 'Open Sans', sans-serif;
+  font-family: var(--font-body);
   animation: fade-in 0.8s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -254,7 +253,7 @@ watch(
   display: block;
   font-size: 0.875rem;
   font-weight: 700;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   letter-spacing: -0.01em;
 }
 
@@ -324,7 +323,7 @@ watch(
 }
 
 .summary-value {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.75rem; /* Reduced from 2.25rem */
   font-weight: 800;
   background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
@@ -360,7 +359,7 @@ watch(
 }
 
 .container-head h3 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 800;
   margin: 0;
@@ -400,7 +399,7 @@ watch(
   font-size: 1.125rem;
   color: #0f172a;
   margin-bottom: 0.5rem;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-weight: 700;
 }
 
@@ -415,7 +414,7 @@ watch(
   margin-top: 1rem;
   font-size: 0.8125rem;
   color: #94a3b8;
-  font-family: 'Fira Code', monospace;
+  font-family: var(--font-mono);
   background: #f1f5f9;
   padding: 0.5rem 0.75rem;
   border-radius: 8px;

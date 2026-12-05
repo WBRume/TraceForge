@@ -154,7 +154,7 @@ async function submitSummary() {
 .panel-head h2 {
   margin: 5px 0 0;
   color: #1e3a8a;
-  font-family: 'Poppins', var(--font-heading);
+  font-family: var(--font-heading);
   font-size: 1.22rem;
   letter-spacing: 0;
 }

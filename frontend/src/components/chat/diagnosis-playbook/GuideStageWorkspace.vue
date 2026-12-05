@@ -371,7 +371,7 @@ h2 { margin:0; font-size:16px; font-weight:750; color:#0f172a; letter-spacing:-0
 .chain-index-box { width:20px; height:20px; border-radius:4px; background:#eff6ff; color:#2563eb; border:1px solid #dbeafe; font-size:11px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0 }
 .is-defect-node .chain-index-box { background:#f43f5e; color:#ffffff; border-color:#f43f5e }
 .chain-module-name { color:#0f172a; font-size:12.5px; font-weight:700 }
-.chain-path-pill { font-size:11px; font-family:ui-monospace, SFMono-Regular, monospace; color:#2563eb; background:#eff6ff; padding:2px 7px; border-radius:4px; border:1px solid #dbeafe; font-weight:600 }
+.chain-path-pill { font-size:11px; font-family:var(--font-mono); color:#2563eb; background:#eff6ff; padding:2px 7px; border-radius:4px; border:1px solid #dbeafe; font-weight:600 }
 .is-defect-node .chain-path-pill { color:#e11d48; background:#ffe4e6; border-color:#fecdd3 }
 .defect-badge { font-size:10px; font-weight:700; color:#e11d48; background:#ffe4e6; padding:1px 6px; border-radius:4px }
 .chain-desc { margin:6px 0 0; color:#475569; font-size:12px; line-height:1.55 }
@@ -453,7 +453,7 @@ h2 { margin:0; font-size:16px; font-weight:750; color:#0f172a; letter-spacing:-0
 }
 .evidence-ref-icon { color:#2563eb; flex-shrink:0 }
 .evidence-ref-code {
-  font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family:var(--font-mono);
   font-size:11.5px;
   font-weight:600;
   color:#2563eb;
@@ -473,14 +473,14 @@ h2 { margin:0; font-size:16px; font-weight:750; color:#0f172a; letter-spacing:-0
   margin:0;
   white-space:pre-wrap;
   overflow-wrap:anywhere;
-  font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family:var(--font-mono);
   font-size:11.5px;
   line-height:1.65;
   color:#334155;
 }
 
 /* 代码补丁 Diff 视窗 */
-.code-panel .dark-code-viewport { margin:0; background:#0f172a; color:#f8fafc; padding:14px 16px; overflow:auto; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size:12px; line-height:1.65; max-height:440px }
+.code-panel .dark-code-viewport { margin:0; background:#0f172a; color:#f8fafc; padding:14px 16px; overflow:auto; font-family:var(--font-mono); font-size:12px; line-height:1.65; max-height:440px }
 .diff-container { display:flex; flex-direction:column }
 .diff-row { display:flex; padding:2px 8px; border-radius:3px; margin-bottom:1px }
 .diff-prefix { width:16px; flex-shrink:0; font-weight:700; user-select:none }

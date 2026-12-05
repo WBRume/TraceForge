@@ -110,7 +110,7 @@ const formatDate = (value: string | null): string => (value ? value.slice(0, 10)
 }
 
 .mgmt-code-cell {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   color: #475569;
 }

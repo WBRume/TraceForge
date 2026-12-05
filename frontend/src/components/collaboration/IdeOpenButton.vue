@@ -86,7 +86,7 @@ button { font: inherit; cursor: pointer; }
 .open-file:hover, .choose-ide:hover, .choose-ide[aria-expanded=true] { background: #f1f5f9; }
 button:focus-visible, input:focus-visible { outline: 2px solid #0284c7; outline-offset: 1px; }
 button:disabled { opacity: .5; cursor: default; }
-.ide-mark { width: 20px; height: 20px; display: inline-grid; place-items: center; flex: none; font: 700 9px/1 system-ui; border-radius: 4px; letter-spacing: -.5px; }
+.ide-mark { width: 20px; height: 20px; display: inline-grid; place-items: center; flex: none; font: 700 9px/1 var(--font-body); border-radius: 4px; letter-spacing: -.5px; }
 .vscode { color: #0078b9; background: #e0f2fe; }
 .idea { color: #7e22ce; background: #f3e8ff; }
 .pycharm { color: #15803d; background: #dcfce7; }

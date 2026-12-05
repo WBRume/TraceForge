@@ -155,7 +155,7 @@ function createPreview() {
 }
 
 .step-copy h4 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.125rem;
   font-weight: 700;
   margin: 0 0 0.5rem;

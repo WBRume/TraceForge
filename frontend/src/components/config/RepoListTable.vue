@@ -88,7 +88,7 @@ const emit = defineEmits<{
 }
 
 .mgmt-repo-url {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   color: #64748b;
   max-width: 260px;

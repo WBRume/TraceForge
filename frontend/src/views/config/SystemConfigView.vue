@@ -617,7 +617,7 @@ onMounted(() => {
 }
 
 .setting-value.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
 }
 

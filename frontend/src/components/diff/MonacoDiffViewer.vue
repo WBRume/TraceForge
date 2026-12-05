@@ -72,7 +72,7 @@ const diffEditorOptions = computed<Monaco.editor.IDiffEditorConstructionOptions>
   scrollBeyondLastLine: false,
   wordWrap: props.wordWrap || 'off',
   fontSize: 13,
-  fontFamily: "'Consolas', 'Monaco', 'Courier New', monospace",
+  fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace",
   renderLineHighlight: 'none',
   renderOverviewRuler: false,
   overviewRulerBorder: false,

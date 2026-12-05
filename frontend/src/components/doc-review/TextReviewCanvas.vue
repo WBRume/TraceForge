@@ -214,7 +214,7 @@ function openMarker(event: MouseEvent) {
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-.plain-source { white-space: pre-wrap; tab-size: 4; font-family: ui-monospace, monospace; }
+.plain-source { white-space: pre-wrap; tab-size: 4; font-family: var(--font-mono); }
 .markdown-source :deep(h1), .markdown-source :deep(h2), .markdown-source :deep(h3) { font-weight: 650; }
 .markdown-source :deep(h1) { font-size: 1.85em; }
 .markdown-source :deep(h2) { font-size: 1.5em; }
@@ -229,7 +229,7 @@ function openMarker(event: MouseEvent) {
 .markdown-source :deep(blockquote) { border-inline-start: 3px solid #cbd5e1; padding-inline-start: 1em; }
 .markdown-source :deep(a) { color: #0369a1; text-decoration: underline; }
 .markdown-source :deep(td), .markdown-source :deep(th) { border: 1px solid #cbd5e1; padding: .3em .6em; }
-.markdown-source :deep(code) { font-family: ui-monospace, monospace; background: #edf2f7; }
+.markdown-source :deep(code) { font-family: var(--font-mono); background: #edf2f7; }
 .markdown-source :deep(pre) { background: #edf2f7; padding: .7em 1em; overflow: auto; white-space: pre; }
 .markdown-source :deep(img) { max-width: 100%; height: auto; }
 </style>

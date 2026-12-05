@@ -594,7 +594,7 @@ const loadDemoYaml = () => {
 
 .fact-pill {
   font-size: 0.75rem;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   color: #0369a1;
   background: #f0f9ff;
   border: 1px solid #bae6fd;
@@ -816,7 +816,7 @@ const loadDemoYaml = () => {
 }
 
 .code-font {
-  font-family: var(--font-mono, 'Fira Code', monospace);
+  font-family: var(--font-mono);
 }
 
 .advisory-box {

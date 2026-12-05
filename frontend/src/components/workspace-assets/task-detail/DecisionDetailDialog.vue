@@ -287,7 +287,7 @@ function hasRelatedLinks(d: Decision): boolean {
 }
 
 .source-value.mono {
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
   font-weight: 600;
 }
 
@@ -299,7 +299,7 @@ function hasRelatedLinks(d: Decision): boolean {
 
 .line-ref-tag {
   display: inline-block;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 600;
   padding: 0.125rem 0.5rem;

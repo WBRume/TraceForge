@@ -117,7 +117,7 @@ const getShortId = (rawId: string) => {
 
 .nav-header-row { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px }
 h3 { font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; margin:0 }
-.progress-pill { font-size:10px; font-weight:600; color:#64748b; background:#f1f5f9; padding:2px 7px; border-radius:10px; font-family:ui-monospace, SFMono-Regular, monospace }
+.progress-pill { font-size:10px; font-weight:600; color:#64748b; background:#f1f5f9; padding:2px 7px; border-radius:10px; font-family:var(--font-mono)}
 
 /* 阶段列表 (对齐图一) */
 .stages-flow { display:flex; flex-direction:column; gap:4px }
@@ -188,13 +188,13 @@ h3 { font-size:11px; color:#64748b; font-weight:700; text-transform:uppercase; l
 .hypo-card-inner { width:100%; display:flex; flex-direction:column; gap:4px }
 .hypo-top-row { width:100%; display:flex; justify-content:space-between; align-items:center; gap:8px }
 .hypo-title-part { display:flex; align-items:center; gap:6px; min-width:0; overflow:hidden }
-.hypo-id-tag { font-family:ui-monospace, SFMono-Regular, monospace; font-size:12px; font-weight:700; color:#1e293b; flex-shrink:0 }
+.hypo-id-tag { font-family:var(--font-mono); font-size:12px; font-weight:700; color:#1e293b; flex-shrink:0 }
 .hypo-main-title { font-size:12px; font-weight:600; color:#1e293b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .hypo-desc-text { font-size:11px; color:#64748b; line-height:1.45; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
 .raw-data-text { font-size:9px; color:#94a3b8; line-height:1; display:none }
 
 /* 状态徽章 (胶囊 Badge) */
-small { flex-shrink:0; font-size:10px; font-weight:600; padding:2px 7px; border-radius:4px; font-family:ui-monospace, SFMono-Regular, monospace; line-height:1.2; border:1px solid transparent }
+small { flex-shrink:0; font-size:10px; font-weight:600; padding:2px 7px; border-radius:4px; font-family:var(--font-mono); line-height:1.2; border:1px solid transparent }
 .PASS, .CONFIRMED, .APPROVED, .SUPPORTED { background:#ecfdf5; color:#047857; border-color:#a7f3d0 }
 .REFUTED, .EXCLUDED { background:#fef2f2; color:#b91c1c; border-color:#fecaca }
 .ACTIVE { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe }

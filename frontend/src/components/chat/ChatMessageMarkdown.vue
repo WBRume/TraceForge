@@ -141,7 +141,7 @@ function followFootnote(event: MouseEvent) {
 .message-markdown :deep(img) { max-width: 100%; height: auto; }
 
 .message-markdown :deep(:where(code, pre)) {
-  font-family: ui-monospace, Consolas, monospace;
+  font-family: var(--font-mono);
   border-radius: 6px;
 }
 

@@ -85,7 +85,7 @@ watch(() => props.repoPath, async repoPath => {
   border-radius: 0.5rem;
   background: #fff;
   color: #0f172a;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
 }
 

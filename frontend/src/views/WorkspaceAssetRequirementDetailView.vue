@@ -535,7 +535,6 @@ watch(() => provisioningStore.taskListRefreshToken, () => { void reloadDetail() 
 
 <style scoped src="../components/workspace-assets/asset-back-link.css"></style>
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap');
 
 .requirement-task-action { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:8px 0 20px; }
 .requirement-task-action h2 { font-size:1.1rem; margin:0; }
@@ -552,7 +551,7 @@ watch(() => provisioningStore.taskListRefreshToken, () => { void reloadDetail() 
     radial-gradient(circle at 0% 0%, #eff6ff 0%, transparent 40%),
     radial-gradient(circle at 100% 100%, #f0f9ff 0%, transparent 40%);
   color: #0f172a;
-  font-family: 'Open Sans', var(--font-body);
+  font-family: var(--font-body);
 }
 
 .detail-shell {

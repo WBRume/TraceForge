@@ -150,7 +150,7 @@ const applyBatch = () => {
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   font-size: 0.7rem;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   color: #0f172a;
   background: #ffffff;
   outline: none;

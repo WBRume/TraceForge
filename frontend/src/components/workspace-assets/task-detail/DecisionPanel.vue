@@ -149,7 +149,7 @@ function handleSizeChange(newSize: number) {
 .panel-head h2 {
   margin: 0;
   color: #0f172a;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.02em;

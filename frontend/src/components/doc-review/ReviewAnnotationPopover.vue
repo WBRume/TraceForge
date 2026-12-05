@@ -170,7 +170,7 @@ function quote(thread: AssetThread) {
   width: 1.4rem;
   height: 1.4rem;
   padding: 0;
-  font: 1.2rem/1 system-ui, sans-serif;
+  font: 1.2rem/1 var(--font-body);
   cursor: pointer;
 }
 .review-popover-close:hover { background: #f1f5f9; color: #334155; }

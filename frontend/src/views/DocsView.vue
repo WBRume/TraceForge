@@ -687,9 +687,9 @@ h4 { font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; color: #334155; }
 .mcp-card { background: #fff; border: 1px solid #e2e8f0; padding: 1.25rem; border-radius: 12px; }
 
 .code-block { background: #1e293b; border-radius: 8px; overflow: hidden; }
-.code-header { background: #334155; padding: 0.5rem 1rem; font-size: 0.75rem; color: #94a3b8; font-family: monospace; }
-.code-block pre { padding: 1rem; color: #e2e8f0; font-family: monospace; font-size: 0.875rem; }
+.code-header { background: #334155; padding: 0.5rem 1rem; font-size: 0.75rem; color: #94a3b8; font-family: var(--font-mono); }
+.code-block pre { padding: 1rem; color: #e2e8f0; font-family: var(--font-mono); font-size: 0.875rem; }
 
 hr { border: 0; border-top: 1px solid #f1f5f9; margin: 3rem 0; }
-code { background: #f1f5f9; padding: 0.2rem 0.4rem; border-radius: 4px; font-family: monospace; color: #db2777; }
+code { background: #f1f5f9; padding: 0.2rem 0.4rem; border-radius: 4px; font-family: var(--font-mono); color: #db2777; }
 </style>

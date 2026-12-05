@@ -108,7 +108,7 @@ const emit = defineEmits<{
 
 .stage-title {
   margin: 0;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: clamp(1.5rem, 2vw, 2.05rem);
   color: #1e3a8a;
 }
@@ -200,7 +200,7 @@ const emit = defineEmits<{
 }
 
 .summary-title {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.7rem;
   line-height: 1.15;
   color: #0f172a;

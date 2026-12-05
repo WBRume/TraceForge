@@ -68,7 +68,7 @@ const emit = defineEmits<{
 
 <style scoped>
 .mgmt-code-cell {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   color: #475569;
 }

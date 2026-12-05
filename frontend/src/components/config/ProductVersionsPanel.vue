@@ -1158,7 +1158,7 @@ watch(
 }
 
 .version-no {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 1rem;
   font-weight: 700;
   color: #1e3a8a;

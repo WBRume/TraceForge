@@ -29,22 +29,12 @@ export default defineConfig(({ mode }) => {
       },
     } : undefined,
     plugins: [
-      {
-        name: 'desktop-offline-fonts',
-        enforce: 'pre',
-        transform(source, id) {
-          if (!desktopMode || !/\.(vue|css)(?:\?|$)/.test(id)) return
-          // A failed remote @import makes WebView2 reject lazy route CSS entirely.
-          // Desktop development and builds use the existing system font fallbacks.
-          const transformed = source.replace(/@import\s+url\(["']https:\/\/fonts\.googleapis\.com\/[^"']+["']\);?/g, '')
-          return transformed === source ? undefined : transformed
-        },
-      },
       vue(),
     ],
     resolve: {
       alias: {
-        '@': fileURLToPath(new URL('./src', import.meta.url))
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+        '@harmonyos-sans': fileURLToPath(new URL('./node_modules/harmonyos-sans-sc-webfont-splitted/dist', import.meta.url)),
       }
     },
     server: {

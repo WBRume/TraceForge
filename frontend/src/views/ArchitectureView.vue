@@ -263,12 +263,11 @@ const router = useRouter()
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Poppins:wght@500;600;700&display=swap');
 
 .arch-container {
   min-height: 100vh;
   background: #f8fafc;
-  font-family: 'Outfit', sans-serif;
+  font-family: var(--font-heading);
   color: #0f172a;
   padding: 3rem 2rem 5rem;
   display: flex;
@@ -303,7 +302,7 @@ const router = useRouter()
 }
 
 .title {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 2.25rem;
   font-weight: 700;
   margin-bottom: 0.5rem;

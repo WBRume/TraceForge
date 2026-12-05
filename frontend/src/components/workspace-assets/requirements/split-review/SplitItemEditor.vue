@@ -174,7 +174,7 @@ function removeCriterion(item: EditableSplitItem, index: number) {
 }
 .active-title {
   margin: 0;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.25rem;
   font-weight: 700;
   color: #0f172a;

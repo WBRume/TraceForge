@@ -463,7 +463,7 @@
   color: #94a3b8;
 }
 .link-item-url {
-  font-family: 'Consolas', ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 0.74rem;
   color: #0369a1;
   background: #f8fbff;

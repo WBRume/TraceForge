@@ -655,7 +655,7 @@ function chainLabel(node: DiagnosisCallChainNode): string {
   border-radius: 6px;
   background: #eff6ff;
   color: #1d4ed8;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.6rem;
   font-weight: 800;
 }
@@ -698,7 +698,7 @@ function chainLabel(node: DiagnosisCallChainNode): string {
   border-radius: 6px;
   background: #f8fafc;
   color: #64748b;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.6rem;
   font-weight: 800;
   box-shadow: inset 0 0 0 1px #e2e8f0;
@@ -718,7 +718,7 @@ function chainLabel(node: DiagnosisCallChainNode): string {
   border-radius: 4px;
   background: #f1f5f9;
   color: #0f172a;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.88em;
   line-height: 1.45;
   white-space: nowrap;
@@ -835,7 +835,7 @@ function chainLabel(node: DiagnosisCallChainNode): string {
   border: 1px solid #1e293b;
   background: #0f172a;
   color: #e2e8f0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.55;
   overflow: auto;
@@ -873,7 +873,7 @@ function chainLabel(node: DiagnosisCallChainNode): string {
   border-bottom: 1px solid #1e293b;
   background: #111c33;
   color: #94a3b8;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.64rem;
 }
 

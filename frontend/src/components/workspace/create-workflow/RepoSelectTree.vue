@@ -420,7 +420,7 @@ const indentStyle = (depth: number) => ({
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 300px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 .wf-tree-repo-extra {

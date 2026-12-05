@@ -230,7 +230,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
 .branch-pill code {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: var(--font-mono, "JetBrains Mono", Menlo, monospace);
+  font-family: var(--font-mono);
   white-space: nowrap;
 }
 .version-state {
@@ -308,7 +308,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
   color: #0284c7;
 }
 .commit-token {
-  font-family: var(--font-mono, "JetBrains Mono", Menlo, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
   color: #334155;
@@ -357,7 +357,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono, "JetBrains Mono", Menlo, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.6;
   color: #334155;
@@ -439,7 +439,7 @@ watch(() => props.setup && allMapped.value && canPrepare.value && !c.value?.load
 .check-details dd {
   margin: 0;
   overflow-wrap: anywhere;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 .check-details pre {
   white-space: pre-wrap;

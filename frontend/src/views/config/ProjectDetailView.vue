@@ -218,7 +218,7 @@ const confirmRemoveRelease = async () => {
 }
 
 .mgmt-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   color: #64748b;
 }

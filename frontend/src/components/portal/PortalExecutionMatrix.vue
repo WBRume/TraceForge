@@ -62,7 +62,7 @@ const items = computed(() =>
 }
 
 .strip-value {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   font-weight: 600;
   color: #0f172a;

@@ -284,7 +284,7 @@ function close() {
 }
 
 .modal-header h2 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 700;
   margin: 0;

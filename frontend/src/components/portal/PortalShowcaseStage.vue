@@ -755,7 +755,7 @@ onBeforeUnmount(() => {
 .mini-dots i:nth-child(2) { background: #fcd34d; }
 .mini-dots i:nth-child(3) { background: #86efac; }
 
-.card-num { font-family: var(--font-mono, monospace); font-size: 0.62rem; font-weight: 700; color: #64748b; }
+.card-num { font-family: var(--font-mono); font-size: 0.62rem; font-weight: 700; color: #64748b; }
 .chrome-icon { color: #0284c7; }
 .card-title { font-size: 0.7rem; font-weight: 700; color: #0f172a; }
 .deck-card.is-back .card-title { color: #475569; }
@@ -900,7 +900,7 @@ onBeforeUnmount(() => {
 
 .preinput-timer {
   margin-left: auto;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.6rem;
   font-weight: 600;
   color: #64748b;
@@ -1002,7 +1002,7 @@ onBeforeUnmount(() => {
 .role-name.ai { color: #0284c7; }
 
 .diff-chip {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.54rem;
   color: #475569;
   display: inline-flex;
@@ -1053,7 +1053,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-ver {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.6rem;
   font-weight: 700;
   color: #64748b;
@@ -1291,7 +1291,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.26rem;
   padding: 0.26rem 0.55rem;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.59rem;
   font-weight: 600;
   color: #334155;
@@ -1304,7 +1304,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.58rem;
   line-height: 1.76;
   padding: 0.22rem 0;
@@ -1324,7 +1324,7 @@ onBeforeUnmount(() => {
 @keyframes diffAppear { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: translateX(0); } }
 
 .ipc-bridge { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.22rem; }
-.ipc-kicker { font-family: var(--font-mono, monospace); font-size: 0.56rem; font-weight: 700; color: #64748b; }
+.ipc-kicker { font-family: var(--font-mono); font-size: 0.56rem; font-weight: 700; color: #64748b; }
 .ipc-rail { position: relative; width: 100%; height: 24px; display: flex; align-items: center; justify-content: center; }
 .ipc-rail svg { width: 100%; height: 24px; }
 .ipc-line { stroke: #cbd5e1; stroke-width: 1.8; stroke-dasharray: 4 3; }
@@ -1386,7 +1386,7 @@ onBeforeUnmount(() => {
   gap: 0.08rem;
 }
 .wb-node.is-active { border-color: #cbd5e1; box-shadow: 0 10px 22px -6px rgba(15, 23, 42, 0.14); }
-.node-kicker { font-family: var(--font-mono, monospace); font-size: 0.6rem; font-weight: 700; color: #64748b; }
+.node-kicker { font-family: var(--font-mono); font-size: 0.6rem; font-weight: 700; color: #64748b; }
 .node-title { font-size: 0.74rem; font-weight: 700; color: #0f172a; white-space: nowrap; }
 .node-1 { left: 6%; top: 15%; }
 .node-2 { left: 55.5%; top: 13%; }

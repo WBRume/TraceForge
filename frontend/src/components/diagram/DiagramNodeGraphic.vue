@@ -57,10 +57,10 @@ const operations = computed(() => diagramLines(node.operations, node.width - 22,
         <path v-if="node.shape !== 'entity'" :d="`M 0 ${divider} H ${node.width}`" :stroke="node.stroke" fill="none" />
         <text v-if="node.shape === 'interface'" :x="node.width / 2" y="16" font-size="11" text-anchor="middle">«interface»</text>
         <text :x="node.width / 2" :y="titleHeight - 11" font-size="14" font-weight="700" text-anchor="middle">{{ node.label }}</text>
-        <text font-family="Consolas, 'Microsoft YaHei UI', monospace" font-size="12" xml:space="preserve">
+        <text font-family="'JetBrains Mono Variable', 'JetBrains Mono', Consolas, 'Microsoft YaHei UI', monospace" font-size="12" xml:space="preserve">
           <tspan v-for="(line, index) in details" :key="index" x="11" :y="titleHeight + 18 + index * 16">{{ line }}</tspan>
         </text>
-        <text v-if="node.shape !== 'entity'" font-family="Consolas, 'Microsoft YaHei UI', monospace" font-size="12">
+        <text v-if="node.shape !== 'entity'" font-family="'JetBrains Mono Variable', 'JetBrains Mono', Consolas, 'Microsoft YaHei UI', monospace" font-size="12">
           <tspan v-for="(line, index) in operations" :key="index" x="11" :y="divider + 18 + index * 16">{{ line }}</tspan>
         </text>
       </template>

@@ -263,7 +263,7 @@ onBeforeUnmount(() => {
   margin: 0;
   color: #9f1239;
   font-size: 0.8125rem;
-  font-family: 'Consolas', 'Courier New', monospace;
+  font-family: var(--font-mono);
   line-height: 1.5;
   word-break: break-all;
 }

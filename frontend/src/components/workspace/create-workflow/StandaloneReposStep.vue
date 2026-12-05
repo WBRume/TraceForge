@@ -212,7 +212,7 @@ const proxySelected = computed({
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   font-size: 0.78rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   color: #0f172a;
   background: #ffffff;
   outline: none;

@@ -220,7 +220,7 @@ watch(
 .repo-row-remote {
   font-size: 0.72rem;
   color: #94a3b8;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 .repo-row-state {

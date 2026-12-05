@@ -153,7 +153,7 @@ const emit = defineEmits<{
   align-items: center;
   justify-content: center;
   min-height: 2rem;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 0.72rem;
   font-weight: 700;
   color: #94a3b8;

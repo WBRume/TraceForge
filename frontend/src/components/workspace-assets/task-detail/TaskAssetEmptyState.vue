@@ -70,7 +70,7 @@ defineProps<{
 
 .empty-title {
   color: #1e293b;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.1rem;
   font-weight: 600;
 }

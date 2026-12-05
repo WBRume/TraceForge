@@ -465,7 +465,7 @@ function submitForm() {
 .text-fail { color: #ef4444; }
 
 h2 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.25rem;
   font-weight: 700;
   margin: 0;

@@ -491,7 +491,7 @@ const renderPreviewPage = (
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       background: #f8fafc;
       color: #0f172a;
       padding: 16px;
@@ -529,7 +529,7 @@ const renderPreviewPage = (
       border: 1px solid #e2e8f0;
       border-radius: 10px;
       padding: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
       font-size: 12px;
       line-height: 1.6;
       max-height: 55vh;
@@ -1243,7 +1243,7 @@ defineExpose({
   align-items: center;
   padding: 0.45rem 0.7rem;
   line-height: 1.25;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
   word-break: break-all;
 }
 

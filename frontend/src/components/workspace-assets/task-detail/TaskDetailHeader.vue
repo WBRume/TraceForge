@@ -183,13 +183,13 @@ const metaItems = computed(() => [
   color: #64748b;
   font-size: 0.65rem;
   font-weight: 600;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
 }
 
 .task-title {
   margin: 0;
   color: #0f172a;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.3;

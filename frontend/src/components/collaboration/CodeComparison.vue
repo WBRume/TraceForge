@@ -125,7 +125,7 @@ const pathParts = computed(() => {
   white-space: nowrap;
   min-width: 0;
   color: #64748b;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 .file-path {
   flex-shrink: 0;
@@ -133,7 +133,7 @@ const pathParts = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 12.5px;
   font-weight: 600;
   color: #0f172a;
@@ -228,7 +228,7 @@ const pathParts = computed(() => {
   opacity: 0.85;
 }
 .sha-pill {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 10.5px;
   color: #64748b;
   background: #ffffff;

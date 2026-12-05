@@ -91,7 +91,7 @@ const { t } = useI18n()
 }
 
 .repository-head h3 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.25rem;
   font-weight: 700;
   margin: 0;
@@ -177,7 +177,7 @@ const { t } = useI18n()
 .row-meta {
   color: #94a3b8;
   font-size: 0.75rem;
-  font-family: monospace;
+  font-family: var(--font-mono);
   align-self: flex-start;
   margin-top: 4px;
 }

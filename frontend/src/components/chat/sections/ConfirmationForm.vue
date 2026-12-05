@@ -328,7 +328,7 @@ const submit = () => {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--color-text-muted, #64748B);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   margin: 0;
   letter-spacing: -0.01em;
 }

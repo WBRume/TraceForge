@@ -990,7 +990,7 @@ defineExpose({
   width: 100%;
   border: none;
   padding: 0.5rem 0.75rem;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.85rem;
   color: #1e293b;
   outline: none;

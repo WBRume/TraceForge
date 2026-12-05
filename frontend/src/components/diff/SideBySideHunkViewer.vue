@@ -151,7 +151,7 @@ function onSideMouseUp(side: 'ai' | 'human', e: MouseEvent) {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   line-height: 1.5;
 }

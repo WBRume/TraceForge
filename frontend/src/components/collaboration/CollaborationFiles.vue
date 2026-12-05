@@ -128,7 +128,7 @@ const statusLabel = (file: FileItem) => {
   padding: 1px 6px;
   border-radius: 4px;
   border: 1px solid #cbd5e1;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

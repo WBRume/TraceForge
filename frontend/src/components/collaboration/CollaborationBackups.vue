@@ -89,7 +89,7 @@ async function exportFile(backup: CollaborationBackup) {
   margin-top: 6px;
 }
 .backup-meta { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.backup-meta strong { display: block; font-size: 12.5px; font-weight: 600; color: var(--color-text-title, #0f172a); font-family: var(--font-mono, monospace); }
+.backup-meta strong { display: block; font-size: 12.5px; font-weight: 600; color: var(--color-text-title, #0f172a); font-family: var(--font-mono); }
 .absent-pill { color: #dc2626; font-size: 11px; margin-top: 3px; }
 
 .backup-actions { display: flex; gap: 8px; flex-shrink: 0; }

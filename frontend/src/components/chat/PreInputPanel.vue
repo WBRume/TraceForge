@@ -510,7 +510,7 @@ const cancelCollect = () => {
 }
 
 .doc-textarea {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.78rem;
 }
 

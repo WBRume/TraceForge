@@ -1135,7 +1135,6 @@ const emitSelection = (event: MouseEvent, block: RenderBlock) => {
 </template>
 
 <style scoped>
-@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
 
 .doc-block[data-focus-block] { outline: 2px solid #80a6ed; outline-offset: 3px; }
 
@@ -1221,7 +1220,7 @@ const emitSelection = (event: MouseEvent, block: RenderBlock) => {
   line-height: 1.45;
   color: var(--color-text-title);
   white-space: pre-wrap;
-  font-family: "Plus Jakarta Sans", var(--font-heading), sans-serif;
+  font-family: var(--font-heading);
   letter-spacing: -0.02em;
 }
 
@@ -1252,7 +1251,7 @@ const emitSelection = (event: MouseEvent, block: RenderBlock) => {
   line-height: 1.85;
   color: var(--color-text-body);
   white-space: pre-wrap;
-  font-family: "Plus Jakarta Sans", var(--font-body), sans-serif;
+  font-family: var(--font-body);
 }
 
 .doc-toc-entry {
@@ -1263,7 +1262,7 @@ const emitSelection = (event: MouseEvent, block: RenderBlock) => {
   white-space: pre-wrap;
   border-left: 2px solid rgba(14, 165, 233, 0.3);
   padding-left: 10px;
-  font-family: "Plus Jakarta Sans", var(--font-body), sans-serif;
+  font-family: var(--font-body);
   transition: all 0.2s;
 }
 
@@ -1283,7 +1282,7 @@ const emitSelection = (event: MouseEvent, block: RenderBlock) => {
   font-size: 0.98rem;
   line-height: 1.8;
   color: var(--color-text-body);
-  font-family: "Plus Jakarta Sans", var(--font-body), sans-serif;
+  font-family: var(--font-body);
 }
 
 .list-marker {

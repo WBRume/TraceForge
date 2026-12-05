@@ -96,7 +96,7 @@ const proxySelected = computed({
   font-size: 0.76rem;
   font-weight: 700;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 .wf-ref-badge.branch {

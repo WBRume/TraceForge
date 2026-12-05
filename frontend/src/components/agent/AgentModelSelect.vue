@@ -310,7 +310,7 @@ const selectOption = (opt: ParsedModel) => {
   gap: 6px;
   min-width: 0;
   user-select: none;
-  font-family: var(--font-body, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-family: var(--font-body);
 }
 
 .agent-model-select.compact {
@@ -613,7 +613,7 @@ const selectOption = (opt: ParsedModel) => {
   align-items: center;
   justify-content: center;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-  font-family: var(--font-heading, sans-serif);
+  font-family: var(--font-heading);
 }
 
 .item-content {

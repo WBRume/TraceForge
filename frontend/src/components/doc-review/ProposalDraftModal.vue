@@ -827,7 +827,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .picker-block {
-  font-family: "Consolas", "Courier New", monospace;
+  font-family: var(--font-mono);
   color: #475569;
 }
 

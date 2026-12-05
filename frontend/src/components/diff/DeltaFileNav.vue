@@ -275,7 +275,7 @@ function groupByDir(files: HumanDeltaFileDiff[]): DirGroup[] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -297,7 +297,7 @@ function groupByDir(files: HumanDeltaFileDiff[]): DirGroup[] {
   display: flex;
   gap: 4px;
   font-size: 11px;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .stat-add {

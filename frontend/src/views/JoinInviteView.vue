@@ -179,7 +179,7 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  font-family: 'Plus Jakarta Sans', 'Microsoft YaHei', -apple-system, sans-serif;
+  font-family: var(--font-body);
 }
 
 .join-card {

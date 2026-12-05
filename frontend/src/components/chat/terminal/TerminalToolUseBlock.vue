@@ -162,7 +162,7 @@ const toolTone = computed<ToolTone>(() => {
 }
 
 .field-value.monospace {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
 }
 
 .field-value.multiline {
@@ -187,7 +187,7 @@ const toolTone = computed<ToolTone>(() => {
   word-break: break-word;
   font-size: 11px;
   color: #afc0d8;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
 }
 
 .tone-mcp {

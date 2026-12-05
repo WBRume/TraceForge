@@ -122,7 +122,7 @@ const rows = computed(() => props.record.rows.map((row, index) => ({
 .history-answer .question-number,
 .history-resolution.state-answered .question-number {
   flex: 0 0 auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 10.5px;
   color: #94a3b8;
   padding-top: 0;

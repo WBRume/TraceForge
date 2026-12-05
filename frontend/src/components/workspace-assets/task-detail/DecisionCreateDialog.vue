@@ -120,7 +120,7 @@ function lineRefSummary(ref: DeltaLineRef): string {
   display: inline-block;
   padding: 2px 8px;
   font-size: 0.75rem;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   color: #3b82f6;
   background: #eff6ff;
   border: 1px solid #bfdbfe;

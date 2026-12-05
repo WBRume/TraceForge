@@ -301,7 +301,7 @@ onBeforeUnmount(() => {
   background-color: #ffffff;
   display: flex;
   flex-direction: column;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-body);
   color: #0f172a;
   position: relative;
   overflow-x: hidden;
@@ -410,7 +410,7 @@ onBeforeUnmount(() => {
 }
 
 .logo-text {
-  font-family: 'Poppins', 'PingFang SC', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.2rem;
   font-weight: 700;
   letter-spacing: -0.4px;
@@ -618,7 +618,7 @@ onBeforeUnmount(() => {
 }
 
 .hero-title {
-  font-family: 'Poppins', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-heading);
   font-size: clamp(2.35rem, 3.6vw, 3.35rem);
   line-height: 1.18;
   font-weight: 800;
@@ -681,7 +681,7 @@ onBeforeUnmount(() => {
 }
 
 .metric-val {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.125rem;
   font-weight: 700;
   color: #0f172a;
@@ -705,7 +705,7 @@ onBeforeUnmount(() => {
 }
 
 .section-eyebrow {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -714,7 +714,7 @@ onBeforeUnmount(() => {
 }
 
 .section-title {
-  font-family: 'Poppins', 'PingFang SC', sans-serif;
+  font-family: var(--font-heading);
   font-size: 2.1rem;
   font-weight: 700;
   color: #0f172a;
@@ -829,7 +829,7 @@ onBeforeUnmount(() => {
 }
 
 .bento-title {
-  font-family: 'Poppins', 'PingFang SC', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.2rem;
   font-weight: 700;
   color: #0f172a;
@@ -896,7 +896,7 @@ onBeforeUnmount(() => {
 }
 
 .logo-text-small {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1rem;
   font-weight: 700;
   color: #1e3a8a;

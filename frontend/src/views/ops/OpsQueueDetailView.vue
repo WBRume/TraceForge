@@ -321,11 +321,10 @@ watch(
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap');
 
 .queue-detail-page {
   display: flex;
-  font-family: 'Open Sans', sans-serif;
+  font-family: var(--font-body);
   color: #1e3a8a;
 }
 
@@ -362,7 +361,7 @@ watch(
 .detail-header h1 {
   margin: 0;
   font-size: 1.5rem;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-weight: 700;
   color: #0f172a;
   letter-spacing: -0.5px;
@@ -480,7 +479,7 @@ watch(
   align-items: center;
   border-radius: 9999px;
   padding: 0.4rem 1rem;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-weight: 600;
   font-size: 1rem;
   letter-spacing: 0.02em;
@@ -492,7 +491,7 @@ watch(
 .status-failed { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
 
 .hero-stage {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-weight: 600;
   font-size: 1.25rem;
   color: #0f172a;
@@ -521,7 +520,7 @@ watch(
 }
 
 .progress-text {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-weight: 700;
   font-size: 2rem;
   background: linear-gradient(135deg, #0ea5e9 0%, #3b82f6 100%);
@@ -555,7 +554,7 @@ watch(
 }
 
 .context-header h2 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.25rem;
   font-weight: 600;
   color: #0f172a;
@@ -623,7 +622,7 @@ watch(
 }
 
 .trace-card h3 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.1rem;
   font-weight: 600;
   color: #e2e8f0;
@@ -634,7 +633,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.85rem;
 }
 

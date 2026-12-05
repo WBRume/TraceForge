@@ -566,7 +566,7 @@ async function confirmRestore() {
   font-size: 10px;
   font-weight: bold;
 }
-.mode-tag { font-family: var(--font-mono, monospace); font-size: 10.5px; }
+.mode-tag { font-family: var(--font-mono); font-size: 10.5px; }
 
 .single-file-actions {
   display: flex;
@@ -745,7 +745,7 @@ async function confirmRestore() {
   transform: none;
 }
 
-.restore-paths { font: 12px/1.8 var(--font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.restore-paths { font: 12px/1.8 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .back-button { align-self: flex-start; padding: 14px 20px; background: none; border: 0; font-size: 12px; font-weight: 500; color: #0284c7; cursor: pointer; }
 
 @media(max-width:720px) {

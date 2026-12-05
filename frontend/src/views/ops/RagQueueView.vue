@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
 }
 
 .empty-state h3 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   color: #0f172a;
   margin-bottom: 0.5rem;
 }

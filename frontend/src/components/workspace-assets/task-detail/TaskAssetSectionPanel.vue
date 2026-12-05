@@ -28,7 +28,7 @@ defineProps<{
 .panel-head h3 {
   margin: 0;
   color: #0f172a;
-  font-family: 'Poppins', var(--font-heading);
+  font-family: var(--font-heading);
   font-size: 0.98rem;
   letter-spacing: 0;
 }

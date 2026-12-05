@@ -672,7 +672,7 @@ watch(() => props.workspaceId, load, { immediate: true })
 }
 
 .path-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.875rem;
   font-weight: 500;
   color: #1e293b;
@@ -757,7 +757,7 @@ watch(() => props.workspaceId, load, { immediate: true })
   background-color: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 0.625rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8125rem;
   color: #1e293b;
   transition: all 0.2s ease;
@@ -818,7 +818,7 @@ watch(() => props.workspaceId, load, { immediate: true })
   border: 1px solid #e2e8f0;
   border-radius: 0.5rem;
   font-size: 0.75rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   color: #475569;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -860,7 +860,7 @@ watch(() => props.workspaceId, load, { immediate: true })
   color: #38bdf8;
   border: 1px solid #334155;
   border-radius: 0.75rem;
-  font: 0.875rem/1.7 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.875rem/1.7 var(--font-mono);
 }
 
 .raw-textarea:focus {

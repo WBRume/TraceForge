@@ -262,7 +262,7 @@ const shouldShowParentSpecification = computed(() => Boolean(activeRequirement.v
 }
 
 .card-header h3 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.2rem;
   font-weight: 600;
   color: #1e3a8a;

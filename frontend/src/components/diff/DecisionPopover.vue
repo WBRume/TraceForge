@@ -147,14 +147,14 @@ const fileBase = computed(() => props.filePath.split('/').pop() || props.filePat
 }
 
 .popover-file {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
   color: #7dd3fc;
 }
 
 .popover-lines {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: #94a3b8;
   margin-left: auto;
@@ -181,7 +181,7 @@ const fileBase = computed(() => props.filePath.split('/').pop() || props.filePat
 .popover-selected-text {
   margin: 0;
   padding: 6px 8px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: #94a3b8;
   background: rgba(255, 255, 255, 0.04);

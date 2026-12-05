@@ -180,7 +180,7 @@ onScopeDispose(() => {
 .titlebar-search { flex: none; display: flex; height: 29px; align-items: center; gap: 7px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 8px; font-size: 12px; color: #475569; background: #ffffff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03); transition: background-color 140ms, border-color 140ms, color 140ms; }
 .titlebar-search:hover { background: #ffffff; border-color: #bae6fd; color: #0f172a; }
 .titlebar-search svg { width: 15px; height: 15px; }
-.titlebar-search kbd { margin-left: 6px; padding: 2px 4px; border: 1px solid #e2e8f0; border-radius: 4px; background: #f8fafc; color: #64748b; font: 10px 'Segoe UI', sans-serif; }
+.titlebar-search kbd { margin-left: 6px; padding: 2px 4px; border: 1px solid #e2e8f0; border-radius: 4px; background: #f8fafc; color: #64748b; font: 10px var(--font-body); }
 @media (max-width: 850px) { .titlebar-search kbd { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   .titlebar-login,

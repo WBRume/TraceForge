@@ -50,7 +50,7 @@ const status = computed(() => hypothesisLabel(props.hypothesis))
 /* 证据引用蓝色文字样式：精细等宽蓝字+灵动微指示点，彻底告别生硬大矩形框 */
 .obs-code {
   font-size:11.5px;
-  font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family:var(--font-mono);
   color:#2563eb;
   font-weight:600;
   display:inline-flex;

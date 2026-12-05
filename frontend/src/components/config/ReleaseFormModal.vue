@@ -388,7 +388,7 @@ const handleCancel = () => {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.76rem;
   color: #64748b;
 }

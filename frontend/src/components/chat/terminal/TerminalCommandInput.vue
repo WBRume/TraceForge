@@ -83,7 +83,7 @@ defineExpose({
 
 .cli-prompt {
   color: #39d98a;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
 }
 
 .cli-input {
@@ -93,7 +93,7 @@ defineExpose({
   background: transparent;
   color: #d4deea;
   font-size: 13px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
 }
 
 .cli-input::placeholder {

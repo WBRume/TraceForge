@@ -564,7 +564,7 @@ const close = () => {
 
 /* link-item-url 同款 */
 .share-list-url {
-  font-family: 'Consolas', ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 0.74rem;
   color: #0369a1;
   background: #f8fbff;

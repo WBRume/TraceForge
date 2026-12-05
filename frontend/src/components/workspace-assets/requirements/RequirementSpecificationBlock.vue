@@ -131,7 +131,7 @@ const blocks = computed(() => {
   color: #0f172a;
   font-weight: 700;
   letter-spacing: -0.01em;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
 }
 
 h2.spec-heading {

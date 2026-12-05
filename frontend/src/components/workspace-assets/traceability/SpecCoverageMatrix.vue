@@ -169,7 +169,7 @@ function statusLabel(status: string) {
 
 .matrix-intro h4,
 .status-explainer h4 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.125rem;
   font-weight: 700;
   margin: 0;
@@ -250,7 +250,7 @@ function statusLabel(status: string) {
   margin-top: 0.25rem;
   color: #94a3b8;
   font-size: 0.75rem;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .muted-text {

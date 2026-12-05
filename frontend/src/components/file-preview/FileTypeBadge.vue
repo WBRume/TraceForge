@@ -11,7 +11,7 @@ const type = computed(() => fileType(props.path))
 </template>
 
 <style scoped>
-.type-badge { display: inline-grid; place-items: center; flex: none; min-width: 30px; padding: 2px 4px; border-radius: 4px; background: #e9eff5; color: #475569; font: 700 9px/1.4 var(--font-mono, monospace); }
+.type-badge { display: inline-grid; place-items: center; flex: none; min-width: 30px; padding: 2px 4px; border-radius: 4px; background: #e9eff5; color: #475569; font: 700 9px/1.4 var(--font-mono); }
 .red { background: #fee2e2; color: #b91c1c; }
 .blue { background: #dbeafe; color: #1d4ed8; }
 .green { background: #dcfce7; color: #166534; }

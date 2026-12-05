@@ -95,7 +95,7 @@ function setContext(id: string, panel: InstanceType<typeof SessionContextPanel> 
 .pill-type-dot { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #e0f2fe; color: #0284c7; font-size: 10px; font-weight: 700; flex-shrink: 0; }
 .pill-avatar { width: 22px; height: 22px; flex-shrink: 0; }
 .pill-info { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
-.pill-ws-name { font: 600 9.5px monospace; color: #64748b; }
+.pill-ws-name { font: 600 9.5px var(--font-mono); color: #64748b; }
 .pill-task-title { font-size: 11px; font-weight: 600; color: #0f172a; }
 .pill-ws-name, .pill-task-title { max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-waiting { color: #b45309; background: #fffbeb; }

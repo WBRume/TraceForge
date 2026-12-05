@@ -65,7 +65,7 @@ const { t } = useI18n()
 
 .section-head h4 {
   margin: 0 0 4px;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.1rem;
   color: #1e3a8a;
 }

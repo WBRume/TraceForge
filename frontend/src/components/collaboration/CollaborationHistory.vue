@@ -93,9 +93,9 @@ button:disabled { cursor: default; opacity: .45; }
 nav { width: 250px; flex-shrink: 0; overflow-y: auto; border-right: 1px solid #e2e8f0; background: var(--color-bg-base, #f8fafc); padding: 8px; }
 nav section { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
 nav h3 { padding: 8px 10px; margin: 0; font-size: 11.5px; font-weight: 600; background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
-nav h3 small { font-weight: 400; color: var(--color-text-muted, #64748b); margin-left: 6px; font-family: var(--font-mono, monospace); font-size: 10px; }
+nav h3 small { font-weight: 400; color: var(--color-text-muted, #64748b); margin-left: 6px; font-family: var(--font-mono); font-size: 10px; }
 nav button { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; color: var(--color-text-body, #334155); font-size: 12px; cursor: pointer; transition: background 0.12s; }
-nav button span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono, monospace); font-size: 11.5px; }
+nav button span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 11.5px; }
 nav button small { color: var(--color-text-muted, #64748b); font-weight: 600; }
 nav button:hover { background: #f8fafc; }
 nav button.selected { background: var(--color-primary-50, #f0f9ff); color: var(--color-primary-600, #0284c7); font-weight: 500; }

@@ -1,0 +1,6 @@
+/* Local self-hosted fonts for Electron, Tauri, and Web builds. */
+@import '@harmonyos-sans/Regular.css';
+@import '@harmonyos-sans/Medium.css';
+@import '@harmonyos-sans/Semibold.css';
+@import '@harmonyos-sans/Bold.css';
+@import '@fontsource-variable/jetbrains-mono';

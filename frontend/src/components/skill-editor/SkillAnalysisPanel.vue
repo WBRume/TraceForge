@@ -237,7 +237,7 @@ const openRisk = async (riskKey: string) => {
 
 .hero-title {
   margin: 0;
-  font-family: 'Poppins', 'Outfit', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 800;
   color: #0f172a;

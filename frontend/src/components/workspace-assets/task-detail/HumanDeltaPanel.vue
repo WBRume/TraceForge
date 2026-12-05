@@ -238,7 +238,7 @@ onMounted(loadSuggestions)
 .panel-head h2 {
   margin: 0;
   color: #0f172a;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -250,7 +250,7 @@ onMounted(loadSuggestions)
 
 .section-title {
   margin: 0 0 8px;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 0.875rem;
   font-weight: 600;
   color: #334155;
@@ -337,7 +337,7 @@ onMounted(loadSuggestions)
 .delta-stats {
   font-size: 0.75rem;
   color: #64748b;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 
 .delta-decisions {

@@ -302,12 +302,11 @@ const confirmDeleteWorkspace = async () => {
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap');
 
 .ws-container {
   min-height: var(--app-viewport-height, 100vh);
   background-color: var(--color-bg-base);
-  font-family: 'Open Sans', sans-serif;
+  font-family: var(--font-body);
 }
 
 .navbar {
@@ -337,7 +336,7 @@ const confirmDeleteWorkspace = async () => {
 }
 
 .logo-text {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.5px;
@@ -592,7 +591,7 @@ const confirmDeleteWorkspace = async () => {
 }
 
 .font-mono-chip {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
   background: #ffffff;
   color: #475569;

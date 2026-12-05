@@ -41,7 +41,7 @@ function actionLabel(log: RequirementAuditLog) {
 
 .section-head h4 {
   margin: 0 0 4px;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 0.95rem;
   font-weight: 700;
   color: #1e3a8a;

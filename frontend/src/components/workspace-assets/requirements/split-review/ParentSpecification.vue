@@ -79,7 +79,7 @@ const { t } = useI18n()
 }
 .column-title {
   margin: 0;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.05rem;
   font-weight: 700;
   color: #0f172a;
@@ -103,7 +103,7 @@ const { t } = useI18n()
 }
 .parent-title {
   margin: 0 0 10px;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.25rem;
   font-weight: 700;
   color: #0f172a;
@@ -130,7 +130,7 @@ const { t } = useI18n()
 .priority-tag.priority-low { background: #e0f2fe; color: #0369a1; }
 .spec-section-title {
   margin: 0 0 10px;
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 0.95rem;
   font-weight: 700;
   color: #1e3a8a;

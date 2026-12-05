@@ -171,7 +171,7 @@ const handleItemClick = (item: SidebarItem) => {
   transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: visible;
   flex-shrink: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   box-sizing: border-box;

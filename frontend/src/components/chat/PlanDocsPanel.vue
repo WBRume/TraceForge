@@ -583,7 +583,6 @@ watch(
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700&design=swap');
 
 .config-hint { margin: 20px; color: var(--text-secondary, #64748b); font-size: 13px; line-height: 1.7; display: flex; flex-wrap: wrap; gap: 8px; }
 .config-hint a { color: var(--color-primary, #2563eb); }

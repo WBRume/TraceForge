@@ -170,7 +170,7 @@ onBeforeUnmount(() => window.removeEventListener('blur', cancelAuthModalOverlayC
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  font-family: 'Open Sans', sans-serif;
+  font-family: var(--font-body);
   color: #1e3a8a;
 }
 
@@ -192,7 +192,7 @@ onBeforeUnmount(() => window.removeEventListener('blur', cancelAuthModalOverlayC
 }
 
 .auth-modal-header h2 {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.5rem;
   font-weight: 700;
   margin-bottom: 0.5rem;

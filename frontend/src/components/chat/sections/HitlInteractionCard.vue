@@ -171,7 +171,7 @@ const submit = (value: string) => {
   margin: 0;
   font-size: 11.5px;
   color: var(--color-text-muted, #64748B);
-  font-family: var(--font-body, sans-serif);
+  font-family: var(--font-body);
   line-height: 1.4;
 }
 
@@ -263,7 +263,7 @@ const submit = (value: string) => {
   padding: 8px 12px;
   border-radius: var(--radius-md, 8px);
   font-size: 11.5px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   color: #334155;
   line-height: 1.5;
   overflow-x: auto;
@@ -326,7 +326,7 @@ const submit = (value: string) => {
   background: #E0F2FE;
   color: #0369A1;
   font-weight: 600;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 
 /* 1C - Form 场景：结构化问卷抽屉 */

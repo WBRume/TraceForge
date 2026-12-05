@@ -210,13 +210,13 @@ const isHighlightedLog = (entry: TerminalTimelineEntry): boolean => (
   white-space: pre-wrap;
   word-break: break-word;
   color: #d4deea;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
 .line-inline {
   font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
   display: flex;
   gap: 8px;
   color: #c3cedd;

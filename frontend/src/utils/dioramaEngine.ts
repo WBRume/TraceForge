@@ -875,7 +875,7 @@ export class ArchitecturalDioramaEngine {
       if (!p.repo.available || !p.repo.modules.length) {
         const c = this.project(p.cx, p.cy, p.slabH + 2)
         ctx.save()
-        ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
+        ctx.font = '500 11px "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
         ctx.fillStyle = '#94a3b8'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
@@ -979,7 +979,7 @@ export class ArchitecturalDioramaEngine {
     ctx.save()
     const locTag = plinth.repo.loc >= 1000 ? `${(plinth.repo.loc / 1000).toFixed(1)}k` : String(plinth.repo.loc)
     const label = `${plinth.repo.name}  ·  ${locTag}`
-    ctx.font = '600 10.5px "JetBrains Mono", Consolas, monospace'
+    ctx.font = '600 10.5px "JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace'
     const tw = ctx.measureText(label).width + 20
     const th = 21
 
@@ -1157,7 +1157,7 @@ export class ArchitecturalDioramaEngine {
         ctx.stroke()
 
         const initial = (entry.member.display_name || '?').trim().slice(0, 1).toLocaleUpperCase()
-        ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
+        ctx.font = '700 9.5px "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
         ctx.fillStyle = entry.member.color
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
@@ -1213,7 +1213,7 @@ export class ArchitecturalDioramaEngine {
 
     const placed: RectBox[] = this.plaqueBoxes.slice()
     ctx.save()
-    ctx.font = '600 11px "JetBrains Mono", Consolas, monospace'
+    ctx.font = '600 11px "JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace'
 
     for (const c of candidates) {
       if (placed.length - this.plaqueBoxes.length >= maxLabels && !c.isSel && !c.isHov && !c.isSearch) break

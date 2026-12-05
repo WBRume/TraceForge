@@ -26,7 +26,7 @@ const examples = computed(() => templateNames.map(name => {
     <div class="template-grid">
       <button v-for="example in examples" :key="example.name" type="button" class="template-button"
         :data-diagram-template="example.name" @click="emit('select', example.name)">
-        <svg :viewBox="example.viewBox" aria-hidden="true" font-family="Inter, 'Segoe UI', 'Microsoft YaHei UI', sans-serif">
+        <svg :viewBox="example.viewBox" aria-hidden="true" font-family="'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', sans-serif">
           <DiagramNodeGraphic v-for="node in example.frames" :key="node.id" :node="node" />
           <DiagramEdgeGraphic v-for="item in example.drawings" :key="item.edge.id" :edge="item.edge" :geometry="item.geometry" />
           <DiagramNodeGraphic v-for="node in example.nodes" :key="node.id" :node="node" />

@@ -221,7 +221,7 @@ function fileName(path: string): string {
 }
 
 .file-path {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--color-text-primary, #374151);
   word-break: break-all;
@@ -288,7 +288,7 @@ function fileName(path: string): string {
 }
 
 .line-value {
-  font-family: monospace;
+  font-family: var(--font-mono);
   color: var(--color-text-primary, #374151);
 }
 
@@ -399,7 +399,7 @@ function fileName(path: string): string {
 }
 
 .evidence-mono {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 

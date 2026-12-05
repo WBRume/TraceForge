@@ -1,12 +1,11 @@
 /* Shared styles for management domain pages and components. */
-@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap');
 
 .mgmt-container {
   display: flex;
   height: var(--app-viewport-height, 100vh);
   overflow: hidden;
   background-color: var(--color-bg-base);
-  font-family: 'Open Sans', sans-serif;
+  font-family: var(--font-body);
 }
 
 .mgmt-navbar {
@@ -37,7 +36,7 @@
 }
 
 .mgmt-logo-text {
-  font-family: 'Poppins', sans-serif;
+  font-family: var(--font-heading);
   font-size: 1.15rem;
   font-weight: 700;
   letter-spacing: -0.5px;
@@ -374,7 +373,7 @@
   border-radius: 6px;
   font-size: 0.72rem;
   font-weight: 700;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 .mgmt-tag.ootb { color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; }

@@ -929,7 +929,7 @@ const resetCloseHintPending = () => {
 .block-anchor {
   font-size: 11px;
   color: #64748b;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   background: rgba(14, 165, 233, 0.06);
   border: 1px solid rgba(14, 165, 233, 0.15);
   padding: 2px 8px;

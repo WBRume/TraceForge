@@ -749,7 +749,7 @@ const copyId = () => {
 .step-id {
   font-size: 0.75rem;
   color: #64748b;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .btn-icon-danger {
@@ -796,7 +796,7 @@ const copyId = () => {
   border-radius: 8px;
   font-size: 0.75rem;
   overflow-x: auto;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 /* 来源案例列表 */

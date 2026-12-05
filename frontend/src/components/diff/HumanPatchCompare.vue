@@ -203,7 +203,7 @@ watch(() => props.selectedFilePath, (path) => {
   flex-direction: column;
   background: #0f172a;
   border-radius: 8px;
-  font-family: var(--font-mono, 'Consolas', 'Monaco', monospace);
+  font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.5;
   overflow: hidden;

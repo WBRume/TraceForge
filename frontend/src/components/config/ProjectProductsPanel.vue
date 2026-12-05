@@ -400,7 +400,7 @@ const confirmRemove = async () => {
 }
 
 .mgmt-code-cell {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   color: #475569;
 }
@@ -480,7 +480,7 @@ const confirmRemove = async () => {
 }
 
 .product-pick-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.76rem;
   color: #94a3b8;
   flex-shrink: 0;

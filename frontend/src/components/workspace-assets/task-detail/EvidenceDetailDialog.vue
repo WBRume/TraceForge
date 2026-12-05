@@ -421,7 +421,7 @@ const showSourceInfo = computed(() => {
 }
 
 .source-value.mono {
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
   font-weight: 600;
 }
 

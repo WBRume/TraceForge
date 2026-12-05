@@ -52,7 +52,7 @@ const { t } = useI18n()
 .repository-fields { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 10px 16px; font-size: 13px; line-height: 1.6; margin: 0; }
 .repository-fields dt { color: var(--color-text-muted, #64748b); }
 .repository-fields dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
-.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.mono { font-family: var(--font-mono); font-size: 12px; }
 .commit-message { white-space: pre-wrap; }
 .error-message { color: #b91c1c; font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 560px) {

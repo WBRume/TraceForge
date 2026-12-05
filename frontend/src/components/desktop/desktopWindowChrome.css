@@ -9,7 +9,7 @@
   gap: 6px;
   background: var(--color-bg-base, #f8fafc);
   color: var(--color-text-body, #334155);
-  font: 12px 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  font: 12px var(--font-body);
   user-select: none;
 }
 .desktop-titlebar::after {

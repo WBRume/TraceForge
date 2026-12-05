@@ -228,7 +228,7 @@ async function copyText(text: string) {
 .key-info-text {
   font-size: 0.8125rem;
   font-weight: 600;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
   color: #0f172a;
   overflow: hidden;
   text-overflow: ellipsis;

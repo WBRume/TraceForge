@@ -316,7 +316,7 @@ defineExpose({ fit, exportSvg, focus, cancel, zoom })
       @keyup.space.prevent="space = false" @blur="space = false">
       <g :transform="transform">
         <path v-if="activeLine" :d="activeLine.geometry.path" fill="none" stroke="var(--color-primary-100)" stroke-width="8" pointer-events="none" />
-        <g ref="art" font-family="Inter, 'Segoe UI', 'Microsoft YaHei UI', sans-serif">
+        <g ref="art" font-family="'HarmonyOS Sans SC', 'Segoe UI', 'Microsoft YaHei UI', sans-serif">
           <DiagramNodeGraphic v-for="node in frames" :key="node.id" :node="node" />
           <DiagramEdgeGraphic v-for="item in drawings" :key="item.edge.id" :edge="item.edge" :geometry="item.geometry" />
           <template v-for="node in items" :key="node.id">
