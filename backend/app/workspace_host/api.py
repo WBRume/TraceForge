@@ -20,7 +20,7 @@ from app.core.git_failures import redact, storage_failure_code
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration.content import HASH, MAX_OBJECT_BYTES
 
-from . import asset_files, binary, collaboration, preview, provision, repo_gc
+from . import asset_files, binary, collaboration, provision, repo_gc, tool_relay
 from .client import local_host
 from .layout import read_json, write_json
 from .operations import dispatch
@@ -50,7 +50,7 @@ async def lifespan(app: FastAPI):
         raise ValueError("WORKSPACE_AGENT_TOKEN is required by workspace-agent")
     app.state.host = await run_in_threadpool(local_host)
     app.state.provision = provision.ProvisionOperations(app.state.host, _execute)
-    preview.tool_api.state.host = app.state.host
+    app.state.domain_tool_relays = tool_relay.tool_api.state.domain_tool_relays = {}
     worker = (
         asyncio.create_task(repo_gc.run_worker(app.state.host), name="workspace_repo_maintenance")
         if app.state.host.pool
@@ -73,7 +73,8 @@ app = FastAPI(
     openapi_url=None,
     dependencies=[Depends(authorize)],
 )
-app.mount("/preview-tools", preview.tool_api)
+app.include_router(tool_relay.router)
+app.mount("/domain-tools", tool_relay.tool_api)
 
 
 @app.get("/v1/health")

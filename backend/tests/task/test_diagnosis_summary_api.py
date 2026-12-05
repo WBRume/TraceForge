@@ -12,7 +12,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.config import settings
 from app.domains.ai.models.ai_job import AiJobChannel, AiJobStatus, SddAiJob
 from app.domains.ai.services.jobs import (
     provider_turn as ai_provider_turn,
@@ -230,11 +229,9 @@ def test_diagnosis_summary_queue_reclaims_only_released_attempts(monkeypatch, su
         engine.dispose()
 
 
-@pytest.mark.parametrize("managed", [False, True])
-def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path, managed):
+def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path):
     engine, SessionLocal = _build_db()
     captured = {}
-    operations = []
     submission = {"summary": "summary", "root_cause": "cause", "evidence": ["log"], "fix_steps": ["fix"]}
     try:
         with _session(SessionLocal) as db:
@@ -245,9 +242,6 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path,
             )
             task.session_id = "source-session"
             task.project_path = str(tmp_path)
-            if managed:
-                workspace.project_path = "/node/workspaces/example"
-                task.task_meta_json = {**task.task_meta_json, "workspace_host": {"node_id": "test-node"}}
             db.commit()
             summary = ai_store.create_diagnosis_summary_job(
                 db,
@@ -263,27 +257,8 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path,
             from app.agents.domain_tools.invocation import active_domain_run
 
             run = active_domain_run.get()
-            if managed:
-                assert run.managed_tools["directory"] == "/node/preview"
-            else:
-                await run.invoke(run.tool.name, submission, "one")
+            await run.invoke(run.tool.name, submission, "one")
             return {"text": "Submitted", "session_id": "forked-session"}
-
-        async def _fake_fork(*_args, **_kwargs):
-            assert not managed, "The managed binder owns the fork"
-            return "forked-session"
-
-        def _call_node(operation, **payload):
-            operations.append((operation, payload["preview_id"]))
-            if operation == "workspace.preview_prepare":
-                assert payload["tool_kind"] == "diagnosis"
-                assert payload["workspace_path"] == "/node/workspaces/example"
-                assert payload["repositories"] == []
-                return {"path": "/node/preview", "binding": {}}
-            if operation == "workspace.preview_result":
-                return submission
-            assert operation == "workspace.preview_release"
-            return None
 
         async def _ignore_broadcast(*_args, **_kwargs):
             return None
@@ -292,24 +267,13 @@ def test_diagnosis_summary_forks_source_session_read_only(monkeypatch, tmp_path,
         monkeypatch.setattr(diagnosis_result_service, "SessionLocal", SessionLocal)
         monkeypatch.setattr(ai_diagnosis_summary, "resolve_task_backend", lambda *_args: "opencode")
         monkeypatch.setattr(ai_diagnosis_summary, "backend_supports_fork", lambda *_args: True)
-        monkeypatch.setattr(ai_diagnosis_summary, "fork_session_for_backend", _fake_fork)
-        if managed:
-            monkeypatch.setattr(settings, "WORKSPACE_HOST_MODE", "remote")
-            monkeypatch.setattr(ai_diagnosis_summary.workspace_host, "call", _call_node)
         monkeypatch.setattr(ai_provider_turn, "run_cli_single_turn", _fake_run)
         monkeypatch.setattr(ai_publishing, "broadcast_job_payload", _ignore_broadcast)
         asyncio.run(ai_diagnosis_summary.execute_diagnosis_summary_job(summary_id))
 
-        assert captured["session_id"] == ("source-session" if managed else "forked-session")
-        assert captured["fork_session"] is False
+        assert captured["session_id"] == "source-session"
+        assert captured["fork_session"] is True
         assert captured["permission_mode"] == "read-only"
-        if managed:
-            assert [name for name, _ in operations] == [
-                "workspace.preview_prepare",
-                "workspace.preview_result",
-                "workspace.preview_release",
-            ]
-            assert len({preview_id for _, preview_id in operations}) == 1
     finally:
         engine.dispose()
 

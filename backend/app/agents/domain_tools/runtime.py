@@ -94,7 +94,9 @@ class DomainToolRun(Generic[T]):
         self._lock = asyncio.Lock()
         self._closed = False
         self.project_path: str = ""
-        self.managed_tools: dict | None = None
+        self.repository_view: dict | None = None
+        self.keep_session = False
+        self.workspace_reader: Callable[[dict], Awaitable[dict]] | None = None
         self._calls: dict[str, tuple[str, AgentToolResult]] = {}
 
     def failure_reply(self, code, category, action, call_id, *, issues=None, message=None):
@@ -156,7 +158,11 @@ class DomainToolRun(Generic[T]):
                 if name == "read_workspace":
                     from .workspace import read_workspace
 
-                    output = await asyncio.to_thread(read_workspace, self.project_path, arguments)
+                    output = (
+                        await self.workspace_reader(arguments)
+                        if self.workspace_reader
+                        else await asyncio.to_thread(read_workspace, self.project_path, arguments)
+                    )
                     self.ensure_active()
                     reply = self.workspace_reply(output)
                     self._calls[call_id] = digest, reply

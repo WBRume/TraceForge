@@ -533,19 +533,18 @@ async def _run_preview_turn(prepared: dict, job_id: str, run_token: str | None, 
         if len(value.items) < 2:
             raise DomainToolError("需求拆分至少需要两个独立条目")
 
-    async with hosted.checkout(prepared, job_id, run_token, split=split) as (directory, tools):
-        return await run_domain_turn(
-            prepared["prompt"],
-            directory,
-            tool=DomainTool(
-                "submit_requirements", "正在生成需求草案", RequirementSubmission, validate_split if split else None
-            ),
-            permission_mode="read-only",
-            should_cancel=lambda: ai_job_runtime.is_cancel_requested(job_id),
-            backend_name=prepared["backend_name"],
-            **({"run_token": run_token} if run_token else {}),
-            **({"managed_tools": tools} if tools else {}),
-        )
+    return await run_domain_turn(
+        prepared["prompt"],
+        prepared["project_path"],
+        tool=DomainTool(
+            "submit_requirements", "正在生成需求草案", RequirementSubmission, validate_split if split else None
+        ),
+        repository_view=prepared.get("workspace_preview"),
+        permission_mode="read-only",
+        should_cancel=lambda: ai_job_runtime.is_cancel_requested(job_id),
+        backend_name=prepared["backend_name"],
+        run_token=run_token,
+    )
 
 
 async def run_requirement_import_preview_job(job_id: str, run_token: str | None = None) -> bool:

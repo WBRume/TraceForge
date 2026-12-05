@@ -97,15 +97,15 @@ class ClaudeCodeAdapter(AgentBackend):
 
     @asynccontextmanager
     async def bind_tools(self, request: AgentRunRequest, tools: AgentToolContext):
-        from app.agents.tool_transports.mcp import serve_tools
+        from app.agents.domain_tools.binding import local_tools
 
         from .tool_binding import provider_environment
 
-        async with serve_tools(tools) as binding:
+        async with local_tools(tools) as endpoint:
             yield replace(
                 request,
                 env={**provider_environment(), **request.env},
-                provider_options={**request.provider_options, "domain_mcp": binding},
+                provider_options={**request.provider_options, "domain_mcp": endpoint.binding},
             )
 
     async def _handle_raw_event(self, event: dict[str, Any], on_event: AgentEventSink) -> None:

@@ -532,7 +532,6 @@ HOST_OPERATIONS = {
     "workspace.rollback_creation": "rollback_workspace_creation",
     "workspace.archive": "archive_workspace",
     "workspace.preview_prepare": "prepare_preview",
-    "workspace.preview_result": "preview_result",
     "workspace.preview_release": "release_preview",
     "workspace.scan_repository": "scan_repository",
     "task.register": "register",

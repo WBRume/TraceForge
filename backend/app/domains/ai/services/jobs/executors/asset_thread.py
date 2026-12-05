@@ -714,6 +714,7 @@ async def _execute_rewrite_turn(job_id, base, run_state, run_token):
         prompt,
         thread_cwd,
         tool=tool,
+        keep_session=True,
         session_id=resume_session_id,
         should_cancel=lambda: runtime.is_cancel_requested(job_id),
         backend_name=thread_backend,

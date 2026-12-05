@@ -755,6 +755,7 @@ class AgentCapabilities:
     supports_streaming_text: bool = False
     supports_tool_events: bool = True
     supports_tool_binding: bool = True
+    forks_tool_sessions: bool = False
     # 是否支持把既有会话 fork 成独立新会话（baseline 复制上下文给评审线程）
     supports_fork: bool = False
     supports_steering: bool = False

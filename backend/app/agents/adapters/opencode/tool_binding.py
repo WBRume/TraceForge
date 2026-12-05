@@ -15,7 +15,7 @@ from app.agents.tool_transports.protocol import MCP_VERSION
 
 
 @asynccontextmanager
-async def scoped_request(backend, request, binding, *, tool_names, scoped_directory=None):
+async def scoped_request(backend, request, binding, *, tool_names, scoped_directory=None, keep_session=False):
     # The MCP listener and the workspace reader run on this application host.
     # A remote host cannot reach our loopback endpoint; do not leak credentials
     # or silently configure an unusable tool in a shared remote environment.
@@ -67,7 +67,7 @@ async def scoped_request(backend, request, binding, *, tool_names, scoped_direct
             # Restore its directory and original permissions before exposing
             # it to ordinary follow-up chat; never retain a deleted temp cwd.
             completed_session = getattr(backend, "_session_id", None) or session_id
-            if completed_session and not scoped_directory:
+            if completed_session and (keep_session or not scoped_directory):
                 await restore_session(backend, client, completed_session, request.project_path, permissions)
         finally:
             if configured:

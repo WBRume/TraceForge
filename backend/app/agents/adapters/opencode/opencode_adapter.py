@@ -50,23 +50,18 @@ from app.agents.tools import AgentToolContext
 class OpenCodeAdapter(AgentBackend):
     @asynccontextmanager
     async def bind_tools(self, request: AgentRunRequest, tools: AgentToolContext):
-        from app.agents.tool_transports.mcp import serve_tools
+        from app.agents.domain_tools.binding import opencode_tools
 
         from .tool_binding import scoped_request
 
-        if managed := getattr(tools, "managed_tools", None):
+        async with opencode_tools(self.server_url, tools) as endpoint:
             async with scoped_request(
                 self,
                 request,
-                managed["binding"],
+                endpoint.binding,
                 tool_names=[tool.name for tool in tools.definitions],
-                scoped_directory=managed["directory"],
-            ) as scoped:
-                yield scoped
-            return
-        async with serve_tools(tools) as binding:
-            async with scoped_request(
-                self, request, binding, tool_names=[tool.name for tool in tools.definitions]
+                scoped_directory=endpoint.directory,
+                keep_session=getattr(tools, "keep_session", False),
             ) as scoped:
                 yield scoped
 
@@ -75,6 +70,7 @@ class OpenCodeAdapter(AgentBackend):
         supports_resume=True,
         supports_streaming_text=True,
         supports_tool_events=True,
+        forks_tool_sessions=True,
         supports_fork=True,
         supports_steering=True,
         supports_image_input=True,

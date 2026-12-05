@@ -652,27 +652,10 @@ class WorkspaceHost:
         preview_id: str,
         repositories: list[RepositorySpec],
         pins: dict[str, str],
-        remote_tools: bool = False,
-        split: bool = False,
-        tool_kind: Literal["requirements", "diagnosis"] = "requirements",
     ) -> dict:
         from . import preview
 
-        return preview.prepare(
-            self,
-            workspace_path,
-            preview_id,
-            repositories,
-            pins,
-            remote_tools=remote_tools,
-            split=split,
-            tool_kind=tool_kind,
-        )
-
-    def preview_result(self, preview_id: str) -> dict:
-        from . import preview
-
-        return preview.result(self, preview_id)
+        return preview.prepare(self, workspace_path, preview_id, repositories, pins)
 
     def release_preview(self, preview_id: str) -> None:
         from . import preview

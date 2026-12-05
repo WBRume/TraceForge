@@ -1,4 +1,4 @@
-"""Lease a private node directory and its optional domain-tool endpoint."""
+"""Lease a pinned repository view for a local execution."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -13,30 +13,19 @@ logger = get_logger(__name__)
 
 
 @asynccontextmanager
-async def checkout(source: dict, preview_id: str, *, remote_tools: bool, **tool_options):
+async def checkout(source: dict, preview_id: str):
     preparation = asyncio.create_task(
         run_git_job(
             workspace_host.call,
             "workspace.preview_prepare",
             operation_key=preview_id,
             preview_id=preview_id,
-            remote_tools=remote_tools,
             **source,
-            **tool_options,
         )
     )
     try:
         result = await asyncio.shield(preparation)
-        directory = result["path"]
-        managed_tools = None
-        if remote_tools:
-            managed_tools = {
-                "binding": result["binding"],
-                "directory": directory,
-                "profile": source["profile"],
-                "preview_id": preview_id,
-            }
-        yield directory, managed_tools
+        yield result["path"]
     finally:
         cleanup = retain_background_task(asyncio.create_task(_release(preparation, preview_id, source["profile"])))
         await asyncio.shield(cleanup)

@@ -72,7 +72,7 @@ async def handle_request(request: Request, invoke):
         return error_response(ProtocolError(-32600, "Invalid request envelope or metadata"), response_id)
     except ProtocolError as exc:
         return error_response(exc, response_id)
-    return await respond(message, invoke)
+    return await invoke(message)
 
 
 async def respond(message: RpcRequest, invoke):
@@ -155,9 +155,9 @@ def create_app(tools: AgentToolContext, token: str) -> FastAPI:
 
     @app.post("/mcp")
     async def rpc(request: Request):
-        if not hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + token):
+        if not hmac.compare_digest(request.headers.get("authorization", "").encode(), ("Bearer " + token).encode()):
             raise HTTPException(401, "Invalid invocation credential")
-        return await handle_request(request, lambda message: dispatch(tools, message))
+        return await handle_request(request, lambda message: respond(message, lambda call: dispatch(tools, call)))
 
     return app
 

@@ -7,18 +7,14 @@
 
 from __future__ import annotations
 
-import os
-from contextlib import asynccontextmanager
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy.orm import Session
 
 from app.agents import current_agent_attempt
 from app.agents.domain_tools import DomainTool
 from app.agents.domain_tools.contracts import DiagnosisSubmission
-from app.agents.selection import backend_supports_fork, fork_session_for_backend, resolve_task_backend
-from app.config import settings
+from app.agents.selection import backend_supports_fork, resolve_task_backend
 from app.core.logging import bind_ai_context, bind_task_context, get_logger
 from app.core.offload import run_db_txn
 from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
@@ -36,13 +32,11 @@ from app.domains.ai.services.jobs.fencing import AgentAttemptFencedError, attemp
 from app.domains.ai.services.jobs.registry import runtime
 from app.domains.task.models.task import SddTask
 from app.domains.task.services import diagnosis_result_service
-from app.workspace_host import client as workspace_host
-from app.workspace_host import preview_client
 
 logger = get_logger(__name__, category="ai_session")
 
 
-def _resolve_task_project_path(task, *, managed: bool) -> str:
+def _resolve_task_project_path(task) -> str:
     """解析任务 CLI 工作目录（与正常会话引擎一致）。"""
     from sqlalchemy.orm import object_session
 
@@ -50,14 +44,7 @@ def _resolve_task_project_path(task, *, managed: bool) -> str:
 
     if is_local(task):
         return local_path(object_session(task), task)
-    project_path = str(getattr(task, "project_path", None) or "").strip() or "."
-    if managed:
-        return project_path
-    try:
-        os.makedirs(project_path, exist_ok=True)
-    except Exception:
-        pass
-    return project_path
+    return str(getattr(task, "project_path", None) or "").strip() or "."
 
 
 def _prepare_diagnosis_summary_sync(
@@ -97,15 +84,6 @@ def _prepare_diagnosis_summary_sync(
     if not source_session_id:
         raise ValueError("诊断总结需要可用的已完成排查会话，不能使用缺失或失败的会话上下文")
     task_backend = resolve_task_backend(db, task.id) if task.id else None
-    preview = None
-    profile = workspace_host.task_profile(task)
-    if profile and task_backend == "opencode" and settings.WORKSPACE_HOST_MODE == "remote":
-        preview = {
-            "profile": profile,
-            "workspace_path": task.workspace.project_path,
-            "repositories": [],
-            "pins": {},
-        }
     return {
         "job_id": str(job.id),
         "run_token": run_token or str(job.run_token or "") or None,
@@ -113,30 +91,10 @@ def _prepare_diagnosis_summary_sync(
         "workspace_id": task.workspace_id,
         "creator_id": str(job.creator_id or ""),
         "source_session_id": source_session_id,
-        "project_path": _resolve_task_project_path(task, managed=preview is not None),
+        "project_path": _resolve_task_project_path(task),
         "prompt": diagnosis_result_service.build_diagnosis_summary_prompt(task),
         "task_backend": task_backend,
-        "workspace_preview": preview,
     }
-
-
-@asynccontextmanager
-async def _summary_session(prepared: dict[str, Any]):
-    source_session_id = prepared["source_session_id"]
-    if preview := prepared["workspace_preview"]:
-        preview_id = str(uuid5(NAMESPACE_URL, f"diagnosis:{prepared['job_id']}:{prepared['run_token']}"))
-        async with preview_client.checkout(preview, preview_id, remote_tools=True, tool_kind="diagnosis") as (_, tools):
-            # The managed binder forks the source session into the leased directory.
-            yield source_session_id, tools
-        return
-    summary_session_id = await fork_session_for_backend(
-        prepared["task_backend"],
-        source_session_id,
-        source_dir=prepared["project_path"],
-        target_dir=prepared["project_path"],
-        task_id=prepared["task_id"],
-    )
-    yield summary_session_id, None
 
 
 async def execute_diagnosis_summary_job(job_id: str) -> bool | None:
@@ -184,19 +142,16 @@ async def execute_diagnosis_summary_job(job_id: str) -> bool | None:
         )
 
         try:
-            async with _summary_session(prepared) as (session_id, managed_tools):
-                result = await run_domain_turn(
-                    prepared["prompt"],
-                    prepared["project_path"],
-                    session_id=session_id,
-                    tool=DomainTool("submit_diagnosis", "正在总结问题案例", DiagnosisSubmission),
-                    managed_tools=managed_tools,
-                    max_attempts=1,
-                    should_cancel=lambda: runtime.is_cancel_requested(job_id),
-                    backend_name=task_backend,
-                    fork_session=task_backend == "claude-code",
-                    permission_mode="read-only",
-                )
+            result = await run_domain_turn(
+                prepared["prompt"],
+                prepared["project_path"],
+                session_id=prepared["source_session_id"],
+                tool=DomainTool("submit_diagnosis", "正在总结问题案例", DiagnosisSubmission),
+                should_cancel=lambda: runtime.is_cancel_requested(job_id),
+                backend_name=task_backend,
+                fork_session=True,
+                permission_mode="read-only",
+            )
         except RuntimeError:
             if await attempt_ops.is_job_cancelled_or_final(job_id):
                 logger.info("Diagnosis summary run cancelled; discard result: job={}", job_id)

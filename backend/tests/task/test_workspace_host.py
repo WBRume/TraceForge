@@ -396,49 +396,13 @@ def test_dashboard_releases_mutation_lock_while_scanning(host, monkeypatch):
         assert future.result(timeout=10)["head"] == entries[0]["sha"]
 
 
-@pytest.mark.asyncio
-async def test_hosted_diagnosis_tool_persists_one_result_then_revokes(host, monkeypatch):
-    from app.agents.domain_tools.runtime import DomainRunUnavailable
-
-    monkeypatch.setattr(settings, "WORKSPACE_AGENT_TOOL_URL", "http://node.test")
-    preview_id = "diagnosis"
-    dispatch(
-        host,
-        "workspace.preview_prepare",
-        {
-            "workspace_path": str(host.layout.root / "workspaces" / "empty"),
-            "preview_id": preview_id,
-            "pins": {},
-            "repositories": [],
-            "remote_tools": True,
-            "tool_kind": "diagnosis",
-        },
-    )
-    record, root = preview._record(host, preview_id)
-    tools = preview.PreviewTools(host, preview_id, root, record.with_suffix(".result"), read_json(record))
-    assert [tool.name for tool in tools.definitions] == ["read_workspace", "submit_diagnosis"]
-    payload = {"summary": "summary", "root_cause": "cause", "evidence": ["log"], "fix_steps": ["fix"]}
-    assert not (await tools.invoke("submit_diagnosis", payload, "one")).is_error
-    assert dispatch(host, "workspace.preview_result", {"preview_id": preview_id})["root_cause"] == "cause"
-
-    dispatch(host, "workspace.preview_release", {"preview_id": preview_id})
-    with pytest.raises(DomainRunUnavailable, match="DOMAIN_RUN_REVOKED"):
-        tools.ensure_active()
-    assert not root.exists()
-
-
 def test_failed_release_revokes_preview_and_collector_retries(host, monkeypatch):
     repo = repository(host)
     config = spec(host, repo)
-    monkeypatch.setattr(settings, "WORKSPACE_AGENT_TOOL_URL", "http://node.test")
-    result = dispatch(
-        host, "workspace.preview_prepare", {**config, "preview_id": "preview", "pins": {}, "remote_tools": True}
-    )
+    result = dispatch(host, "workspace.preview_prepare", {**config, "preview_id": "preview", "pins": {}})
     record, root = preview._record(host, "preview")
     state = read_json(record)
-    tools = preview.PreviewTools(host, "preview", root, record.with_suffix(".result"), state)
-    tools.ensure_active()
-    assert result["binding"]["headers"]["Authorization"].endswith(state["token"])
+    assert Path(result["path"]) == root and state["ready"]
 
     def fail(*_args, **_kwargs):
         raise OSError("directory busy")
@@ -448,17 +412,25 @@ def test_failed_release_revokes_preview_and_collector_retries(host, monkeypatch)
         with pytest.raises(OSError, match="directory busy"):
             preview.release(host, "preview")
     revoked = read_json(record)
-    assert not revoked["ready"] and revoked["token"] is None and revoked["expires"] == 0
-    from app.agents.domain_tools.runtime import DomainRunUnavailable
-
-    with pytest.raises(DomainRunUnavailable, match="DOMAIN_RUN_REVOKED"):
-        tools.ensure_active()
+    assert not revoked["ready"] and revoked["expires"] == 0
     preview.collect(host)
     assert not root.exists() and not record.exists()
 
     dispatch(host, "workspace.preview_release", {"preview_id": "late"})
     with pytest.raises(GitWorktreeError, match="预览作业已释放"):
         dispatch(host, "workspace.preview_prepare", {**config, "preview_id": "late", "pins": {}})
+
+
+def test_expired_relay_view_is_collected_after_its_owner_exits(host):
+    preview_id = "relayed"
+    preview.prepare(host, None, preview_id, [], {}, relay=True)
+    record, root = preview._record(host, preview_id)
+    write_json(record, {**read_json(record), "expires": 0})
+    with host.layout.lock(preview.RELAY_LOCK, preview_id):
+        preview.collect(host)
+        assert root.is_dir()
+    preview.collect(host)
+    assert not root.exists() and not record.exists()
 
 
 def test_release_preserves_existing_task_archive(host):

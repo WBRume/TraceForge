@@ -2,10 +2,9 @@ import asyncio
 
 import pytest
 
-from app.domains.workspace_asset.services.requirements.preview import hosted
 from app.workspace_host import preview_client
 
-PREPARED = {"workspace_preview": {"profile": {}}, "backend_name": "opencode"}
+VIEW = {"profile": {}}
 
 
 @pytest.mark.asyncio
@@ -15,12 +14,12 @@ async def test_hosted_checkout_releases_on_every_exit(monkeypatch, failure):
 
     async def call(_fn, operation, **kwargs):
         operations.append((operation, kwargs["preview_id"]))
-        return {"path": "/node/preview", "binding": {}}
+        return {"path": "/node/preview"}
 
     monkeypatch.setattr(preview_client, "run_git_job", call)
 
     async def run():
-        async with hosted.checkout(PREPARED, "job", "attempt", split=False) as (path, _):
+        async with preview_client.checkout(VIEW, "attempt") as path:
             assert path == "/node/preview"
             if failure:
                 raise failure()
@@ -44,13 +43,13 @@ async def test_cancellation_during_prepare_waits_for_release_in_order(monkeypatc
         if operation == "workspace.preview_prepare":
             started.set()
             await prepared.wait()
-            return {"path": "/node/preview", "binding": {}}
+            return {"path": "/node/preview"}
         return None
 
     monkeypatch.setattr(preview_client, "run_git_job", call)
 
     async def run():
-        async with hosted.checkout(PREPARED, "job", "attempt", split=False):
+        async with preview_client.checkout(VIEW, "attempt"):
             pytest.fail("cancelled preparation entered the checkout")
 
     attempt = asyncio.create_task(run())

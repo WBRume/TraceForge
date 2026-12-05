@@ -197,6 +197,7 @@ class LegacyBridgeShim:
         permission_mode: str = "default",
         on_process_started=None,
     ) -> str:
+        from app.agents.domain_tools.invocation import active_domain_run
         from app.agents.errors import AgentError
 
         resume_id = session_id
@@ -205,14 +206,13 @@ class LegacyBridgeShim:
                 raise AgentError("fork-on-resume requires an existing session id")
             if not getattr(self.backend.capabilities, "supports_fork", False):
                 raise AgentError(f"agent backend {self.backend_name!r} does not support session fork")
-            # Server backends fork eagerly and then resume the child.  Claude's
-            # native --fork-session path is handled by ClaudeCodeAdapter itself
-            # and therefore never reaches this shim.
-            resume_id = await self.backend.fork_session(
-                resume_id,
-                source_dir=project_path,
-                target_dir=project_path,
-            )
+            # A tool binder that forks into its private directory owns this move.
+            if not (active_domain_run.get() and self.backend.capabilities.forks_tool_sessions):
+                resume_id = await self.backend.fork_session(
+                    resume_id,
+                    source_dir=project_path,
+                    target_dir=project_path,
+                )
         if resume_id and not getattr(self.backend.capabilities, "supports_resume", True):
             # 后端不支持 resume 时降级为新会话而非报错
             logger.warning(

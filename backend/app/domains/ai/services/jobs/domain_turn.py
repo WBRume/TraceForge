@@ -39,7 +39,8 @@ async def run_domain_turn(
     tool: DomainTool[T],
     on_milestone: Callable[[Milestone], Awaitable[None] | None] | None = None,
     timeout_seconds: float | None = None,
-    managed_tools: dict | None = None,
+    repository_view: dict | None = None,
+    keep_session: bool = False,
     **kwargs: Any,
 ) -> DomainTurnResult[T]:
     from . import provider_turn, state
@@ -62,7 +63,8 @@ async def run_domain_turn(
             )
 
     run = DomainToolRun(tool, on_milestone=publish, should_cancel=kwargs.get("should_cancel"))
-    run.managed_tools = managed_tools
+    run.repository_view = repository_view
+    run.keep_session = keep_session
     completion = "提交修改成功后结束本回合。" if tool.lookup else "成功后结束本回合。"
     instructions = (
         prompt + f"\n\n必须调用 {tool.name} 工具提交业务产物。聊天文本不作为提交结果。"
