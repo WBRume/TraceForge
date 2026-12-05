@@ -37,7 +37,10 @@ from app.domains.workflow.models.provision_job import (
     ProvisionJobType,
     SddProvisionJob,
 )
+from app.domains.workflow.schemas.provision_failure import WorkspaceProvisionFailure
 from app.domains.workspace.services import workspace_service
+
+from . import workspace_failure
 
 logger = get_logger(__name__, category="application")
 task_logger = get_logger(__name__, category="task_execution")
@@ -56,6 +59,11 @@ def get_job(db: Session, job_id: str) -> SddProvisionJob | None:
 
 
 def serialize_job(job: SddProvisionJob) -> dict[str, Any]:
+    issue = (
+        workspace_failure.from_job(job.result_json, job.error_message, stage=job.stage)
+        if job.job_type == ProvisionJobType.CREATE_WORKSPACE and _enum_value(job.status) == "FAILED"
+        else None
+    )
     return {
         "version": int(job.execution.version or 1),
         "attempt_count": int(job.execution.attempt_count or 0),
@@ -66,7 +74,8 @@ def serialize_job(job: SddProvisionJob) -> dict[str, Any]:
         "progress": int(job.progress or 0),
         "stage": str(job.stage or ""),
         "message": job.message,
-        "error_message": job.error_message,
+        "error_message": workspace_failure.message_for_job(issue) if issue else job.error_message,
+        "failure": issue.model_dump(exclude_none=True) if issue else None,
         "cancel_requested": bool(getattr(job, "cancel_requested", False)),
         "result_json": dict(job.result_json or {}) if isinstance(job.result_json, dict) else job.result_json,
         "context_json": dict(job.context_json or {}) if isinstance(job.context_json, dict) else job.context_json,
@@ -179,6 +188,13 @@ def retry_job(
     if previous:
         return previous
     task_id = source_job.task_id
+    if source_job.job_type == ProvisionJobType.CREATE_WORKSPACE:
+        context_json.setdefault("workspace_creation_key", source_job.id)
+        issue = workspace_failure.from_job(receipt.result_json, receipt.error_message, stage=receipt.stage)
+        if issue and issue.code in workspace_failure.UNCONFIRMED:
+            context_json.setdefault("workspace_operation_key", source_job.id)
+        elif issue and issue.operation_id:
+            context_json.pop("workspace_operation_key", None)
     if source_job.job_type == ProvisionJobType.CREATE_TASK:
         from app.domains.auth.models.user import WorkspacePermission
         from app.domains.task.models.task import SddTask
@@ -334,12 +350,21 @@ def mark_failed(
     message: str | None,
     error_message: str,
     result_json: dict[str, Any] | None = None,
+    workspace_error: Exception | WorkspaceProvisionFailure | None = None,
 ) -> None:
     db = domain_jobs.business_session(SessionLocal)
     try:
         job = get_job(db, job_id)
         if not job:
             return
+        if workspace_error is not None:
+            issue = (
+                workspace_error
+                if isinstance(workspace_error, WorkspaceProvisionFailure)
+                else workspace_failure.describe(workspace_error, stage=job.stage)
+            )
+            error_message = workspace_failure.message_for_job(issue)
+            result_json = {**(result_json or {}), "failure": issue.model_dump(exclude_none=True)}
         _set_job_state(
             db,
             job,
@@ -472,6 +497,8 @@ def _create_workspace_sync(*, job_id: str, creator_id: str, context: dict[str, A
             project_name=context.get("project_name"),
             product_name=context.get("product_name"),
             provision_job_id=job_id,
+            workspace_creation_key=context.get("workspace_creation_key"),
+            workspace_operation_key=context.get("workspace_operation_key"),
         )
         repositories = []
         for row in workspace.repositories:
@@ -525,12 +552,14 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
     from app.domains.workspace.models.workspace_repository import WorkspaceRepositoryState
     from app.workspace_host import client as workspace_host
 
-    error = None
+    issue = None
+    job = get_job(db, job_id) if job_id else None
+    job_context = (job.context_json or {}) if job else {}
     try:
         entries = workspace_host.call(
             "workspace.prepare_batch",
             profile=workspace.workspace_host,
-            operation_key=job_id or workspace.id,
+            operation_key=job_context.get("workspace_operation_key") or job_id or workspace.id,
             workspace_path=workspace.project_path,
             workspace_id=workspace.id,
             repositories=[
@@ -546,11 +575,26 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
     except AgentAttemptFencedError:
         raise
     except Exception as exc:
-        entries, error = [], str(exc)
+        entries = []
+        subject = next((row for row in rows if row.repo_slug == getattr(exc, "repository", None)), None)
+        if subject is None and len(rows) == 1:
+            subject = rows[0]
+        issue = workspace_failure.describe(
+            exc,
+            stage="MATERIALIZE_REPOS",
+            repository=subject.repo_name if subject else None,
+            branch=subject.branch_name if subject else None,
+        )
     by_relative = {entry["relative"]: entry for entry in entries}
-    if error is None and len(by_relative) != len(rows):
-        error = "工作区节点的仓库准备结果不完整。"
+    if issue is None and (len(entries) != len(rows) or by_relative.keys() != {row.repo_slug for row in rows}):
+        issue = workspace_failure.describe(
+            git_worktree_service.GitWorktreeError("仓库准备结果不完整。", code="WORKSPACE_RESULT_INCOMPLETE"),
+            stage="MATERIALIZE_REPOS",
+        )
+    error = workspace_failure.message_for_job(issue) if issue else None
     results = {"repositories": []}
+    if issue:
+        results["failure"] = issue.model_dump(exclude_none=True)
     for row in rows:
         row.base_commit_sha = None if error else by_relative[row.repo_slug]["sha"]
         row.state = WorkspaceRepositoryState.FAILED if error else WorkspaceRepositoryState.READY
@@ -621,17 +665,24 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
             except AgentAttemptFencedError:
                 raise
             except Exception as exc:
+                issue = workspace_failure.describe(
+                    exc,
+                    stage="MATERIALIZE_REPOS",
+                    repository=row.repo_name,
+                    branch=row.branch_name,
+                )
                 row.state = WorkspaceRepositoryState.FAILED
                 row.base_commit_sha = None
-                row.error_message = str(exc)
+                row.error_message = workspace_failure.message_for_job(issue)
                 results["repositories"].append(
                     {
                         "repository_id": row.repository_id,
                         "repo_name": row.repo_name,
                         "state": "FAILED",
-                        "error": str(exc),
+                        "error": row.error_message,
                     }
                 )
+                results.setdefault("failure", issue.model_dump(exclude_none=True))
             # Persist each outcome so a later timeout does not hide earlier work.
             if job_id and index == len(rows) - 1 and all(item["state"] == "READY" for item in results["repositories"]):
                 complete_workspace_in_txn(db, job_id, workspace, results)
@@ -913,7 +964,11 @@ async def run_create_workspace_job(job_id: str) -> None:
                                     context=context,
                                 )
                     except LockAcquireTimeout as exc:
-                        raise ValueError("Workspace repository is busy. Please retry later.") from exc
+                        raise git_worktree_service.GitWorktreeError(
+                            "Workspace repository is busy. Please retry later.",
+                            status_code=503,
+                            code="WORKSPACE_REPO_LOCK_TIMEOUT",
+                        ) from exc
                 else:
                     mark_progress(job_id, stage="CREATING_WORKSPACE", progress=40, message="Creating workspace")
                     result = await run_provision_io(
@@ -946,6 +1001,7 @@ async def run_create_workspace_job(job_id: str) -> None:
                 stage="FAILED",
                 message="Workspace provisioning failed",
                 error_message=err,
+                workspace_error=git_worktree_service.GitWorktreeError(err, code="WORKSPACE_QUEUE_TIMEOUT"),
             )
             logger.warning(
                 "Workspace provision lock timeout: job_id={}, resource_type={}, lock_key={}",
@@ -965,12 +1021,15 @@ async def run_create_workspace_job(job_id: str) -> None:
             raise
         except Exception as exc:
             logger.exception("Workspace provision job failed: job_id={}, error={}", job_id, str(exc))
+            materialization = (result or {}).get("repository_materialization") or {}
+            failure = materialization.get("failure")
             mark_failed(
                 job_id,
                 stage="FAILED",
                 message="Workspace provisioning failed",
                 error_message=str(exc),
                 result_json=result,
+                workspace_error=WorkspaceProvisionFailure.model_validate(failure) if failure else exc,
             )
             audit_log(
                 action="create_workspace",

@@ -1694,6 +1694,139 @@
         "open_skill": "Open Skill Editor",
         "open_case": "Open Case"
       },
+      "workspace_failure": {
+        "awaiting": "Awaiting confirmation",
+        "resume": "Continue operation",
+        "resume_hint": "Continue this operation to check its result or resume repository preparation.",
+        "repository_branch": "Repository {repository} · Branch or tag {branch}",
+        "duration": "Time limit {seconds} s",
+        "reasons": {
+          "queue_timeout": {
+            "title": "Queue wait timed out",
+            "message": "The job waited too long for an execution slot. Try again later."
+          },
+          "lock_timeout": {
+            "title": "Repository lock timed out",
+            "message": "Another job may be using the repository. Try again later."
+          },
+          "busy": {
+            "title": "Workspace node is busy",
+            "message": "The node could not acquire the resources needed for this operation. Try again later."
+          },
+          "receipt_timeout": {
+            "title": "Timed out waiting for the node result",
+            "message": "The API stopped waiting. The node may still be preparing the repository."
+          },
+          "unconfirmed": {
+            "title": "Operation result unconfirmed",
+            "message": "The repository preparation result is unavailable. The workspace node may still be working."
+          },
+          "node_connect_timeout": {
+            "title": "Workspace node connection timed out",
+            "message": "The API could not establish a connection in time. Check the workspace node and network before retrying."
+          },
+          "node_timeout": {
+            "title": "Workspace node response timed out",
+            "message": "The workspace node took too long to respond. Try again later."
+          },
+          "node_unreachable": {
+            "title": "Workspace node unreachable",
+            "message": "Check that the workspace node is online and reachable from the API."
+          },
+          "node_response": {
+            "title": "Invalid workspace node response",
+            "message": "The workspace node returned an invalid response. Try again later."
+          },
+          "node_auth": {
+            "title": "Workspace node authentication failed",
+            "message": "Ask an administrator to check the credentials used by the API."
+          },
+          "node_config": {
+            "title": "Workspace node configuration mismatch",
+            "message": "Ask an administrator to check the workspace node and storage configuration."
+          },
+          "incomplete": {
+            "title": "Incomplete repository results",
+            "message": "The workspace node did not return results for all repositories. Retry the job."
+          },
+          "path_conflict": {
+            "title": "Workspace directory is occupied",
+            "message": "Choose a different workspace directory."
+          },
+          "disk_full": {
+            "title": "Workspace storage is full",
+            "message": "Free space on the workspace node or ask an administrator to adjust the quota."
+          },
+          "storage_access": {
+            "title": "Workspace directory is not writable",
+            "message": "Ask an administrator to check directory permissions on the workspace node."
+          },
+          "storage": {
+            "title": "Workspace storage error",
+            "message": "Ask an administrator to check storage on the workspace node."
+          },
+          "invalid": {
+            "title": "Invalid workspace settings",
+            "message": "Check the workspace creation settings."
+          },
+          "clone_timeout": {
+            "title": "Git clone timed out",
+            "message": "The workspace node did not finish downloading the repository in time. Check repository size and the connection to the Git remote."
+          },
+          "fetch_timeout": {
+            "title": "Git fetch timed out",
+            "message": "The workspace node did not finish fetching updates in time. Check its connection to the Git remote."
+          },
+          "git_timeout": {
+            "title": "Git operation timed out",
+            "message": "The Git command on the workspace node exceeded its time limit."
+          },
+          "git_auth": {
+            "title": "Git authentication failed",
+            "message": "Check the repository credentials and the workspace node’s read access."
+          },
+          "git_repository": {
+            "title": "Git repository not found",
+            "message": "Check the repository URL and access. A private repository may also be hidden when access is denied."
+          },
+          "git_ref": {
+            "title": "Git branch or tag not found",
+            "message": "Check that the selected branch or tag still exists on the remote."
+          },
+          "git_network": {
+            "title": "Git remote connection failed",
+            "message": "Check the repository URL, network and certificate configuration."
+          },
+          "git_remote": {
+            "title": "Git remote mismatch",
+            "message": "Check that the workspace repository and the Git remote in its directory match."
+          },
+          "git_lfs": {
+            "title": "Repository uses Git LFS",
+            "message": "Select a branch or repository that does not contain Git LFS files."
+          },
+          "git_submodule": {
+            "title": "Repository has Git submodules",
+            "message": "Select a branch or repository without Git submodules."
+          },
+          "git_symlink": {
+            "title": "Repository has an unsafe symlink",
+            "message": "Fix symlinks that point outside the workspace or into a Git control directory."
+          },
+          "git_unavailable": {
+            "title": "Git is unavailable on the node",
+            "message": "Ask an administrator to check the Git installation on the workspace node."
+          },
+          "git_error": {
+            "title": "Git repository preparation failed",
+            "message": "Check the repository connection, access and selected branch."
+          },
+          "unknown": {
+            "title": "Workspace preparation failed",
+            "message": "Check the failed stage or contact an administrator."
+          }
+        }
+      },
       "action_failed": "Queue action failed. Please retry later.",
       "prev_page": "Prev",
       "next_page": "Next",

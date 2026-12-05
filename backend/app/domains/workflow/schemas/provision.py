@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from app.domains.ai.schemas.job_result import JobSnapshotFields
 from app.domains.ai.schemas.queue import QueueStatusValue
+from app.domains.workflow.schemas.provision_failure import WorkspaceProvisionFailure
 
 ProvisionJobTypeValue = Literal["CREATE_WORKSPACE", "CREATE_TASK", "IMPORT_SKILL"]
 ProvisionJobStatusValue = QueueStatusValue
@@ -32,6 +33,7 @@ class ProvisionJobResponse(JobSnapshotFields):
     stage: str
     message: str | None = None
     error_message: str | None = None
+    failure: WorkspaceProvisionFailure | None = None
     cancel_requested: bool = False
     task_name: str | None = None
     result_json: dict[str, Any] | None = None

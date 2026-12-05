@@ -99,7 +99,10 @@ def test_workspace_published_only_after_all_clones_succeed(db, workspace_job, mo
 
     if failed_repos:
         assert job.status == ProvisionJobStatus.FAILED
-        assert "timed out after 180s" in job.error_message
+        failure = provision.serialize_job(job)["failure"]
+        assert failure["code"] == "GIT_OPERATION_TIMEOUT"
+        assert failure["timeout_seconds"] == 180
+        assert failure["stage"] == "MATERIALIZE_REPOS"
         assert workspace_service.list_user_workspaces(db, user) == []
         assert workspace_service.list_user_workspace_summaries(db, user) == []
         outcomes = job.result_json["repository_materialization"]["repositories"]
@@ -144,7 +147,9 @@ def test_hosted_workspace_progress_waits_for_repository_batch(db, workspace_job,
                 row.base_dir is None and row.state == WorkspaceRepositoryState.PENDING for row in workspace.repositories
             )
         if batch_fails:
-            raise git.GitWorktreeError("Repository fixture is unavailable")
+            raise git.GitWorktreeError(
+                "Repository fixture is unavailable", code="GIT_REMOTE_UNREACHABLE", repository="repo-1"
+            )
         return [
             {"relative": row["relative"], "sha": str(index) * 40} for index, row in enumerate(kwargs["repositories"], 1)
         ]
@@ -161,7 +166,8 @@ def test_hosted_workspace_progress_waits_for_repository_batch(db, workspace_job,
         assert job.status == ProvisionJobStatus.FAILED
         assert job.stage == "FAILED"
         assert job.progress == 40
-        assert "Repository fixture is unavailable" in job.error_message
+        assert provision.serialize_job(job)["failure"]["repository"] == "repo-1"
+        assert provision.serialize_job(job)["failure"]["code"] == "GIT_REMOTE_UNREACHABLE"
         assert not any(snapshot["stage"] == "RESULT_COMMITTED" for snapshot in snapshots)
         assert workspace_service.list_user_workspaces(db, user) == []
     else:
@@ -188,6 +194,55 @@ def test_legacy_workspace_without_job_remains_visible(db, workspace_job):
     user, _ = workspace_job
     workspace = workspace_service.create_workspace(db, user, "Legacy workspace")
     assert [w.id for w in workspace_service.list_user_workspaces(db, user)] == [workspace.id]
+
+
+def test_uncertain_hosted_workspace_retry_uses_same_operation_and_workspace(db, workspace_job, monkeypatch):
+    from uuid import NAMESPACE_URL, uuid5
+
+    user, job = workspace_job
+    profile = {"node_id": "test-host", "strategy": "xfs_reflink", "data_root": "/workspace-data", "path_style": "posix"}
+    job.context_json = {**job.context_json, "project_path": "/workspace-data/workspaces/two-repos"}
+    db.commit()
+    monkeypatch.setattr(workspace_host, "current_profile", lambda: profile)
+    keys = []
+
+    def prepare(action, **kwargs):
+        keys.append((kwargs["workspace_id"], kwargs["operation_key"]))
+        operation_id = str(uuid5(NAMESPACE_URL, f"workspace:{action}:{kwargs['operation_key']}"))
+        if len(keys) == 1:
+            raise git.GitWorktreeError(
+                "API wait expired",
+                code="WORKSPACE_AGENT_REPLY_TIMEOUT",
+                operation_id=operation_id,
+                timeout_seconds=285,
+                status_code=504,
+            )
+        if len(keys) == 2:
+            raise git.GitWorktreeError("Node disconnected", code="WORKSPACE_AGENT_UNREACHABLE", status_code=503)
+        if len(keys) == 3:
+            raise git.GitWorktreeError(
+                "Clone timed out", code="GIT_CLONE_TIMEOUT", operation_id=operation_id, timeout_seconds=900
+            )
+        return [{"relative": repo["relative"], "sha": "a" * 40} for repo in kwargs["repositories"]]
+
+    monkeypatch.setattr(workspace_host, "call", prepare)
+    asyncio.run(run_provision_job(provision, job.id))
+    db.refresh(job)
+    assert job.status == ProvisionJobStatus.FAILED
+    assert provision.serialize_job(job)["failure"]["code"] == "WORKSPACE_AGENT_REPLY_TIMEOUT"
+    retry = job
+    for code in ("WORKSPACE_AGENT_UNREACHABLE", "GIT_CLONE_TIMEOUT"):
+        retry = provision.retry_job(db, source_job=retry, creator_id=user.id)
+        asyncio.run(run_provision_job(provision, retry.id))
+        db.refresh(retry)
+        assert provision.serialize_job(retry)["failure"]["code"] == code
+
+    recovered = provision.retry_job(db, source_job=retry, creator_id=user.id)
+    asyncio.run(run_provision_job(provision, recovered.id))
+    db.refresh(recovered)
+    assert recovered.status == ProvisionJobStatus.SUCCESS
+    assert recovered.workspace_id == job.workspace_id
+    assert keys == [(job.workspace_id, job.id)] * 3 + [(job.workspace_id, recovered.id)]
 
 
 @pytest.mark.parametrize("ref,ref_type", [("missing", "BRANCH"), ("v1", "TAG")])

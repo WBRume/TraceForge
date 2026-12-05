@@ -13,9 +13,22 @@ from uuid import uuid4
 
 
 class GitWorktreeError(ValueError):
-    def __init__(self, message: str, *, status_code: int = 409):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 409,
+        code: str | None = None,
+        operation_id: str | None = None,
+        timeout_seconds: float | None = None,
+        repository: str | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
+        self.operation_id = operation_id
+        self.timeout_seconds = timeout_seconds
+        self.repository = repository
 
 
 def should_use_git_worktree(project_path: str | None, git_repo_url: str | None) -> bool:
@@ -65,17 +78,20 @@ def _normalize_remote_url(url: str) -> str:
 
 def _run_git_raw(args: list[str], *, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
     from app.config import settings
+    from app.core.git_failures import timeout_code
     from app.core.subprocess_runner import ProcessTimeoutError, run_git
 
     try:
         timeout = settings.GIT_CLONE_TIMEOUT_SECONDS if args and args[0] == "clone" else None
         return run_git(list(args), cwd=cwd, timeout_seconds=timeout)
     except FileNotFoundError as exc:
-        raise GitWorktreeError("Git executable not found in PATH", status_code=500) from exc
+        raise GitWorktreeError("Git executable not found in PATH", status_code=500, code="GIT_UNAVAILABLE") from exc
     except ProcessTimeoutError as exc:
         raise GitWorktreeError(
-            f"Git command timed out after {exc.timeout_seconds:g}s: git {' '.join(args)}",
-            status_code=409,
+            f"Git command timed out after {exc.timeout_seconds:g}s: git {args[0]}",
+            status_code=504,
+            code=timeout_code(args[0]),
+            timeout_seconds=exc.timeout_seconds,
         ) from exc
 
 
@@ -85,11 +101,15 @@ def _command_output(result: subprocess.CompletedProcess[str]) -> str:
 
 
 def _run_git_checked(args: list[str], *, cwd: str | None = None, status_code: int = 409) -> str:
+    from app.core.git_failures import failure_code, redact
+
     result = _run_git_raw(args, cwd=cwd)
     if result.returncode != 0:
+        output = _command_output(result)
         raise GitWorktreeError(
-            f"Git command failed: git {' '.join(args)} | {_command_output(result)}",
+            f"Git command failed: git {args[0]} | {redact(output)}",
             status_code=status_code,
+            code=failure_code(output),
         )
     return (result.stdout or "").strip()
 
@@ -490,7 +510,9 @@ def prepare_workspace_repository(repo_url: str, base_dir: str, branch_name: str,
     else:
         _run_git_checked(["check-ref-format", "--branch", ref], cwd=abs_base, status_code=400)
         if not _remote_branch_exists(abs_base, f"origin/{ref}"):
-            raise GitWorktreeError(f"Branch '{ref}' does not exist on origin", status_code=400)
+            raise GitWorktreeError(
+                f"Branch '{ref}' does not exist on origin", status_code=400, code="GIT_REF_NOT_FOUND"
+            )
         _validate_checkout(abs_base, f"refs/remotes/origin/{ref}")
         if _branch_exists(abs_base, ref):
             _validate_checkout(abs_base, f"refs/heads/{ref}")

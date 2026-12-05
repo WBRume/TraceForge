@@ -149,7 +149,10 @@ class Layout:
                     if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
                         raise
                     if time.monotonic() >= until:
-                        raise GitWorktreeError("工作区资源正忙，请稍后重试。", status_code=503) from exc
+                        code = "WORKSPACE_REPO_LOCK_TIMEOUT" if key[0].startswith("repo") else "WORKSPACE_RESOURCE_BUSY"
+                        raise GitWorktreeError(
+                            "工作区资源正忙，请稍后重试。", status_code=503, code=code, timeout_seconds=timeout
+                        ) from exc
                     time.sleep(0.025)
             try:
                 if key[0] in {"repo", "repo-use", "repo-route", "repo-fetch"} and time.monotonic() - started > 0.1:

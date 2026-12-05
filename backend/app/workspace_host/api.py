@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
+from app.core.git_failures import redact, storage_failure_code
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration.content import HASH, MAX_OBJECT_BYTES
 
@@ -25,6 +26,7 @@ from .operations import dispatch
 
 logger = logging.getLogger(__name__)
 MAX_REQUEST_BYTES = 96 * 1024**2
+_WORKSPACE_PREPARATION = {"workspace.create", "workspace.prepare_batch"}
 
 
 class Operation(BaseModel):
@@ -153,7 +155,48 @@ def operation_status(operation_id: UUID, request: Request):
         raise HTTPException(404, "工作区操作回执不存在。")
     if "result" in receipt:
         return {"status": "COMPLETED", "result": receipt["result"]}
+    if "failure" in receipt:
+        return {"status": "FAILED", "failure": receipt["failure"]}
     return {"status": "PENDING"}
+
+
+def _error_details(exc: ValueError | OSError, operation_id: str) -> dict:
+    code = getattr(exc, "code", None)
+    if isinstance(exc, OSError):
+        code = storage_failure_code(exc)
+    return {
+        "code": code,
+        "message": redact(str(exc))[:1000],
+        "status_code": getattr(exc, "status_code", 409),
+        "operation_id": operation_id,
+        "timeout_seconds": getattr(exc, "timeout_seconds", None),
+        "repository": getattr(exc, "repository", None),
+    }
+
+
+def _run_operation(host, value, path, digest):
+    identifier = str(value.operation_id)
+    try:
+        return jsonable_encoder(dispatch(host, value.name, value.payload))
+    except HTTPException:
+        raise
+    except (ValueError, OSError) as exc:
+        failure = _error_details(exc, identifier)
+        if value.name in _WORKSPACE_PREPARATION:
+            write_json(path, {"digest": digest, "failure": failure})
+        logger.warning(
+            "Workspace operation %s id=%s failed: %s", value.name, identifier, failure["code"] or type(exc).__name__
+        )
+        raise HTTPException(failure["status_code"], failure) from exc
+    except Exception as exc:
+        logger.exception("Workspace operation %s id=%s failed", value.name, identifier)
+        failure = _error_details(
+            GitWorktreeError("工作区执行节点处理失败。", status_code=500, code="WORKSPACE_PROVISION_FAILED"),
+            identifier,
+        )
+        if value.name in _WORKSPACE_PREPARATION:
+            write_json(path, {"digest": digest, "failure": failure})
+        raise HTTPException(500, failure) from exc
 
 
 def _execute(host, value: Operation):
@@ -172,21 +215,26 @@ def _execute(host, value: Operation):
                     raise HTTPException(409, "操作 UUID 已用于其他工作区请求。")
                 if "result" in receipt:
                     return {"result": receipt["result"]}
+                if "failure" in receipt:
+                    failure = receipt["failure"]
+                    raise HTTPException(failure["status_code"], failure)
             else:
                 write_json(path, {"digest": digest})
-            result = jsonable_encoder(dispatch(host, value.name, value.payload))
+            result = _run_operation(host, value, path, digest)
             # Pure content reads can return tens of MiB. Keep their identity
             # fence but let Git serve the immutable objects again on replay.
             if value.name != "task.collaboration" or value.payload.get("action") != "read":
                 write_json(path, {"digest": digest, "result": result})
             return {"result": result}
     except GitWorktreeError as exc:
-        raise HTTPException(exc.status_code, str(exc)) from exc
-    except (ValueError, OSError) as exc:
-        logger.warning("Workspace operation %s failed (%s)", value.name, type(exc).__name__)
-        raise HTTPException(getattr(exc, "status_code", 409), str(exc)) from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Workspace operation %s failed", value.name)
-        raise HTTPException(500, "工作区操作失败。") from exc
+        if value.name in _WORKSPACE_PREPARATION and exc.code == "WORKSPACE_RESOURCE_BUSY":
+            exc = GitWorktreeError(
+                "等待同一工作区操作释放锁超时，结果待确认。",
+                status_code=exc.status_code,
+                code="WORKSPACE_OPERATION_UNCONFIRMED",
+                timeout_seconds=exc.timeout_seconds,
+            )
+        raise HTTPException(exc.status_code, _error_details(exc, identifier)) from exc
+    except OSError as exc:
+        failure = _error_details(exc, identifier)
+        raise HTTPException(failure["status_code"], failure) from exc

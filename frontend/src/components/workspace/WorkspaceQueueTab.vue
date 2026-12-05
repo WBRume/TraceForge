@@ -17,6 +17,9 @@ import {
 import {
   queueJobDescription,
   queueJobMessage,
+  queueJobRetryLabel,
+  queueJobStatusClass,
+  queueJobStatusLabel,
   queueJobTypeLabel,
   queueOpenActionLabel,
   queueScopeLabel,
@@ -364,8 +367,8 @@ watch(
               </div>
             </td>
             <td>
-              <span class="queue-status" :class="item.interrupt_kind === 'ABNORMAL' ? 'status-failed' : `status-${item.status.toLowerCase()}`">
-                {{ queueStatusLabel(item.status, t, item.interrupt_kind) }}
+              <span class="queue-status" :class="queueJobStatusClass(item)">
+                {{ queueJobStatusLabel(item, t) }}
               </span>
             </td>
             <td>
@@ -375,7 +378,7 @@ watch(
                 </div>
                 <span>{{ Math.max(0, Math.min(100, Number(item.progress || 0))) }}%</span>
               </div>
-              <div class="queue-cell-secondary">{{ queueJobMessage(item) || '-' }}</div>
+              <div class="queue-cell-secondary">{{ queueJobMessage(item, t) || '-' }}</div>
             </td>
             <td>
               <div class="queue-cell-main">
@@ -413,7 +416,7 @@ watch(
                   :disabled="isQueueActioning(item, 'retry')"
                   @click="runQueueAction(item, 'retry')"
                 >
-                  {{ $t('workspaces.queue.actions.retry') }}
+                  {{ queueJobRetryLabel(item, t) }}
                 </button>
                 <button
                   v-if="item.actions?.can_open"

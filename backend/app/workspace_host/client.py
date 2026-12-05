@@ -65,32 +65,75 @@ def _request(method, path, payload=None):
         try:
             response = http.request(method, path, json=payload, timeout=httpx.Timeout(budget, connect=min(budget, 5)))
             return _response(response)
-        except (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout):
+        except (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout) as exc:
             if attempt == 0:
                 continue
+            if isinstance(exc, httpx.ConnectTimeout):
+                raise GitWorktreeError(
+                    "连接工作区执行节点超时。", status_code=504, code="WORKSPACE_AGENT_CONNECT_TIMEOUT"
+                ) from exc
             break
+        except GitWorktreeError:
+            raise
         except (httpx.TransportError, ValueError) as exc:
-            if isinstance(exc, GitWorktreeError):
-                raise
             if operation_id:
                 result = _operation_status(http, operation_id, deadline - time.monotonic())
                 if result is not None:
                     return result
+                raise _unconfirmed(operation_id, exc, budget) from exc
+            if isinstance(exc, httpx.ReadTimeout):
                 raise GitWorktreeError(
-                    f"工作区操作结果待确认，请继续同一操作（{operation_id}）。", status_code=503
+                    "等待工作区执行节点回复超时。",
+                    status_code=504,
+                    code="WORKSPACE_AGENT_READ_TIMEOUT",
+                    timeout_seconds=budget,
                 ) from exc
-            raise GitWorktreeError("工作区执行节点暂时不可用，请稍后重试。", status_code=503) from exc
-    raise GitWorktreeError("工作区执行节点暂时不可用，请稍后重试。", status_code=503)
+            raise GitWorktreeError(
+                "工作区执行节点未返回有效回复。", status_code=503, code="WORKSPACE_AGENT_INVALID_RESPONSE"
+            ) from exc
+    raise GitWorktreeError("无法连接工作区执行节点。", status_code=503, code="WORKSPACE_AGENT_UNREACHABLE")
+
+
+def _unconfirmed(operation_id: str, exc: Exception, budget: float) -> GitWorktreeError:
+    if isinstance(exc, httpx.ReadTimeout):
+        return GitWorktreeError(
+            "等待工作区执行节点回执超时，操作结果待确认。",
+            status_code=504,
+            code="WORKSPACE_AGENT_REPLY_TIMEOUT",
+            operation_id=operation_id,
+            timeout_seconds=round(budget, 1),
+        )
+    return GitWorktreeError(
+        "工作区执行节点的回复中断或无效，操作结果待确认。",
+        status_code=503,
+        code="WORKSPACE_OPERATION_UNCONFIRMED",
+        operation_id=operation_id,
+    )
 
 
 def _response(response: httpx.Response) -> dict:
     data = response.json()
-    if response.is_error:
-        status = response.status_code if response.status_code != 401 else 503
-        raise GitWorktreeError(str(data.get("detail") or "工作区节点请求失败。"), status_code=status)
     if not isinstance(data, dict):
         raise ValueError("Invalid workspace-host response")
+    if response.is_error:
+        status = response.status_code if response.status_code != 401 else 503
+        if response.status_code == 401:
+            raise GitWorktreeError("工作区代理凭证无效。", status_code=status, code="WORKSPACE_AGENT_AUTH_FAILED")
+        raise _remote_failure(data.get("detail"), status)
     return data
+
+
+def _remote_failure(detail, status: int) -> GitWorktreeError:
+    if not isinstance(detail, dict):
+        return GitWorktreeError(str(detail or "工作区节点请求失败。"), status_code=status)
+    return GitWorktreeError(
+        str(detail.get("message") or "工作区节点请求失败。"),
+        status_code=status,
+        code=detail.get("code"),
+        operation_id=detail.get("operation_id"),
+        timeout_seconds=detail.get("timeout_seconds"),
+        repository=detail.get("repository"),
+    )
 
 
 def _operation_status(http, operation_id, remaining):
@@ -101,8 +144,13 @@ def _operation_status(http, operation_id, remaining):
         data = response.json()
     except (httpx.TransportError, ValueError):
         return None
-    if response.status_code == 200 and data.get("status") == "COMPLETED":
+    if response.status_code != 200 or not isinstance(data, dict):
+        return None
+    if data.get("status") == "COMPLETED" and "result" in data:
         return {"result": data["result"]}
+    if data.get("status") == "FAILED" and isinstance(data.get("failure"), dict):
+        failure = data["failure"]
+        raise _remote_failure(failure, failure.get("status_code", 409))
     return None
 
 
@@ -118,7 +166,9 @@ def _configured_http() -> httpx.Client:
 def _remote_identity(url: str, node_id: str, strategy: str) -> dict:
     remote = _request("GET", "v1/health")
     if (remote["node_id"], remote["strategy"]) != (node_id, strategy):
-        raise GitWorktreeError("工作区节点或存储策略与 API 配置不匹配。", status_code=503)
+        raise GitWorktreeError(
+            "工作区节点或存储策略与 API 配置不匹配。", status_code=503, code="WORKSPACE_AGENT_MISMATCH"
+        )
     return remote
 
 
@@ -193,7 +243,11 @@ def compensation_name(value: str) -> bool:
 def require_profile(profile: dict | None) -> dict:
     current = current_profile()
     if current is None or (profile is not None and profile != current):
-        raise GitWorktreeError("工作区位于其他执行节点，请连接该工作区的节点后重试。", status_code=503)
+        raise GitWorktreeError(
+            "工作区位于其他执行节点，请连接该工作区的节点后重试。",
+            status_code=503,
+            code="WORKSPACE_AGENT_MISMATCH",
+        )
     return current
 
 

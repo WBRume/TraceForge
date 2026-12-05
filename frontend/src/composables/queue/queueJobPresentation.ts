@@ -1,4 +1,5 @@
 import type { QueueJobItem, QueueSource } from '@/types/queue'
+import { awaitsWorkspaceResult, workspaceFailureText } from './workspaceProvisionFailure'
 import { taskDisplayStatus, taskStatusKey, type TaskInterruptKind } from '@/utils/taskStatus'
 
 type TranslateFn = (key: string, values?: Record<string, unknown>) => string
@@ -117,7 +118,10 @@ export const queueStageLabel = (item: QueueJobItem, t: TranslateFn): string => {
   const stageCode = normalizeCode(item.stage || item.status)
   if (isWorkspaceCreation(item)) {
     if (item.status === 'SUCCESS') return t('workspaces.queue.stage.workspace_created')
-    if (item.status === 'FAILED') return t('workspaces.queue.stage.workspace_create_failed')
+    if (item.status === 'FAILED') {
+      const phase = STAGE_KEY_MAP[normalizeCode(item.failure?.stage)]
+      return t(phase || 'workspaces.queue.stage.workspace_create_failed')
+    }
     if (stageCode === 'RESULT_COMMITTED') return t('workspaces.queue.stage.finalizing_workspace')
   }
   const key = STAGE_KEY_MAP[stageCode]
@@ -128,7 +132,24 @@ export const queueStageLabel = (item: QueueJobItem, t: TranslateFn): string => {
   return t('workspaces.queue.stage.unknown')
 }
 
-export const queueJobMessage = (item: QueueJobItem): string => {
+export const queueJobStatusLabel = (item: QueueJobItem, t: TranslateFn): string =>
+  awaitsWorkspaceResult(item.failure)
+    ? t('workspaces.queue.workspace_failure.awaiting')
+    : queueStatusLabel(item.status, t, item.interrupt_kind)
+
+export const queueJobStatusClass = (item: QueueJobItem): string => {
+  if (awaitsWorkspaceResult(item.failure)) return 'status-pending'
+  return item.interrupt_kind === 'ABNORMAL' ? 'status-failed' : `status-${item.status.toLowerCase()}`
+}
+
+export const queueJobRetryLabel = (item: QueueJobItem, t: TranslateFn): string =>
+  t(awaitsWorkspaceResult(item.failure) ? 'workspaces.queue.workspace_failure.resume' : 'workspaces.queue.actions.retry')
+
+export const queueJobMessage = (item: QueueJobItem, t: TranslateFn): string => {
+  if (item.failure) {
+    const { title, subject } = workspaceFailureText(item.failure, t)
+    return subject ? `${title} · ${subject}` : title
+  }
   if (item.error_message) return item.error_message
   if (isWorkspaceCreation(item) && (item.status === 'SUCCESS' || normalizeCode(item.stage) === 'RESULT_COMMITTED')) {
     return ''

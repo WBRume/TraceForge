@@ -636,6 +636,8 @@ def create_workspace(
     project_name: str | None = None,
     product_name: str | None = None,
     provision_job_id: str | None = None,
+    workspace_creation_key: str | None = None,
+    workspace_operation_key: str | None = None,
 ) -> Workspace:
     if product_ids and len(product_ids) > 1:
         raise ValueError("workspace can only select one product")
@@ -649,7 +651,7 @@ def create_workspace(
     # 工作区根目录配置项：为空保持原有逻辑；非空时填充默认路径并限制在 根目录/workspace 之内
     normalized_project_path = apply_workspace_root_dir_policy(db, name, normalized_project_path)
     if host_profile and db.query(Workspace.id).filter_by(project_path=normalized_project_path).first():
-        raise git_worktree_service.GitWorktreeError("工作区已绑定该目录。")
+        raise git_worktree_service.GitWorktreeError("工作区已绑定该目录。", code="WORKSPACE_PATH_CONFLICT")
 
     def _slugify_unique(slug: str, seen: set) -> str:
         candidate = slug
@@ -696,12 +698,16 @@ def create_workspace(
             owner_id=user.id,
         )
         if host_profile and provision_job_id:
-            workspace.id = str(uuid5(NAMESPACE_URL, f"workspace:{provision_job_id}"))
+            workspace.id = str(uuid5(NAMESPACE_URL, f"workspace:{workspace_creation_key or provision_job_id}"))
         db.add(workspace)
         db.flush()
         if host_profile:
             _prepare_unbound_workspace(
-                host_profile, normalized_project_path, normalized_git_repo_url, provision_job_id, workspace.id
+                host_profile,
+                normalized_project_path,
+                normalized_git_repo_url,
+                workspace_operation_key or provision_job_id,
+                workspace.id,
             )
 
     _record_workspace_storage(workspace, host_profile)

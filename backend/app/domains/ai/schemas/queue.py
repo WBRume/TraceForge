@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.domains.workflow.schemas.provision_failure import WorkspaceProvisionFailure
 from app.protocols.base import Contract
 
 from .job_result import JobCompletion
@@ -46,6 +47,7 @@ class QueueJobItem(BaseModel):
     stage: str | None = None
     message: str | None = None
     error_message: str | None = None
+    failure: WorkspaceProvisionFailure | None = None
     workspace_id: str | None = None
     task_id: str | None = None
     creator_id: str

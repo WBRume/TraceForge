@@ -1694,6 +1694,139 @@
         "open_skill": "打开 Skill 编辑器",
         "open_case": "打开案例"
       },
+      "workspace_failure": {
+        "awaiting": "结果待确认",
+        "resume": "继续此操作",
+        "resume_hint": "点击「继续此操作」可查询或恢复本次仓库准备。",
+        "repository_branch": "仓库 {repository} · 分支或标签 {branch}",
+        "duration": "时限 {seconds} 秒",
+        "reasons": {
+          "queue_timeout": {
+            "title": "等待执行队列超时",
+            "message": "工作区创建长时间没有获得执行名额，请稍后重试。"
+          },
+          "lock_timeout": {
+            "title": "等待仓库锁超时",
+            "message": "仓库可能正在被其他任务使用，请稍后重试。"
+          },
+          "busy": {
+            "title": "执行节点资源正忙",
+            "message": "节点还未取得本次操作所需的资源，请稍后重试。"
+          },
+          "receipt_timeout": {
+            "title": "等待执行节点回执超时",
+            "message": "服务端已结束本次等待，节点上的仓库准备可能仍在执行。"
+          },
+          "unconfirmed": {
+            "title": "执行结果待确认",
+            "message": "仓库准备操作没有可确认的结果，执行节点可能还在处理。"
+          },
+          "node_connect_timeout": {
+            "title": "连接执行节点超时",
+            "message": "服务端未能及时连接执行节点，请检查节点和网络后重试。"
+          },
+          "node_timeout": {
+            "title": "等待执行节点回复超时",
+            "message": "执行节点未能及时回复，请稍后重试。"
+          },
+          "node_unreachable": {
+            "title": "无法连接执行节点",
+            "message": "请检查执行节点是否在线，以及服务端到节点的网络是否正常。"
+          },
+          "node_response": {
+            "title": "执行节点回复异常",
+            "message": "执行节点返回了无效结果，请稍后重试。"
+          },
+          "node_auth": {
+            "title": "执行节点认证失败",
+            "message": "请联系管理员检查服务端使用的节点凭证。"
+          },
+          "node_config": {
+            "title": "执行节点配置不匹配",
+            "message": "请联系管理员核对工作区所属节点与存储配置。"
+          },
+          "incomplete": {
+            "title": "仓库准备结果不完整",
+            "message": "执行节点未返回完整的仓库准备结果，请重试。"
+          },
+          "path_conflict": {
+            "title": "工作区目录已被占用",
+            "message": "请选择其他工作区目录。"
+          },
+          "disk_full": {
+            "title": "磁盘空间或配额不足",
+            "message": "请先释放执行节点的存储空间，或请管理员调整配额。"
+          },
+          "storage_access": {
+            "title": "工作区目录写入权限不足",
+            "message": "请联系管理员检查执行节点的目录权限。"
+          },
+          "storage": {
+            "title": "工作区存储读写失败",
+            "message": "请联系管理员检查执行节点上的存储。"
+          },
+          "invalid": {
+            "title": "工作区创建参数有误",
+            "message": "请检查工作区创建参数。"
+          },
+          "clone_timeout": {
+            "title": "Git 克隆超时",
+            "message": "执行节点未在时限内下载完仓库。请检查节点到 Git 远端的网络和仓库大小。"
+          },
+          "fetch_timeout": {
+            "title": "Git 拉取超时",
+            "message": "执行节点未在时限内更新仓库。请检查节点到 Git 远端的网络。"
+          },
+          "git_timeout": {
+            "title": "Git 命令执行超时",
+            "message": "执行节点上的 Git 命令未在时限内完成。"
+          },
+          "git_auth": {
+            "title": "Git 仓库认证失败",
+            "message": "请检查仓库凭证，以及执行节点是否有读取仓库的权限。"
+          },
+          "git_repository": {
+            "title": "找不到远端仓库",
+            "message": "请检查仓库地址和访问权限，私有仓库在无权限时也可能返回不存在。"
+          },
+          "git_ref": {
+            "title": "找不到所选分支或标签",
+            "message": "请核对所选版本是否仍存在于远端。"
+          },
+          "git_network": {
+            "title": "无法稳定连接 Git 远端",
+            "message": "请检查仓库地址、网络或证书配置。"
+          },
+          "git_remote": {
+            "title": "仓库关联的远端地址不一致",
+            "message": "请核对工作区绑定的仓库与目录内的仓库地址。"
+          },
+          "git_lfs": {
+            "title": "仓库包含 Git LFS",
+            "message": "请选择不含 Git LFS 文件的分支或仓库。"
+          },
+          "git_submodule": {
+            "title": "仓库包含 Git 子模块",
+            "message": "请选择不含 Git 子模块的分支或仓库。"
+          },
+          "git_symlink": {
+            "title": "仓库包含越界符号链接",
+            "message": "请修正指向工作区之外或 Git 控制目录的符号链接。"
+          },
+          "git_unavailable": {
+            "title": "执行节点无法启动 Git",
+            "message": "请联系管理员检查节点上的 Git 安装。"
+          },
+          "git_error": {
+            "title": "Git 仓库准备失败",
+            "message": "请检查仓库连接、访问权限及所选分支。"
+          },
+          "unknown": {
+            "title": "工作区准备失败",
+            "message": "请查看失败阶段或联系管理员。"
+          }
+        }
+      },
       "action_failed": "队列操作失败，请稍后重试。",
       "prev_page": "上一页",
       "next_page": "下一页",

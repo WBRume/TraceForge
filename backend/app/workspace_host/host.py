@@ -148,10 +148,18 @@ class WorkspaceHost:
         try:
             with self._reserve_bases(locations) as reserved, ExitStack() as fallback:
                 try:
-                    yield [
-                        self._prepare_entry(item, url, rel, base, checkout, (pins or {}).get(rel), owned, fallback)
-                        for item, url, rel, base in reserved
-                    ]
+                    entries = []
+                    for item, url, rel, base in reserved:
+                        try:
+                            entries.append(
+                                self._prepare_entry(
+                                    item, url, rel, base, checkout, (pins or {}).get(rel), owned, fallback
+                                )
+                            )
+                        except GitWorktreeError as exc:
+                            exc.repository = rel
+                            raise
+                    yield entries
                 except BaseException:
                     if not self.pool:
                         for base in reversed(owned):
@@ -189,7 +197,7 @@ class WorkspaceHost:
         with self.layout.lock("workspace-path", os.path.normcase(str(workspace))):
             previous = read_json(record)
             if previous and previous["workspace_id"] != owner:
-                raise GitWorktreeError("工作区目录仍属于其他工作区。", status_code=409)
+                raise GitWorktreeError("工作区目录仍属于其他工作区。", status_code=409, code="WORKSPACE_PATH_CONFLICT")
             if previous and previous["sources"] == requested and workspace.is_dir():
                 return previous["entries"]
             had_directory = workspace.exists()

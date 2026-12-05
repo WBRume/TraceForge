@@ -15,14 +15,17 @@ import {
 import {
   queueJobDescription,
   queueJobMessage,
+  queueJobRetryLabel,
+  queueJobStatusClass,
+  queueJobStatusLabel,
   queueJobTypeLabel,
   queueOpenActionLabel,
   queueScopeLabel,
   queueSourceLabel,
   queueStageLabel,
-  queueStatusLabel,
   shortQueueId,
 } from '@/composables/queue/queueJobPresentation'
+import { workspaceFailureText } from '@/composables/queue/workspaceProvisionFailure'
 import type { QueueJobItem, QueueSource } from '@/types/queue'
 import { acceptsJobSnapshot } from '@/utils/jobSnapshot'
 
@@ -44,7 +47,8 @@ let disposed = false
 const source = computed(() => String(route.params.source || '').trim() as QueueSource)
 const jobId = computed(() => String(route.params.jobId || '').trim())
 const progress = computed(() => Math.max(0, Math.min(100, Number(job.value?.progress || 0))))
-const jobMessage = computed(() => job.value ? queueJobMessage(job.value) : '')
+const jobMessage = computed(() => job.value ? queueJobMessage(job.value, t) : '')
+const failure = computed(() => job.value?.failure ? workspaceFailureText(job.value.failure, t) : null)
 
 const isSupportedSource = computed(() => ['provision', 'bootstrap', 'skill_analysis', 'agent'].includes(source.value))
 
@@ -214,7 +218,7 @@ watch(
             :disabled="isActionLoading('retry')"
             @click="runAction('retry')"
           >
-            {{ $t('workspaces.queue.actions.retry') }}
+            {{ queueJobRetryLabel(job, t) }}
           </button>
           <button
             v-if="job.actions?.can_open"
@@ -244,8 +248,8 @@ watch(
           <!-- Hero Progress Card -->
           <section class="hero-card glass-panel">
             <div class="hero-top">
-              <span class="queue-status-hero" :class="job.interrupt_kind === 'ABNORMAL' ? 'status-failed' : `status-${job.status.toLowerCase()}`">
-                {{ queueStatusLabel(job.status, t, job.interrupt_kind) }}
+              <span class="queue-status-hero" :class="queueJobStatusClass(job)">
+                {{ queueJobStatusLabel(job, t) }}
               </span>
               <span class="hero-stage">{{ queueStageLabel(job, t) }}</span>
             </div>
@@ -257,7 +261,23 @@ watch(
               <div class="progress-text">{{ progress }}%</div>
             </div>
 
-            <div v-if="jobMessage" class="hero-message" :class="{ 'is-error': !!job.error_message }">
+            <div
+              v-if="failure"
+              class="hero-message"
+              :class="failure.awaiting ? 'is-awaiting' : 'is-error'"
+              :role="failure.awaiting ? 'status' : 'alert'"
+            >
+              <p class="failure-title">{{ failure.title }}</p>
+              <p>{{ failure.message }}</p>
+              <p v-if="failure.subject || failure.duration" class="failure-context">
+                <span v-if="failure.subject">{{ failure.subject }}</span>
+                <span v-if="failure.duration">{{ failure.duration }}</span>
+              </p>
+              <p v-if="failure.awaiting && job.actions?.can_retry">
+                {{ $t('workspaces.queue.workspace_failure.resume_hint') }}
+              </p>
+            </div>
+            <div v-else-if="jobMessage" class="hero-message" :class="{ 'is-error': !!job.error_message }">
               <p>{{ jobMessage }}</p>
             </div>
           </section>
@@ -311,6 +331,16 @@ watch(
                 <span class="term-prompt">❯</span>
                 <span class="term-key">TASK_ID</span>
                 <span class="term-val">{{ job.task_id || '-' }}</span>
+              </div>
+              <div v-if="job.failure?.code" class="term-line">
+                <span class="term-prompt">❯</span>
+                <span class="term-key">ERROR_CODE</span>
+                <span class="term-val">{{ job.failure.code }}</span>
+              </div>
+              <div v-if="job.failure?.operation_id" class="term-line">
+                <span class="term-prompt">❯</span>
+                <span class="term-key">OPERATION_ID</span>
+                <span class="term-val">{{ job.failure.operation_id }}</span>
               </div>
             </div>
           </section>
@@ -546,6 +576,24 @@ watch(
   background: #fef2f2;
   border-left-color: #ef4444;
   color: #991b1b;
+}
+
+.hero-message.is-awaiting {
+  background: #fffbeb;
+  border-left-color: #d97706;
+  color: #854d0e;
+}
+
+.failure-title {
+  font-weight: 700;
+  margin-bottom: 0.35rem;
+}
+
+.failure-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  font-size: 0.85rem;
 }
 
 /* Business Context Card */

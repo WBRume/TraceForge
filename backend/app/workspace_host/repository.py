@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from app.config import settings
 from app.core.filesystem import remove_owned_directory
+from app.core.git_failures import failure_code, redact, timeout_code
 from app.core.subprocess_runner import ProcessTimeoutError, run_git
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
@@ -35,17 +36,23 @@ def git_result(root: Path | str, *args: str, data: bytes | None = None, env=None
             env_extra=env,
             timeout_seconds=settings.GIT_CLONE_TIMEOUT_SECONDS if args[0] == "clone" else None,
         )
-    except (OSError, ProcessTimeoutError) as exc:
-        raise GitWorktreeError(f"Git 操作失败 ({args[0]})") from exc
+    except ProcessTimeoutError as exc:
+        raise GitWorktreeError(
+            f"Git 操作超时（{args[0]}，{exc.timeout_seconds:g} 秒）。",
+            status_code=504,
+            code=timeout_code(args[0]),
+            timeout_seconds=exc.timeout_seconds,
+        ) from exc
+    except OSError as exc:
+        code = "GIT_UNAVAILABLE" if isinstance(exc, FileNotFoundError) else failure_code(str(exc))
+        raise GitWorktreeError(f"Git 无法执行（{args[0]}）。", status_code=500, code=code) from exc
 
 
 def git_bytes(root: Path | str, *args: str, data: bytes | None = None, env=None) -> bytes:
     result = git_result(root, *args, data=data, env=env)
     if result.returncode:
         detail = result.stderr.decode("utf-8", "replace").strip()[-900:]
-        # Avoid reflecting HTTP userinfo into API responses or operation logs.
-        detail = re.sub(r"(https?://)[^/\s@]+@", r"\1", detail)
-        raise GitWorktreeError(f"Git 操作失败 ({args[0]})：{detail}")
+        raise GitWorktreeError(f"Git 操作失败 ({args[0]})：{redact(detail)}", code=failure_code(detail))
     return result.stdout
 
 
@@ -67,10 +74,10 @@ def validate_commit(root: str, sha: str, *, guard_links: bool = False) -> None:
         header, name = row.split(b"\t", 1)
         mode, _, oid, size = header.split()
         if mode == b"160000":
-            raise GitWorktreeError(SUBMODULE_ERROR, status_code=422)
+            raise GitWorktreeError(SUBMODULE_ERROR, status_code=422, code="GIT_SUBMODULE_UNSUPPORTED")
         basename = name.rsplit(b"/", 1)[-1]
         if basename == b".lfsconfig":
-            raise GitWorktreeError(LFS_ERROR, status_code=422)
+            raise GitWorktreeError(LFS_ERROR, status_code=422, code="GIT_LFS_UNSUPPORTED")
         if mode == b"120000":
             if guard_links:
                 git_link_target = git_bytes(root, "cat-file", "blob", oid.decode())
@@ -83,7 +90,11 @@ def validate_commit(root: str, sha: str, *, guard_links: bool = False) -> None:
                     or destination.startswith(b"../")
                     or b".git" in destination.lower().split(b"/")
                 ):
-                    raise GitWorktreeError("仓库包含指向任务目录外或 Git 控制目录的符号链接。", status_code=422)
+                    raise GitWorktreeError(
+                        "仓库包含指向任务目录外或 Git 控制目录的符号链接。",
+                        status_code=422,
+                        code="GIT_UNSAFE_SYMLINK",
+                    )
             continue
         if basename == b".gitattributes" or (size.isdigit() and int(size) <= 1024):
             candidates[oid] = candidates.get(oid, False) or basename == b".gitattributes"
@@ -133,7 +144,7 @@ def _validate_blobs(root: str, candidates: dict[bytes, bool]) -> None:
 def _reject_blob(flags: tuple[bool, bool], attributes: bool) -> None:
     pointer, filter_lfs = flags
     if pointer or (attributes and filter_lfs):
-        raise GitWorktreeError(LFS_ERROR, status_code=422)
+        raise GitWorktreeError(LFS_ERROR, status_code=422, code="GIT_LFS_UNSUPPORTED")
 
 
 def allowed_url(layout: Layout, value: str) -> str:
@@ -184,7 +195,7 @@ def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
                 remove_owned_directory(temporary)
     origin = git(path, "config", "--local", "--get", "remote.origin.url")
     if repo_key(origin) != repo_key(url):
-        raise GitWorktreeError("工作区仓库的远端地址与绑定不一致。")
+        raise GitWorktreeError("工作区仓库的远端地址与绑定不一致。", code="GIT_REMOTE_MISMATCH")
     return created
 
 

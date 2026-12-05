@@ -23,7 +23,7 @@ from app.domains.skill.services import skill_analysis_service
 from app.domains.task.models.task import SddTask
 from app.domains.task.models.task_cli_bootstrap import SddTaskCliBootstrap
 from app.domains.workflow.models.provision_job import ProvisionJobType, SddProvisionJob
-from app.domains.workflow.services import provision_job_service
+from app.domains.workflow.services import provision_job_service, workspace_failure
 from app.domains.workspace.services import workspace_service
 
 QUEUE_SOURCE_PROVISION = "provision"
@@ -488,6 +488,13 @@ def _present_job(db: Session, job: SddAiJob, user_id: str) -> QueueJobItem:  # n
             and not job.cancel_requested_at
             and not job.completion_json
         )
+    issue = (
+        workspace_failure.from_job(job.result_json, job.error_message, stage=job.stage)
+        if source == QUEUE_SOURCE_PROVISION
+        and job_type == ProvisionJobType.CREATE_WORKSPACE.value
+        and status == "FAILED"
+        else None
+    )
     return QueueJobItem(
         source=source,
         job_id=job.id,
@@ -497,7 +504,8 @@ def _present_job(db: Session, job: SddAiJob, user_id: str) -> QueueJobItem:  # n
         progress=int(job.progress or 0),
         stage=job.stage,
         message=job.message,
-        error_message=job.error_message,
+        error_message=workspace_failure.message_for_job(issue) if issue else job.error_message,
+        failure=issue,
         workspace_id=job.workspace_id,
         task_id=task_id,
         creator_id=job.creator_id,

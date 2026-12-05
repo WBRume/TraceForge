@@ -13,6 +13,16 @@ export type QueueJobActions = {
   can_open: boolean
 }
 
+export type WorkspaceProvisionFailure = {
+  code: string
+  stage?: string | null
+  repository?: string | null
+  branch?: string | null
+  operation_id?: string | null
+  timeout_seconds?: number | null
+  message: string
+}
+
 export type QueueJobItem = {
   source: QueueSource
   job_id: string
@@ -23,6 +33,7 @@ export type QueueJobItem = {
   stage?: string | null
   message?: string | null
   error_message?: string | null
+  failure?: WorkspaceProvisionFailure | null
   workspace_id?: string | null
   task_id?: string | null
   creator_id: string
