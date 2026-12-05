@@ -166,7 +166,7 @@ def test_another_desktop_cannot_submit_using_same_user(collaboration_db):
 @pytest.mark.parametrize("phase", ["READY", "DELIVERY_PENDING", "CONFLICT_PENDING", "RECOVERY_REQUIRED"])
 def test_cloud_message_uses_fixed_server_code_without_a_desktop_lease(collaboration_db, phase):
     from app.domains.workspace_collaboration.models import CollaborationHandoff
-    from app.domains.workspace_collaboration.schemas import EnableRequest
+    from app.domains.workspace_collaboration.schemas import DriverOperation
 
     db = collaboration_db
     state = db.get(CollaborationState, "t")
@@ -184,7 +184,7 @@ def test_cloud_message_uses_fixed_server_code_without_a_desktop_lease(collaborat
         db,
         db.get(SddTask, "t"),
         "u",
-        EnableRequest(operation_id="connect", client_id="desktop", instance_id="instance"),
+        DriverOperation(operation_id="connect", client_id="desktop", instance_id="instance"),
     )
     assert db.get(TaskChatSubmission, result["id"]).status == "PREPARING"
     state.lease_expires_at = datetime.utcnow() - timedelta(minutes=5)

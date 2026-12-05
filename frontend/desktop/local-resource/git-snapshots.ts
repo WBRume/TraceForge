@@ -78,8 +78,70 @@ function repoState(root: string, repo: string, destination: string): Repo {
 }
 
 export interface CapturedBlob { git_dir: string; oid: string; size: number; sha256: string; content: string }
-export interface PreparedGitImport { input: number; marks: string; digests: ReadonlyMap<string, Omit<CapturedBlob, 'git_dir'>> }
-export interface GitCaptureOptions { modes?: Map<string, string>; stats?: ReadonlyMap<string, fs.Stats>; prepared?: PreparedGitImport; rejectLinks?: boolean; forceContent?: boolean; changedPaths?: ReadonlySet<string>; onBlobs?: (blobs: CapturedBlob[]) => void }
+type CommitIndex = { index: string; objects: string; oidLength: number; tree?: string; names: Iterable<string>; bytes: number }
+export interface GitCaptureOptions { modes?: Map<string, string>; stats?: ReadonlyMap<string, fs.Stats>; commit?: CommitIndex; rejectLinks?: boolean; forceContent?: boolean; changedPaths?: ReadonlySet<string>; onBlobs?: (blobs: CapturedBlob[]) => void }
+
+function copyImmutableObject(source: string, destination: string) {
+  if (fs.existsSync(destination)) return
+  try { fs.linkSync(source, destination) }
+  catch (error: any) {
+    if (error.code !== 'EXDEV') throw error
+    fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE)
+  }
+}
+
+function configureShadow(directory: string, cwd: string, rejectLinks: boolean) {
+  const quotedRoot = '"' + cwd.replace(/[\\"\n\t\b]/g, value => ({ '\\': '\\\\', '"': '\\"', '\n': '\\n', '\t': '\\t', '\b': '\\b' })[value]!) + '"'
+  fs.appendFileSync(path.join(directory, 'config'), `\n[core]\n bare = false\n worktree = ${quotedRoot}\n autocrlf = false\n symlinks = ${rejectLinks && process.platform === 'win32' ? 'false' : 'true'}\n longpaths = true\n fsmonitor = false\n untrackedCache = true\n[index]\n version = 4\n threads = true\n[gc]\n auto = 0\n`)
+  fs.writeFileSync(path.join(directory, 'info/attributes'), '* -text -filter -ident -working-tree-encoding -eol\n')
+}
+
+/** Seed a task-private index and refs with links to an already verified immutable cut. */
+export function seedCommitPart(root: string, store: string, ref: string, seed: Part): Part {
+  const shadow = path.join(store, 'shadow'), gitDir = path.join(shadow, hash('.').slice(0, 24))
+  const retained = 'refs/workspace/collaboration/trees/' + seed.tree
+  fs.mkdirSync(shadow, { recursive: true })
+  if (!fs.existsSync(gitDir)) {
+    const pending = fs.mkdtempSync(path.toNamespacedPath(path.join(shadow, '.seed-')))
+    try {
+      for (const directory of ['info', 'objects/info', 'objects/pack']) fs.mkdirSync(path.join(pending, directory), {recursive: true})
+      const format = seed.tree.length === 64 ? 'repositoryformatversion = 1\n[extensions]\n objectformat = sha256' : 'repositoryformatversion = 0'
+      fs.writeFileSync(path.join(pending, 'config'), '[core]\n ' + format + '\n')
+      fs.writeFileSync(path.join(pending, 'HEAD'), 'ref: refs/heads/workspace\n')
+      configureShadow(pending, root, true)
+      fs.copyFileSync(path.join(seed.git_dir, 'index'), path.join(pending, 'index'))
+      for (const shard of fs.readdirSync(path.join(seed.git_dir, 'objects'))) {
+        if (shard !== 'pack' && !/^[a-f0-9]{2}$/.test(shard)) continue
+        const destination = path.join(pending, 'objects', shard)
+        fs.mkdirSync(destination, { recursive: true })
+        for (const file of fs.readdirSync(path.join(seed.git_dir, 'objects', shard))) {
+          if (shard === 'pack' && !/^pack-[a-f0-9]+\.(pack|idx)$/.test(file)) continue
+          copyImmutableObject(path.join(seed.git_dir, 'objects', shard, file), path.join(destination, file))
+        }
+      }
+      writeJson(path.join(pending, 'owner.json'), { root, relative: '.' })
+      atomic(path.join(pending, retained), seed.tree + '\n')
+      atomic(path.join(pending, ref), seed.tree + '\n')
+      fs.renameSync(pending, gitDir)
+    } finally { fs.rmSync(pending, { recursive: true, force: true }) }
+  } else {
+    const owner = readJson(path.join(gitDir, 'owner.json'))
+    if (owner.root !== root || owner.relative !== '.' || fs.readFileSync(path.join(gitDir, retained), 'utf8').trim() !== seed.tree
+      || fs.existsSync(path.join(gitDir, 'objects/info/alternates'))) fail('SNAPSHOT_INDEX_INVALID')
+  }
+  return {relative: '.', git_dir: gitDir, tree: seed.tree, ref}
+}
+
+function compactSourcePacks(roots: string[], rawBytes: number) {
+  let packed = 0
+  for (const root of roots) {
+    const pack = path.join(root, 'pack')
+    if (fs.existsSync(pack)) for (const name of fs.readdirSync(pack)) {
+      if (name.endsWith('.pack')) packed += fs.statSync(path.join(pack, name)).size
+    }
+  }
+  return packed <= rawBytes * 2 + 8 * 1024 * 1024
+}
 /** Update only the journal's paths; read-tree anchors a shared rollback index to the known cut. */
 export function capturePartPaths(root: string, part: Part, existing: string[], removed: string[], options: GitCaptureOptions, retain = true): Part {
   const cwd = part.relative === '.' ? root : safe(root, part.relative)
@@ -98,18 +160,18 @@ export function capturePart(root: string, store: string, relative: string, sourc
   const directory = path.join(store, 'shadow', hash(relative).slice(0, 24))
   const run = (args: string[], input?: Buffer) => shadowGit(directory, ['--work-tree=' + cwd, '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'core.attributesFile=', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=', ...args], input)
   const cold = !fs.existsSync(directory)
+  const commit = options.commit
   let sourceObjects: string | undefined
   if (cold) {
-    const sourceInfo = source ? git(source, ['rev-parse', '--show-object-format', '--path-format=absolute', '--git-path', 'objects', '--git-path', 'index']).toString().trimEnd().split('\n') : null
+    const sourceInfo = commit ? [commit.oidLength === 64 ? 'sha256' : 'sha1', commit.objects, commit.index]
+      : source ? git(source, ['rev-parse', '--show-object-format', '--path-format=absolute', '--git-path', 'objects', '--git-path', 'index']).toString().trimEnd().split('\n') : null
     const format = sourceInfo?.[0] ?? 'sha1'
     sourceObjects = sourceInfo?.[1]
     fs.mkdirSync(directory, { recursive: true })
     run(['init', '--object-format=' + format, '.'])
     // This newly created private config has one owner. Write its settings in a
     // single append instead of starting Git once per key for every repository.
-    const quotedRoot = '"' + cwd.replace(/[\\"\n\t\b]/g, value => ({ '\\': '\\\\', '"': '\\"', '\n': '\\n', '\t': '\\t', '\b': '\\b' })[value]!) + '"'
-    fs.appendFileSync(path.join(directory, 'config'), `\n[core]\n bare = false\n worktree = ${quotedRoot}\n autocrlf = false\n symlinks = ${options.rejectLinks && process.platform === 'win32' ? 'false' : 'true'}\n longpaths = true\n fsmonitor = false\n untrackedCache = true\n[index]\n version = 4\n threads = true\n[gc]\n auto = 0\n`)
-    fs.writeFileSync(path.join(directory, 'info/attributes'), '* -text -filter -ident -working-tree-encoding -eol\n')
+    configureShadow(directory, cwd, Boolean(options.rejectLinks))
     if (source) {
       const objects = sourceObjects!
       fs.writeFileSync(path.join(directory, 'objects/info/alternates'), objects.replaceAll('\\', '/') + '\n')
@@ -124,16 +186,17 @@ export function capturePart(root: string, store: string, relative: string, sourc
     if (!fs.existsSync(path.join(directory, 'index'))) run(['read-tree', '--empty'])
     writeJson(path.join(directory, 'owner.json'), { root, relative })
   } else {
+    if (commit) fail('SNAPSHOT_INDEX_INVALID')
     const owner = readJson(path.join(directory, 'owner.json'))
     if (owner.root !== root || owner.relative !== relative || !fs.existsSync(path.join(directory, 'index')) || fs.existsSync(path.join(directory, 'objects/info/alternates'))) fail('SNAPSHOT_INDEX_INVALID')
   }
   if (!cold && options.rejectLinks && process.platform === 'win32') run(['config', '--replace-all', 'core.symlinks', 'false'])
-  const rows = run(['ls-files', '--stage', '-z']).toString().split('\0').filter(Boolean).map(row => {
+  const rows = commit ? [] : run(['ls-files', '--stage', '-z']).toString().split('\0').filter(Boolean).map(row => {
     const i = row.indexOf('\t'); return [row.slice(0, i).split(' '), row.slice(i + 1)] as const
   })
   if (rows.some(([header]) => header[2] !== '0')) fail('SNAPSHOT_INDEX_CONFLICT')
-  const names = rows.map(([, name]) => name), selected = new Set(protectedPaths)
-  if (cold && names.length) {
+  const names = commit ? [...commit.names] : rows.map(([, name]) => name), selected = new Set(protectedPaths)
+  if (cold && names.length && !commit) {
     run(['update-index', '--no-assume-unchanged', '--no-skip-worktree', '-z', '--stdin'], nul(names))
   }
   const remove = new Set(names.filter(name => !selected.has(name)))
@@ -155,33 +218,23 @@ export function capturePart(root: string, store: string, relative: string, sourc
     }
   }
   if (remove.size) run(['update-index', '--force-remove', '-z', '--stdin'], nul(remove))
-  const dirty = cold && options.rejectLinks ? new Set<string>() : new Set(run(['diff-files', '--name-only', '-z']).toString().split('\0').filter(Boolean))
+  const dirty = commit || (cold && options.rejectLinks) ? new Set<string>() : new Set(run(['diff-files', '--name-only', '-z']).toString().split('\0').filter(Boolean))
   const remaining = new Set(names.filter(name => !remove.has(name)))
   const hinted = (name: string) => {
     if (!options.changedPaths?.size) return false
     const parts = name.split('/')
     return parts.some((_, index) => options.changedPaths!.has(parts.slice(0, index + 1).join('/')))
   }
-  const changed = protectedPaths.filter(name => (cold && options.rejectLinks) || dirty.has(name) || !remaining.has(name) || hinted(name))
+  const changed = commit ? [] : protectedPaths.filter(name => (cold && options.rejectLinks) || dirty.has(name) || !remaining.has(name) || hinted(name))
   const indexed = cold ? new Map(rows.map(([header, name]) => [name, `${header[0]} ${header[1]}`])) : undefined
-  if (cold && options.prepared && options.rejectLinks && indexed) {
-    // Reuse compressed bytes for precisely the blobs proved equal by the raw
-    // readers. This pack contains the selected cut, without repository history.
-    const reusable = protectedPaths.map(name => options.prepared!.digests.get(name)!)
-      .filter((blob, i) => indexed.get(protectedPaths[i])?.split(' ')[1] === blob.oid)
-    if (reusable.length > 500 || reusable.reduce((sum, blob) => sum + blob.size, 0) > 8 * 1024 * 1024) {
-      run(['-c', 'core.fsync=committed', 'pack-objects', '--non-empty', '--window=0', '--compression=1',
-        path.join(directory, 'objects/pack/pack').replaceAll('\\', '/')], Buffer.from([...new Set(reusable.map(blob => blob.oid))].join('\n') + '\n'))
-    }
-  }
-  const captured = options.prepared && protectedPaths.length ? importPrepared(directory, protectedPaths, run, options, indexed)
-    : changed.length ? importBlobs(cwd, directory, changed, run, options, indexed) : []
+  const captured = changed.length ? importBlobs(cwd, directory, changed, run, options, indexed) : []
   // Windows Git uses creation time for index ctime. A restored mtime can hide a write;
   // authority may require Git itself to refresh bytes, with private attributes disabling filters.
   if (options.forceContent && protectedPaths.length) run(['add', '--renormalize', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], nul(protectedPaths))
-  run(['update-index', '--refresh'])
-  const tree = protectedPaths.length ? run(['write-tree']).toString().trim() : run(['hash-object', '-t', 'tree', '-w', '--stdin'], Buffer.alloc(0)).toString().trim()
-  run(['update-ref', ref, tree])
+  if (!commit) run(['update-index', '--refresh'])
+  const tree = commit?.tree ?? (protectedPaths.length ? run(['write-tree']).toString().trim()
+    : run(['hash-object', '-t', 'tree', '-w', '--stdin'], Buffer.alloc(0)).toString().trim())
+  if (!commit) run(['update-ref', ref, tree])
   if (cold && source) {
     const roots = [sourceObjects!, ...text(source, 'count-objects', '-v').split('\n').filter(line => line.startsWith('alternate: ')).map(line => line.slice(11))]
     const target = path.join(directory, 'objects')
@@ -192,8 +245,11 @@ export function capturePart(root: string, store: string, relative: string, sourc
       const imported = new Set(captured.map(blob => blob.oid))
       const trees = text(directory, '--git-dir=.', 'rev-list', '--objects', '--no-object-names', tree).split('\n').filter(oid => !imported.has(oid))
       if (trees.length) run(['pack-objects', '--non-empty', '--window=0', path.join(directory, 'objects/pack/pack').replaceAll('\\', '/')], Buffer.from(trees.join('\n') + '\n'))
-    } else if (roots.some(root => fs.statSync(root).dev !== fs.statSync(target).dev)) run(['repack', '-a', '-d', '--window=0'])
-    else {
+    } else if (roots.some(root => fs.statSync(root).dev !== fs.statSync(target).dev) && !(commit
+      && compactSourcePacks(roots, commit.bytes))) {
+      if (commit) run(['update-ref', ref, tree])
+      run(['repack', '-a', '-d', '--window=0'])
+    } else {
       // Copied cache-tree entries can reference source trees, not just blobs.
       const needed = new Set(run(['rev-list', '--objects', '--no-object-names', tree]).toString().trim().split('\n'))
       for (const sourceRoot of roots) {
@@ -201,14 +257,14 @@ export function capturePart(root: string, store: string, relative: string, sourc
         if (fs.existsSync(packRoot)) for (const name of fs.readdirSync(packRoot)) {
           if (!name.startsWith('pack-') || !/\.(pack|idx)$/.test(name)) continue
           const destination = path.join(target, 'pack', name)
-          if (!fs.existsSync(destination)) fs.linkSync(path.join(packRoot, name), destination)
+          copyImmutableObject(path.join(packRoot, name), destination)
         }
         for (const prefix of new Set([...needed].map(oid => oid.slice(0, 2)))) {
           const shard = path.join(sourceRoot, prefix)
           if (!fs.existsSync(shard)) continue
           for (const name of fs.readdirSync(shard)) if (needed.has(prefix + name)) {
             const destination = path.join(target, prefix, name)
-            if (!fs.existsSync(destination)) { fs.mkdirSync(path.dirname(destination), { recursive: true }); fs.linkSync(path.join(shard, name), destination) }
+          if (!fs.existsSync(destination)) { fs.mkdirSync(path.dirname(destination), { recursive: true }); copyImmutableObject(path.join(shard, name), destination) }
           }
         }
       }
@@ -216,6 +272,8 @@ export function capturePart(root: string, store: string, relative: string, sourc
     fs.unlinkSync(path.join(directory, 'objects/info/alternates'))
     run(['fsck', '--connectivity-only', '--no-dangling', tree])
   }
+  if (commit) run(['update-ref', '--stdin'], Buffer.from(
+    `update ${ref} ${tree}\nupdate refs/workspace/collaboration/trees/${tree} ${tree}\n`))
   options.onBlobs?.(captured)
   return { relative, git_dir: directory, tree, ref }
 }
@@ -229,23 +287,6 @@ function importStream(directory: string, marks: string, input: number) {
     shadowGit(directory, ['-c', 'core.fsync=committed', '-c', 'core.compression=0', 'fast-import', '--quiet', '--done',
       '--export-marks=' + path.relative(path.toNamespacedPath(directory), marks)], undefined, input)
   } finally { if (saved) fs.writeFileSync(alternates, saved) }
-}
-
-function importPrepared(directory: string, names: string[], run: (args: string[], data?: Buffer) => Buffer, options: GitCaptureOptions, indexed?: Map<string, string>): CapturedBlob[] {
-  const prepared = options.prepared!
-  importStream(directory, prepared.marks, prepared.input)
-  const marks = new Map(fs.readFileSync(prepared.marks, 'utf8').trim().split('\n').map(line => line.split(' ') as [string, string]))
-  const updates: string[] = [], captured: CapturedBlob[] = []
-  for (const [i, name] of names.entries()) {
-    const digest = prepared.digests.get(name), oid = marks.get(':' + (i + 1)), stat = options.stats!.get(name)!
-    if (!digest || digest.oid !== oid || digest.size !== stat.size) fail('SNAPSHOT_GIT_IMPORT_MISMATCH')
-    const mode = options.modes?.get(name) ?? (process.platform !== 'win32' && (stat.mode & 0o111) ? '100755' : '100644')
-    const entry = mode + ' ' + oid
-    if (indexed?.get(name) !== entry) updates.push(entry + '\t' + name + '\0')
-    captured.push({...digest!, git_dir: directory})
-  }
-  if (updates.length) run(['update-index', '-z', '--index-info'], Buffer.from(updates.join('')))
-  return captured
 }
 
 function importBlobs(cwd: string, directory: string, changed: string[], run: (args: string[], data?: Buffer) => Buffer, options: GitCaptureOptions = {}, indexed?: Map<string, string>) {

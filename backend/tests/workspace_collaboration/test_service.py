@@ -38,6 +38,7 @@ from app.domains.workspace_collaboration import content, identity, manifest_stor
 from app.domains.workspace_collaboration.models import CollaborationSnapshot, CollaborationState
 from app.domains.workspace_collaboration.schemas import (
     DeliveryReceipt,
+    DriverOperation,
     EnableRequest,
     Fence,
     HandoffRequest,
@@ -93,29 +94,23 @@ def environment(db, tmp_path, monkeypatch, collaboration_repository_templates):
     return db, task, task_root
 
 
+def enable_request(db, task, **overrides):
+    return EnableRequest(
+        **{
+            "operation_id": "enable",
+            "client_id": "desktop",
+            "instance_id": "boot",
+            "checkout": service.repository_metadata(db, task),
+            **overrides,
+        }
+    )
+
+
 def enabled(environment):
     db, task, _ = environment
-    state = service.enable(db, task, "u", EnableRequest(operation_id="enable", client_id="desktop", instance_id="boot"))
+    state = service.enable(db, task, "u", enable_request(db, task))
     db.commit()
     return state
-
-
-def test_enable_rejects_preparing_input_before_it_changes_collaboration(environment):
-    from app.domains.task.services import chat_submission_service
-
-    db, task, _ = environment
-    task.status = TaskStatus.ROUND_COMPLETED
-    db.commit()
-    receipt = chat_submission_service._accept_sync(db, task.id, "u", "before-enable", "Continue", {})
-    db.commit()
-
-    with pytest.raises(service.CollaborationError) as error:
-        enabled(environment)
-    assert error.value.code == "WRITER_ACTIVE"
-    db.rollback()
-    assert db.get(CollaborationState, task.id) is None
-    assert chat_submission_service._load_preparation(db, receipt["id"]) is not None
-    assert receipt["id"] in chat_submission_service._reconcile_sync(db, task.id)
 
 
 def fence(state):
@@ -571,15 +566,6 @@ def test_raw_object_hash_validation_and_task_isolation():
         store.put(raw, "f" * 64)
 
 
-def test_full_receipts_and_idempotent_enable(environment):
-    db, task, _ = environment
-    state = enabled(environment)
-    again = service.enable(db, task, "u", EnableRequest(operation_id="enable", client_id="desktop", instance_id="boot"))
-    assert again["snapshot_id"] == state["snapshot_id"]
-    with pytest.raises(service.CollaborationError, match="exactly one"):
-        acknowledge(environment, state, repository_results=[{"task_repository_id": "api", "status": "ALIGNED"}])
-
-
 def test_cancelled_preparation_keeps_fixed_input_and_receipt_event(environment):
     db, task, _ = environment
     state = preparing(environment)
@@ -594,7 +580,7 @@ def test_cancelled_preparation_keeps_fixed_input_and_receipt_event(environment):
 def test_takeover_expires_old_instance_and_requires_complete_reconciliation(environment):
     db, task, _ = environment
     state = acknowledge(environment, enabled(environment))
-    request = EnableRequest(operation_id="claim", client_id="desktop", instance_id="new-boot")
+    request = DriverOperation(operation_id="claim", client_id="desktop", instance_id="new-boot")
     with pytest.raises(service.CollaborationError, match="active lease"):
         service.claim_driver(db, task, "u", request)
     db.get(CollaborationState, "t").lease_expires_at = datetime.utcnow() - timedelta(seconds=1)

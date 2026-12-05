@@ -5039,6 +5039,7 @@
     "deliveryRetryRequired": "代码接收失败，等待重试",
     "preparationRetryHint": "云端协同已启用，本机尚未就绪。重试将核对所有映射仓库的 HEAD 和干净状态，再建立本机同步基线。",
     "restartDesktop": "请重启 Tolfane 客户端以加载映射仓库协同能力；仅刷新页面无法更新本地运行时。",
+    "checkoutServerRequired": "当前服务器版本不支持基于 Git 提交的协同首连。",
     "mappingCheckFailed": "本地仓库未通过启用检查，请处理下方各仓问题后重试。",
     "headMismatch": "本地 HEAD 与任务基准提交不同，不能启用协同。请自行对齐仓库，或按当前本地提交创建任务。",
     "worktreeDirty": "本地仓库不干净，不能启用协同。请先自行处理暂存、未暂存和未跟踪的修改。",

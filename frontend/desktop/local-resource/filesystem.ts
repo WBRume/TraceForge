@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 
 export const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 export const fail = (message: string): never => { throw new Error(message) }
@@ -43,6 +43,17 @@ export function gitRaw(cwd: string, args: string[], env: NodeJS.ProcessEnv = {},
   if (result.error) throw result.error
   if (check && result.status !== 0) fail(result.stderr.toString().trim() || 'GIT_OPERATION_FAILED')
   return result.stdout
+}
+export function gitAsync(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}, input?: Buffer, allowMissing = false): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const process = execFile('git', args, { cwd, env: gitEnvironment(env), timeout: 180_000,
+      windowsHide: true, encoding: 'buffer', maxBuffer: 128 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error && !(allowMissing && error.code === 1 && !stderr.length)) reject(new Error(stderr.toString().trim() || error.message))
+      else resolve(stdout)
+    })
+    process.stdin?.on('error', error => { if ((error as NodeJS.ErrnoException).code !== 'EPIPE') reject(error) })
+    process.stdin?.end(input)
+  })
 }
 export const git = (cwd: string, ...args: string[]) => gitRaw(cwd, args).toString('utf8').trim()
 export function decodeFile(entry: { content: string; sha256: string }) {

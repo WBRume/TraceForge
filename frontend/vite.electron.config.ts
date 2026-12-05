@@ -2,15 +2,18 @@ import { defineConfig } from 'vite'
 import { builtinModules } from 'node:module'
 import { resolve } from 'node:path'
 import { speechBuildOptions } from './desktop/speech/build-options.cjs'
+import { checkoutMetadataBuild } from './desktop/checkout-metadata-build'
 
 const external = [
   'electron',
   'cross-spawn',
+  'node:sqlite',
   ...builtinModules,
   ...builtinModules.map((name) => `node:${name}`),
 ]
 
 export default defineConfig({
+  plugins: [checkoutMetadataBuild()],
   define: { __OFFLINE_SPEECH__: JSON.stringify(speechBuildOptions().enabled) },
   build: {
     emptyOutDir: false,

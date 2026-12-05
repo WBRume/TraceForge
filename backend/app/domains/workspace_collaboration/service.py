@@ -7,10 +7,13 @@ are immutable and stored separately; durable manifests reference verified bytes.
 
 from __future__ import annotations
 
+from base64 import b64decode
 from datetime import datetime, timedelta
 from pathlib import Path
+from time import perf_counter
 from uuid import uuid4
 
+from loguru import logger
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, object_session
 
@@ -19,9 +22,9 @@ from app.domains.task.models.session_turn import TaskSessionOperation, TaskSessi
 from app.domains.task.models.task import SddTask, TaskType
 from app.domains.task.models.task_repository import SddTaskRepository
 
-from . import content, identity, manifest_store
+from . import content, identity, initial_delivery, manifest_store
 from .models import CollaborationHandoff, CollaborationOperation, CollaborationSnapshot, CollaborationState
-from .schemas import DeliveryReceipt, EnableRequest, Fence, HandoffRequest, LeaseRequest
+from .schemas import DeliveryReceipt, DriverOperation, EnableRequest, Fence, HandoffRequest, LeaseRequest
 
 LEASE_SECONDS = 60
 ACTIVE_PHASES = {"PREPARING", "RUNNING", "WAITING_HITL", "STOPPING", "SETTLING"}
@@ -167,9 +170,9 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     from .session import driver_connected
 
     state = _state(db, task.id, lock=False)
-    capabilities = {"manifest_delta": 1}
+    capabilities = {"manifest_delta": 1, "checkout_delivery": 1}
     if workspace_host.task_profile(task):
-        capabilities["manifest_pages"] = 1
+        capabilities["large_manifest"] = 1
     configured = has_repository_bindings(db, task)
     try:
         repositories = repository_metadata(db, task) if configured else []
@@ -206,6 +209,18 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     result["lease_expires_at"] = state.lease_expires_at.isoformat() + "Z"
     result["updated_at"] = state.updated_at.isoformat() + "Z" if state.updated_at else None
     result["driver_connected"] = driver_connected(state)
+    if (
+        state.snapshot_id
+        and state.snapshot_id == state.input_snapshot_id
+        and state.sync_phase
+        in {
+            "DELIVERY_PENDING",
+            "CONFLICT_PENDING",
+            "RECOVERY_REQUIRED",
+        }
+    ):
+        snapshot = db.get(CollaborationSnapshot, state.snapshot_id)
+        result["checkout_delivery_pending"] = bool(snapshot and snapshot.manifest_json.get("checkout_delivery"))
     if include_driver_profile and result["driver_connected"]:
         from app.domains.auth.models.user import User
 
@@ -220,11 +235,15 @@ def get_state(db: Session, task: SddTask, *, include_driver_profile: bool = Fals
     return result
 
 
-def get_snapshot(db: Session, task_id: str, snapshot_id: str) -> dict:
+def snapshot_record(db: Session, task_id: str, snapshot_id: str) -> CollaborationSnapshot:
     row = db.query(CollaborationSnapshot).filter_by(task_id=task_id, id=snapshot_id).first()
     if not row:
         raise CollaborationError("SNAPSHOT_NOT_FOUND", "Collaboration snapshot not found", 404)
-    return manifest_store.read_manifest(db, row)
+    return row
+
+
+def get_snapshot(db: Session, task_id: str, snapshot_id: str) -> dict:
+    return manifest_store.read_manifest(db, snapshot_record(db, task_id, snapshot_id))
 
 
 def _operation(db: Session, task_id: str, operation_id: str, kind: str, payload: dict) -> dict | None:
@@ -236,9 +255,9 @@ def _operation(db: Session, task_id: str, operation_id: str, kind: str, payload:
     return None
 
 
-def _record(db: Session, task: SddTask, operation_id: str, kind: str, payload: dict) -> dict:
+def _record(db: Session, task: SddTask, operation_id: str, kind: str, payload: dict, **delivery) -> dict:
     db.flush()
-    result = get_state(db, task)
+    result = {**get_state(db, task), **delivery}
     db.add(
         CollaborationOperation(
             id=str(uuid4()),
@@ -322,9 +341,19 @@ def _inventory(
     )
 
 
-def _snapshot(db: Session, task: SddTask, state: CollaborationState, source: str, repositories: list[dict]) -> dict:
-    snapshot_id = str(uuid4())
-    if source != "PROGRESS":
+def _snapshot(
+    db: Session,
+    task: SddTask,
+    state: CollaborationState,
+    source: str,
+    repositories: list[dict],
+    *,
+    attached_id: str | None = None,
+    stored_inventory: str | None = None,
+    checkout_delivery: dict | None = None,
+) -> dict:
+    snapshot_id = attached_id or str(uuid4())
+    if attached_id is None and source not in {"PROGRESS", "REVIEW_BASELINE"}:
         from app.workspace_host import client as workspace_host
 
         store = content.ObjectStore(task)
@@ -362,12 +391,15 @@ def _snapshot(db: Session, task: SddTask, state: CollaborationState, source: str
             if message and message.task_id == task.id:
                 title = " ".join(message.content.split())
                 manifest["turn_title"] = title[:160] + ("…" if len(title) > 160 else "")
-    inventory_digest = manifest_store.store_repositories(db, task.id, repositories)
+    inventory_digest = stored_inventory or manifest_store.store_repositories(db, task.id, repositories)
+    header = {key: value for key, value in manifest.items() if key != "repositories"}
+    if checkout_delivery is not None:
+        header["checkout_delivery"] = checkout_delivery
     db.add(
         CollaborationSnapshot(
             id=snapshot_id,
             task_id=task.id,
-            manifest_json={key: value for key, value in manifest.items() if key != "repositories"},
+            manifest_json=header,
             content_digest=inventory_digest,
             source=source,
         )
@@ -463,6 +495,7 @@ def handoff_history(db: Session, task_id: str) -> list[dict]:
 def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> dict:
     from app.domains.task.models.chat_submission import TaskChatSubmission
 
+    started = perf_counter()
     _check_task(task)
     state = _state(db, task.id)
     previous = _operation(db, task.id, request.operation_id, "ENABLE", request.model_dump())
@@ -476,6 +509,11 @@ def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> 
         _fail("WRITER_ACTIVE", "Wait for the current message to finish preparing")
     _assert_no_writer(db, task.id)
     repos = repository_metadata(db, task)
+    checkout = {entry.task_repository_id: entry.base_commit_sha for entry in request.checkout}
+    if len(checkout) != len(request.checkout) or checkout != {
+        repo["task_repository_id"]: repo["base_commit_sha"] for repo in repos
+    }:
+        _fail("CHECKOUT_BASE_MISMATCH", "Mapped checkouts must use the task's base commits")
     if state is None:
         state = CollaborationState(task_id=task.id, state_version=1, workspace_revision=0, lease_epoch=0)
         db.add(state)
@@ -503,12 +541,34 @@ def enable(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> 
     state.recovery_kind = None
     state.recovery_message = None
     state.recovery_operation_id = None
-    initial = _capture(db, task, state, "INITIAL", stable=True)
+    capture_started = perf_counter()
+    store = _ensure_store(db, task)
+    snapshot_id = str(uuid4())
+    cut = store.capture_initial(task.project_path, repos, snapshot_id)
+    inventory = manifest_store.store_packed(db, task.id, cut["digest"], b64decode(cut["packed"], validate=True))
+    delivery = {"checkout": cut["checkout"], "changes": cut["changes"]}
+    initial = _snapshot(
+        db, task, state, "INITIAL", [], attached_id=snapshot_id, stored_inventory=inventory, checkout_delivery=delivery
+    )
     # Initial capture can outlast the lease, before the client can renew it.
     state.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
     _publish(state, initial)
     state.input_snapshot_id = initial["snapshot_id"]
-    return _record(db, task, request.operation_id, "ENABLE", request.model_dump())
+    result = _record(
+        db,
+        task,
+        request.operation_id,
+        "ENABLE",
+        request.model_dump(),
+        initial_delivery=initial_delivery.response(initial, delivery),
+    )
+    logger.info(
+        "Collaboration enabled: task={} capture_ms={:.1f} total_ms={:.1f}",
+        task.id,
+        (perf_counter() - capture_started) * 1000,
+        (perf_counter() - started) * 1000,
+    )
+    return result
 
 
 def renew_lease(db: Session, task: SddTask, user_id: str, request: LeaseRequest) -> dict:
@@ -1331,7 +1391,7 @@ def recover_input(db: Session, task: SddTask, user_id: str, request: Fence, oper
     return get_state(db, task)
 
 
-def claim_driver(db: Session, task: SddTask, user_id: str, request: EnableRequest) -> dict:
+def claim_driver(db: Session, task: SddTask, user_id: str, request: DriverOperation) -> dict:
     _check_task(task)
     state = _state(db, task.id)
     if not state or not state.enabled:

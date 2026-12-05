@@ -1,5 +1,5 @@
 import api from '@/utils/api'
-import type { CollaborationManifest, CollaborationReviewDiff, CollaborationReviewScope, CollaborationState, CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
+import type { CollaborationInitialDelivery, CollaborationManifest, CollaborationReviewDiff, CollaborationReviewScope, CollaborationState, CollaborationHumanChangePage, CollaborationHumanChangeDetail } from '@/types/collaboration'
 
 // Multi-repository manifests and raw objects can exceed a normal API request's
 // transfer time. Lease and state requests retain the short default timeout.
@@ -16,8 +16,10 @@ export function collaborationApi(workspaceId: string, taskId: string) {
     humanChange: async (id: string): Promise<CollaborationHumanChangeDetail> => (await api.get(`${path}/human-changes/${encodeURIComponent(id)}`)).data,
     post: async <T = CollaborationState>(action: string, payload: Record<string, unknown>): Promise<T> => (await api.post(`${path}/${action}`, payload)).data,
     snapshot: async (id: string, base?: string): Promise<CollaborationManifest> => (await api.get(`${path}/snapshots/${encodeURIComponent(id)}`, { ...contentRequest, params: base ? { base_snapshot_id: base } : {} })).data,
-    snapshotPage: async (id: string, offset: number): Promise<{ manifest: CollaborationManifest; next_offset: number | null }> =>
-      (await api.get(`${path}/snapshots/${encodeURIComponent(id)}/pages`, { ...contentRequest, params: { offset } })).data,
+    enable: async (payload: Record<string, unknown>): Promise<CollaborationState & { initial_delivery: CollaborationInitialDelivery }> =>
+      (await api.post(`${path}/enable`, payload, contentRequest)).data,
+    initialDelivery: async (id: string): Promise<CollaborationInitialDelivery> =>
+      (await api.get(`${path}/initial-delivery/${encodeURIComponent(id)}`, contentRequest)).data,
     object: async (hash: string, signal?: AbortSignal): Promise<ArrayBuffer> => (await api.get(`${path}/objects/${hash}`, { ...contentRequest, signal, responseType: 'arraybuffer' })).data,
     exportFiles: async (files: { path: string; sha256: string }[]): Promise<Blob> =>
       (await api.post(`${path}/review/export`, { files }, { ...contentRequest, responseType: 'blob' })).data,

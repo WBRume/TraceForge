@@ -34,10 +34,10 @@ test('cold raw import rejects unresolved LFS pointers before registering content
   expect(() => capture()).toThrow('COLLABORATION_LFS_CONTENT_REQUIRED')
 }, 60_000)
 
-test('cold parallel reads cannot hide a restored-mtime edit or addition before the immutable cut', async () => {
+test('ordinary native capture detects a restored-mtime edit and addition without changing the source index', async () => {
   const index = new CollaborationIndex(), originalIndex = fs.readFileSync(path.join(directory, '.git/index'))
   try {
-    await index.prefetch(repo, task.task_id, objects)
+    index.watchMapping(repo, task.task_id)
     const file = path.join(directory, 'source.txt'), before = fs.statSync(file)
     fs.writeFileSync(file, 'edited'); fs.utimesSync(file, before.atime, before.mtime)
     fs.writeFileSync(path.join(directory, 'added.txt'), 'human addition')

@@ -18,6 +18,7 @@ from app.domains.task.services import task_git_snapshot_store as git_store
 from app.domains.task.services import task_snapshot_store as files
 
 from . import identity
+from .fingerprints import Fingerprints
 
 
 def _verified_download(source: BinaryIO, expected: str, size: int, chunk_size: int):
@@ -71,10 +72,14 @@ def file_identity(source: BinaryIO) -> tuple[str, str, int]:
 
 
 class GitObjects:
-    def __init__(self, metadata_root: Path, *, managed: bool = False, legacy_sources=None):
+    def __init__(
+        self, metadata_root: Path, *, managed: bool = False, legacy_sources=None, fingerprints=None, artifacts=None
+    ):
         self.root = metadata_root
         self.managed = managed
         self.legacy_sources = legacy_sources
+        self.fingerprints = Fingerprints(fingerprints) if fingerprints else None
+        self.artifacts = artifacts
         self.root.mkdir(parents=True, exist_ok=True)
         self.database = self.root / "git-objects.sqlite3"
         with self.connect() as db:
@@ -170,6 +175,9 @@ class GitObjects:
         for sha, directory, oid, size, content in self._lookup("oid", list({oid for _, oid in wanted})):
             mapped_known[oid] = (sha, size, require_content(content))
             registered.add((directory, oid))
+        if self.fingerprints:
+            missing_oids = {oid for _, oid in wanted} - mapped_known.keys()
+            mapped_known.update(self.fingerprints.lookup(sorted(missing_oids)))
         for (directory, oid), item in wanted.items():
             known = mapped_known.get(oid)
             if known is None:
@@ -195,9 +203,13 @@ class GitObjects:
                 bytes_read += len(raw)
         if reused or new_rows:
             self.register([*reused, *new_rows])
+        if self.fingerprints:
+            self.fingerprints.remember(new_rows)
         return mapped, {"hashed_blobs": len(new_rows), "hashed_bytes": bytes_read}
 
-    def export_committed(self, entries: list[dict]) -> dict:
+    def export_committed(self, entries: list[dict], *, commit_key: str | None = None) -> dict:
+        if self.artifacts and commit_key:
+            return self.artifacts.materialize(self, commit_key, entries)
         if not self.managed:
             return self.export(entries)[0]
         stored = self._persist_committed(entries)

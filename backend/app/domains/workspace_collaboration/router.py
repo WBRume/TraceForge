@@ -20,6 +20,7 @@ from . import content, export, history, service, session
 from .schemas import (
     DeliveryReceipt,
     DisableRequest,
+    DriverOperation,
     EnableRequest,
     Fence,
     HandoffRequest,
@@ -131,7 +132,11 @@ def lease(
 
 @router.post("/claim-driver")
 async def claim_driver(
-    ws_id: str, task_id: str, data: EnableRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    ws_id: str,
+    task_id: str,
+    data: DriverOperation,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     return await _locked(db, ws_id, task_id, user, service.claim_driver, data)
 
@@ -211,43 +216,19 @@ def snapshot(
     if base_snapshot_id:
         from .delta import between
 
-        try:
-            base = service.get_snapshot(db, task_id, base_snapshot_id)
-        except service.CollaborationError as exc:
-            if exc.status_code != 404:
-                raise
-        else:
-            return between(base, target)
+        base = _invoke(db, service.get_snapshot, task_id, base_snapshot_id)
+        return between(base, target)
     return target
 
 
-@router.get("/snapshots/{snapshot_id}/pages")
-def snapshot_page(
-    ws_id: str,
-    task_id: str,
-    snapshot_id: str,
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=2048, ge=1, le=4096),
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+@router.get("/initial-delivery/{snapshot_id}")
+def initial_delivery(
+    ws_id: str, task_id: str, snapshot_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
+    from . import initial_delivery as checkout
+
     _task(db, ws_id, task_id, user)
-    try:
-        manifest = service.get_snapshot(db, task_id, snapshot_id)
-    except service.CollaborationError as exc:
-        raise HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)}) from exc
-    repositories = []
-    position = 0
-    for repo in manifest["repositories"]:
-        files = repo["files"]
-        start = max(0, offset - position)
-        end = max(0, offset + limit - position)
-        repositories.append({**repo, "files": files[start:end]})
-        position += len(files)
-    return {
-        "manifest": {**manifest, "repositories": repositories},
-        "next_offset": offset + limit if offset + limit < position else None,
-    }
+    return _invoke(db, checkout.read, task_id, snapshot_id)
 
 
 @router.post("/objects/missing")

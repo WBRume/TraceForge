@@ -106,6 +106,43 @@ class CachedCut:
         self.identity = identity
         self.payload: dict | None = None
         self.repositories: list[dict] | None = None
+        self.repository_scope: str | None = None
+        self.seed: tuple[Path, dict] | None = None
+        self.stable_checkpoint: Path | None = None
+        self.controls: tuple | None = None
+
+    def set_seed(self, checkpoint: Path, payload: dict) -> None:
+        self.seed = (checkpoint, payload)
+        self.controls = control_stamp(payload)
+
+
+def control_stamp(payload: dict) -> tuple:
+    """Linked worktree controls can live beyond the native watcher root."""
+    result = []
+    for repo in payload["repositories"]:
+        git_dir = Path(repo["git_dir"])
+        common = git_dir
+        try:
+            common = (git_dir / (git_dir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        except FileNotFoundError:
+            pass
+        paths = [
+            Path(repo["index_path"]),
+            git_dir / "HEAD",
+            git_dir / "config.worktree",
+            common / "config",
+            common / "info" / "exclude",
+            common / "packed-refs",
+        ]
+        if repo["branch"]:
+            paths.append(common / "refs" / "heads" / repo["branch"])
+        for path in paths:
+            try:
+                info = path.stat()
+                result.append((str(path), info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+            except FileNotFoundError:
+                result.append((str(path),))
+    return tuple(result)
 
 
 _cuts: OrderedDict[str, CachedCut] = OrderedDict()

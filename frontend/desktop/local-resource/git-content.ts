@@ -2,8 +2,9 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { atomic, fail, hash, readJson } from './filesystem'
+import { fail, hash } from './filesystem'
 import { contentHash } from './content-identity'
+import { GitContentIndex, type GitContentIdentity } from './git-content-index'
 import { shadowGit, type CapturedBlob } from './git-snapshots'
 
 export interface GitBlob { git_dir: string; oid: string; size: number }
@@ -24,7 +25,7 @@ export function treeEntries(directory: string, tree: string, paths?: string[]): 
 export function readGitBlobs(directory: string, entries: GitBlob[], consume: (entry: GitBlob, data: Buffer) => void) {
   for (let start = 0; start < entries.length;) {
     let end = start, bytes = 0
-    while (end < entries.length && (end === start || bytes + entries[end].size < 64 * 1024 * 1024)) bytes += entries[end++].size
+    while (end < entries.length && end - start < 8192 && (end === start || bytes + entries[end].size < 64 * 1024 * 1024)) bytes += entries[end++].size
     const batch = entries.slice(start, end), output = shadowGit(directory, ['cat-file', '--batch'], Buffer.from(batch.map(entry => entry.oid + '\n').join('')))
     let offset = 0
     for (const entry of batch) {
@@ -41,56 +42,58 @@ export function readGitBlobs(directory: string, entries: GitBlob[], consume: (en
 
 export class GitContent {
   readonly state: string
-  private records: Record<string, GitRecord>
-  private byOid = new Map<string, string>()
+  private readonly index: GitContentIndex
   private destination?: string
   constructor(state: string) {
     this.state = state
-    const index = path.join(state, 'git-content.json')
-    const saved = fs.existsSync(index) ? readJson<{ objects?: Record<string, Partial<GitRecord>> }>(index) : {}
-    // The mapping is derived from immutable Git blobs: an incomplete record is
-    // dropped and rebuilt by the next capture instead of being trusted.
-    this.records = Object.fromEntries(
-      Object.entries(saved.objects ?? {}).filter(([, entry]) => Boolean(entry.content)),
-    ) as Record<string, GitRecord>
-    for (const [sha, entry] of Object.entries(this.records)) this.byOid.set(entry.oid, sha)
+    this.index = new GitContentIndex(state)
   }
-  private save() { atomic(path.join(this.state, 'git-content.json'), JSON.stringify({ objects: this.records })) }
   preferStore(directory: string) { this.destination = directory }
-  private register(digest: string, entry: GitRecord) { this.records[digest] = entry; this.byOid.set(entry.oid, digest) }
   rememberCaptured(blobs: CapturedBlob[]) {
+    return this.index.use(() => this.recordCaptured(blobs))
+  }
+  private recordCaptured(blobs: CapturedBlob[]) {
     let count = 0, bytes = 0
-    for (const { sha256, ...entry } of blobs) {
-      if (!this.byOid.has(entry.oid)) { count++; bytes += entry.size }
-      this.register(sha256, entry)
+    const unique = new Map(blobs.map(entry => [entry.oid, entry]))
+    for (const entry of unique.values()) {
+      if (!this.index.identity(entry.oid)) { count++; bytes += entry.size }
     }
+    if (unique.size) this.index.register(unique.values())
     return { new_blobs: count, new_blob_bytes: bytes }
   }
-  registerTree(entries: GitEntry[]) {
-    let count = 0, bytes = 0
-    const missing = new Map<string, GitEntry>()
+  registerTree(entries: GitEntry[], immutable = false) {
+    return this.index.use(() => this.recordTree(entries, immutable))
+  }
+  private recordTree(entries: GitEntry[], immutable: boolean) {
+    let bytes = 0
+    const unique = new Map<string, GitEntry>()
     for (const entry of entries) {
       if (entry.size > 64 * 1024 * 1024) fail('COLLABORATION_FILE_TOO_LARGE: ' + entry.path)
-      if (!this.byOid.has(entry.oid)) missing.set(entry.oid, entry)
+      unique.set(entry.oid, entry)
     }
-    if (missing.size) readGitBlobs(entries[0]!.git_dir, [...missing.values()], (entry, data) => {
+    const known = this.index.identities(unique.keys())
+    const missing = [...unique.values()].filter(entry => !known.has(entry.oid))
+    const added: GitContentIdentity[] = []
+    if (missing.length) readGitBlobs(entries[0]!.git_dir, missing, (entry, data) => {
       if (data.subarray(0, 80).toString().startsWith('version https://git-lfs.github.com/spec/v1\n')) fail('COLLABORATION_LFS_CONTENT_REQUIRED')
       const sha256 = hash(data)
-      this.register(sha256, { git_dir: entry.git_dir, oid: entry.oid, size: entry.size, content: contentHash(data, sha256) })
-      count++; bytes += data.length
+      const identity = { oid: entry.oid, sha256, size: entry.size, content: contentHash(data, sha256) }
+      known.set(entry.oid, identity)
+      added.push(identity)
+      bytes += data.length
     })
     const files = entries.map(entry => {
-      const sha256 = this.byOid.get(entry.oid)!
-      const content = this.records[sha256]!.content
-      this.register(sha256, { git_dir: entry.git_dir, oid: entry.oid, size: entry.size, content })
+      const { sha256, content, size } = known.get(entry.oid)!
+      if (size !== entry.size) fail('CONTENT_OBJECT_SIZE_MISMATCH')
       return { path: entry.path, mode: entry.mode, sha256, content_sha256: content, size: entry.size }
     })
-    if (entries.length) this.save()
-    return { files, new_blobs: count, new_blob_bytes: bytes }
+    if (entries.length) this.index.registerTree(entries[0].git_dir, unique.keys(), added, immutable)
+    return { files, new_blobs: added.length, new_blob_bytes: bytes }
   }
   private lookup(digest: string): GitRecord | undefined {
     validHash(digest)
-    return this.records[digest]
+    const locations = this.index.locations(digest)
+    return locations.find(entry => fs.existsSync(path.join(entry.git_dir, 'objects'))) ?? locations[0]
   }
   file(digest: string) {
     const entry = this.lookup(digest)
@@ -113,6 +116,9 @@ export class GitContent {
   }
   /** Git validates immutable object type/size in batches; raw bytes are verified when used. */
   check(entries: { sha256: string; size?: number }[]) {
+    return this.index.use(() => this.checkLocations(entries))
+  }
+  private checkLocations(entries: { sha256: string; size?: number }[]) {
     const missing = new Set<string>(), groups = new Map<string, Map<string, { digest: string; size: number }>>()
     for (const entry of entries) {
       const object = this.lookup(entry.sha256)
@@ -136,6 +142,9 @@ export class GitContent {
     return [...missing]
   }
   putMany(entries: { sha256: string; data: Buffer }[]) {
+    return this.index.use(() => this.saveMissing(entries))
+  }
+  private saveMissing(entries: { sha256: string; data: Buffer }[]) {
     for (const entry of entries) {
       validHash(entry.sha256)
       if (entry.data.length > 64 * 1024 * 1024) fail('COLLABORATION_FILE_TOO_LARGE')
@@ -162,8 +171,7 @@ export class GitContent {
       const ids = new Map(fs.readFileSync(marks, 'utf8').trim().split('\n').map(row => row.split(' ') as [string, string]))
       const records = added.map((entry, index) => ({ digest: entry.sha256, git_dir: directory, oid: ids.get(':' + (index + 1))!, size: entry.data.length, content: contentHash(entry.data) }))
       shadowGit(directory, ['update-ref', '--stdin'], Buffer.from(records.map(entry => `update refs/workspace/collaboration/objects/${entry.digest} ${entry.oid}\n`).join('')))
-      for (const { digest, ...entry } of records) this.register(digest, entry)
-      this.save()
+      this.index.register(records.map(({ digest, ...entry }) => ({ ...entry, sha256: digest })))
     } finally { fs.rmSync(temporary, { force: true }); fs.rmSync(marks, { force: true }) }
   }
 }

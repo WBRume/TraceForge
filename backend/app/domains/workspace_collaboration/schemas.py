@@ -10,8 +10,17 @@ class DriverIdentity(BaseModel):
     instance_id: str = Field(min_length=1, max_length=128)
 
 
-class EnableRequest(DriverIdentity):
+class DriverOperation(DriverIdentity):
     operation_id: str = Field(min_length=1, max_length=128)
+
+
+class CheckoutCommit(BaseModel):
+    task_repository_id: str = Field(min_length=1, max_length=128)
+    base_commit_sha: str = Field(pattern=r"^[a-f0-9]{40}([a-f0-9]{24})?$")
+
+
+class EnableRequest(DriverOperation):
+    checkout: list[CheckoutCommit] = Field(min_length=1, max_length=100)
 
 
 class LeaseRequest(DriverIdentity):

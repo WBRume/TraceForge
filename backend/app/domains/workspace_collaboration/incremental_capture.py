@@ -96,8 +96,19 @@ def capture_changed(
     *,
     stable: bool,
 ):
-    previous = cached.payload
-    if previous is None or cached.repositories is None or changed is None or len(changed) >= 500:
+    if cached.repositories is None:
+        return None
+    capture = capture_worktree(root, checkpoint, cached.payload, changed, stable=stable)
+    if capture is None:
+        return None
+    payload, groups, entries = capture
+    result, metrics = _project(root, cached.repositories, groups, entries, store)
+    files.write_json(str(checkpoint / "worktree.json"), payload)
+    return payload, result, {**metrics, "paths_checked": sum(len(group["paths"]) for group in groups.values())}
+
+
+def capture_worktree(root: Path, checkpoint: Path, previous: dict | None, changed, *, stable: bool):
+    if previous is None or changed is None or len(changed) >= 500:
         return None
     if any(part in {".git", ".gitignore"} for name in changed for part in name.split("/")):
         return None
@@ -138,9 +149,7 @@ def capture_changed(
             for part in parts
             if part["relative"] != "." or (root / ".git").exists()
         ]
-    result, metrics = _project(root, cached.repositories, groups, changed_entries, store)
-    files.write_json(str(checkpoint / "worktree.json"), payload)
-    return payload, result, {**metrics, "paths_checked": sum(len(group["paths"]) for group in groups.values())}
+    return payload, groups, changed_entries
 
 
 def _project(root: Path, repositories: list[dict], groups: dict, changed_entries: dict, store: content.ObjectStore):

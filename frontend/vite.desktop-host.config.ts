@@ -2,8 +2,10 @@ import { defineConfig } from 'vite'
 import { builtinModules } from 'node:module'
 import { resolve } from 'node:path'
 import { speechBuildOptions } from './desktop/speech/build-options.cjs'
+import { checkoutMetadataBuild } from './desktop/checkout-metadata-build'
 
 export default defineConfig({
+  plugins: [checkoutMetadataBuild()],
   publicDir: false,
   define: { __OFFLINE_SPEECH__: JSON.stringify(speechBuildOptions().enabled) },
   resolve: { alias: [{ find: /(?:\.\.\/)+desktop\/native$/, replacement: resolve(import.meta.dirname, 'desktop/tauri-native.ts') }] },
@@ -21,7 +23,7 @@ export default defineConfig({
       fileName: (_format, entryName) => `${entryName}.js`,
     },
     rollupOptions: {
-      external: [...builtinModules, ...builtinModules.map(name => `node:${name}`)],
+      external: ['node:sqlite', ...builtinModules, ...builtinModules.map(name => `node:${name}`)],
       output: {
         entryFileNames: '[name].js', chunkFileNames: 'chunks/[name]-[hash].js',
         banner: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",

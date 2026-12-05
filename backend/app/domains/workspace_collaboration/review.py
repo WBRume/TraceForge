@@ -61,17 +61,32 @@ def committed_baseline(db, task, _user_id):
     """Cache the pinned remote Git tree for cumulative review, without scanning files."""
     service._check_task(task)
     repositories = service.repository_metadata(db, task)
-    store = service._ensure_store(db, task)
-    key = content.digest(["content-identity", repositories])
-    previous = db.query(CollaborationSnapshot).filter_by(task_id=task.id, source="REVIEW_BASELINE").all()
-    saved = next((row for row in previous if row.manifest_json.get("review_key") == key), None)
+    key = baseline_key(repositories)
+    saved = saved_baseline(db, task.id, key)
     if saved:
         return manifest_store.read_manifest(db, saved)
-    inventory = (
-        store.execute("committed", repositories=repositories)
+    store = service._ensure_store(db, task)
+    return publish_baseline(db, task, key, build_baseline(task, store, repositories))
+
+
+def baseline_key(repositories):
+    return content.digest(["content-identity", repositories])
+
+
+def saved_baseline(db, task_id, key):
+    previous = db.query(CollaborationSnapshot).filter_by(task_id=task_id, source="REVIEW_BASELINE").all()
+    return next((row for row in previous if row.manifest_json.get("review_key") == key), None)
+
+
+def build_baseline(task, store, repositories, *, canonical=False):
+    return (
+        store.execute("committed", repositories=repositories, **({"canonical": True} if canonical else {}))
         if store.host
-        else committed_inventory(task.project_path, repositories, store)
+        else committed_inventory(task.project_path, repositories, store, canonical=canonical)
     )
+
+
+def publish_baseline(db, task, key, inventory):
     metadata = CollaborationState(
         workspace_revision=0,
         session_generation=task.session_generation or 0,
@@ -84,7 +99,7 @@ def committed_baseline(db, task, _user_id):
     return manifest
 
 
-def committed_inventory(task_root, repositories, store):
+def committed_inventory(task_root, repositories, store, *, canonical=False):
     exported, public = [], []
     for repo in repositories:
         root = Path(task_root) / repo["rel_path"]
@@ -105,18 +120,20 @@ def committed_inventory(task_root, repositories, store):
                 raise ValueError("Review file exceeds 64 MiB")
             scoped.append((name, item))
             public.append(item)
-        crlf_paths = _crlf_checkout_paths(root, repo["base_commit_sha"], [name for name, _ in scoped])
+        crlf_paths = (
+            set() if canonical else _crlf_checkout_paths(root, repo["base_commit_sha"], [name for name, _ in scoped])
+        )
         exported.append((repo, scoped, crlf_paths))
     if content.manifest_exceeds_limit(store, len(public), sum(item["size"] for item in public)):
         raise ValueError("Review snapshot exceeds limits")
-    mapped = store.git_objects.export_committed(public)
-    return [
-        {
-            **repo,
-            "files": [_checkout_file(store, name, item, mapped, crlf_paths) for name, item in scoped],
-        }
-        for repo, scoped, crlf_paths in exported
-    ]
+    result = []
+    for repo, scoped, crlf_paths in exported:
+        key = content.digest([repo["repo_url"], repo["base_commit_sha"]]) if repo.get("repo_url") else None
+        mapped = store.git_objects.export_committed([item for _, item in scoped], commit_key=key)
+        result.append(
+            {**repo, "files": [_checkout_file(store, name, item, mapped, crlf_paths) for name, item in scoped]}
+        )
+    return result
 
 
 def _ignored_at_checkpoint(names, entries, untracked):

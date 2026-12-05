@@ -6,7 +6,7 @@ import re
 import shutil
 import tempfile
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from functools import lru_cache, partial
 from pathlib import Path
@@ -82,6 +82,7 @@ class DiskOperations:
         session_id: str | None = None,
         initial: str | None = None,
         pinned: dict | None = None,
+        seed_initial: bool = False,
     ) -> dict:
         from app.domains.task.services import task_session_snapshot_service as snapshots
 
@@ -92,19 +93,25 @@ class DiskOperations:
             for part in pinned.get("partitions", []):
                 self.layout.scoped("snapshots", part["git_dir"])
                 relative(part["relative"])
-        return snapshots._create_checkpoint_sync(
-            str(self.layout.task(task_id)),
-            [entry["relative"] for entry in self.host.require_state(task_id)["entries"]],
-            provider,
-            session_id,
-            segment(workspace_id),
-            workspace_name,
-            task_id,
-            task_name,
-            initial_checkpoint=str(self.checkpoint(task_id, initial)) if initial else None,
-            pinned_worktree=pinned,
-            root_override=str(self.layout.root / "snapshots"),
-        )
+        state = self.host.require_state(task_id)
+        seed_initial = seed_initial and provider == "none" and not (initial or pinned or session_id) and state["ready"]
+        with ExitStack() as leases:
+            backend = self.host.storage.snapshots(list(self.host._entries(task_id, state)), leases)
+            return snapshots._create_checkpoint_sync(
+                str(self.layout.task(task_id)),
+                [entry["relative"] for entry in state["entries"]],
+                provider,
+                session_id,
+                segment(workspace_id),
+                workspace_name,
+                task_id,
+                task_name,
+                initial_checkpoint=str(self.checkpoint(task_id, initial)) if initial else None,
+                pinned_worktree=pinned,
+                root_override=str(self.layout.root / "snapshots"),
+                seed_initial=seed_initial,
+                seed_worktree=backend.seed if seed_initial else None,
+            )
 
     def snapshot(
         self,
@@ -139,14 +146,17 @@ class DiskOperations:
                 for base, worktree, entry in entries
                 if entry.get("previous_bases")
             }
-            return snapshots._restore_worktree_sync(
-                str(root),
-                str(self.layout.task(task_id)),
-                str(current),
-                managed_git_dirs=admins,
-                previous_git_dirs=previous or None,
-                preserve_backup=preserve_backup,
-            )
+            with ExitStack() as leases:
+                backend = self.host.storage.snapshots(entries, leases)
+                return snapshots._restore_worktree_sync(
+                    str(root),
+                    str(self.layout.task(task_id)),
+                    str(current),
+                    managed_git_dirs=admins,
+                    previous_git_dirs=previous or None,
+                    preserve_backup=preserve_backup,
+                    clone_file=backend.clone_file,
+                )
         if session_id:
             segment(session_id)
         if action == "restore_backup":

@@ -237,6 +237,15 @@ class TemplatePool:
                     shutil.rmtree(item)
 
     @contextmanager
+    def existing(self, repo: Path, sha: str):
+        """Read a published template without rebuilding an evicted commit."""
+        key = repo_generations.key_for(repo.name)
+        pool = self._pool(key)
+        target = inside(pool, pool / sha)
+        with self.layout.lock("template", key, sha, shared=True):
+            yield target if (target / ".ready").is_file() else None
+
+    @contextmanager
     def lease(self, repo: Path, sha: str, *, historical: bool = False):
         key = repo_generations.key_for(repo.name)
         pool = self._pool(key)

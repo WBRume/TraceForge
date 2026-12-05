@@ -19,7 +19,7 @@ export interface SyncManifest {
 export interface LocalRepository extends SyncRepository {
   local_path: string; configured_git_url: string; local_worktree_path: string;
   mapped_repo_root: string; common_git_dir: string; task_branch: string;
-  directory_mode?: 'MAPPED'; git_dir?: string;
+  directory_mode?: 'MAPPED'; git_dir?: string; git_index_path?: string; git_objects_path?: string; git_base_tree?: string;
 }
 export interface SyncConflict {
   task_repository_id: string; path: string; expected_sha256: string | null;

@@ -6,18 +6,31 @@ import { child, fail, git, hash, inside, inspectRepo, readJson, resolved } from 
 import { applyFile, type BackupContext } from './collaboration-write'
 import { checkoutForms, type CheckoutForm } from './content-identity'
 import { CollaborationIndex } from './collaboration-index'
+import type { GitScanMetrics } from './collaboration-git'
 import { observeFile, updateObservation } from './collaboration-observation'
 import { prepareTaskWorktree } from './collaboration-prepare'
-import { inspectMappedRepositories, requireCleanMappings } from './collaboration-mapped'
+import { inspectMappedRepositories } from './collaboration-mapped'
+import { checkoutFilesDigest } from './collaboration-clean'
 import { initializeMapped } from './collaboration-initialize'
 import {
   COLLABORATION_SCRATCH_DIR, durableJson, fileKey, identifier, repositoryFileModes, sameFile, syncPath, SyncObjects, validateFileMode, validateRepositoryIdentity,
-  type SyncBinding, type SyncConflict, type SyncFile, type SyncManifest, type LocalRepository,
+  type SyncBinding, type SyncConflict, type SyncFile, type SyncManifest, type SyncRepository, type LocalRepository,
 } from './collaboration-store'
 
 type Occupancy = Pick<SyncBinding, 'task_id' | 'released' | 'directory_mode' | 'task_root'> & {repositories: {local_worktree_path: string}[]}
-interface BaselinePrefetch { taskId: string; context: string; work: Promise<void>; done: boolean; cancelled: boolean }
-const prefetchContext = (repos: LocalRepository[]) => JSON.stringify(repos.map(repo => [repo.task_repository_id, repo.local_worktree_path, repo.base_commit_sha, repo.task_branch]))
+interface CheckoutCut {
+  taskId: string
+  request: string
+  repositories: LocalRepository[]
+  work: Promise<{ snapshots: SyncRepository[]; scans: (GitScanMetrics & {task_repository_id: string})[] }>
+  metrics: { elapsed_ms: number; commit_repositories: number }
+}
+interface InitialDelivery {
+  checkout: { task_repository_id: string; base_commit_sha: string; files_digest: string }[]
+  target: Omit<SyncManifest, 'repositories'> & {repositories: (SyncRepository & {deleted: string[]})[]}
+}
+const mappingRequest = (repos: LocalRepository[]) => JSON.stringify(repos.map(repo => [repo.task_repository_id, repo.repository_id, repo.local_path,
+  repo.rel_path, repo.base_commit_sha, repo.branch_name, repo.repo_url, repo.configured_git_url]))
 
 export class CollaborationRuntime {
   readonly objects: SyncObjects
@@ -26,7 +39,7 @@ export class CollaborationRuntime {
   readonly roots: () => string[]
   private readonly observations = new Map<string, SyncManifest>()
   private readonly transports = new Map<string, { token: string; status: Record<string, any> }>()
-  private prefetched?: BaselinePrefetch
+  private checkout?: CheckoutCut
   private readonly occupancy = new Map<string, {stamp: string; value: Occupancy}>()
   constructor(state: string, roots: () => string[]) {
     this.state = state; this.roots = roots
@@ -72,116 +85,84 @@ export class CollaborationRuntime {
     const file = this.bindingFile(binding.task_id)
     durableJson(file, binding); this.rememberOccupancy(file, binding)
   }
-  private discardPrefetch(taskId: string) {
-    const pending = this.prefetched
-    if (pending?.taskId === taskId) {
-      pending.cancelled = true
-      if (pending.done) this.prefetched = undefined
-    }
-    this.index.clearPrefetch(taskId)
+  private async cancelCheckout(taskId: string) {
+    const cut = this.checkout
+    if (cut?.taskId !== taskId) return
+    this.checkout = undefined
+    await cut.work.catch(() => undefined)
     if (!this.findBinding(taskId)) this.index.close(taskId)
   }
-  private async preparePreview(repositories: LocalRepository[], taskId: string, pending?: BaselinePrefetch, large = false) {
-    const budget = {remaining: large ? Number.POSITIVE_INFINITY : 512 * 1024 * 1024}
-    let cursor = 0, cut = Promise.resolve()
-    // At most two repositories read concurrently. Serialize Git cuts, whose
-    // private indexes share a task lock, while the other readers keep working.
-    const workers = Array.from({length: Math.min(2, repositories.length)}, async () => {
-      while (cursor < repositories.length && !pending?.cancelled) {
-        const repo = repositories[cursor++]
-        await this.index.prefetch(repo, taskId, this.objects, budget)
-        cut = cut.then(async () => {
-          if (pending?.cancelled) return
-          await this.index.flush(taskId)
-          if (pending?.cancelled) return
-          this.objects.withOperation(() => this.index.scan(repo, this.objects, true, false,
-            {task_id: taskId, task_root: path.join(this.state, 'mapped-tasks', taskId)}))
-        })
-        await cut
-      }
-    })
-    const outcomes = await Promise.allSettled(workers)
-    const failure = outcomes.find(outcome => outcome.status === 'rejected')
-    if (failure?.status === 'rejected') throw failure.reason
-    if (!pending?.cancelled) {
-      await this.index.flush(taskId)
-      if (this.index.hasChanges(taskId)) fail('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')
-    }
+  private async stageCheckout(payload: any) {
+    identifier(payload.task_id)
+    if (this.checkout) await this.cancelCheckout(this.checkout.taskId)
+    this.index.close(payload.task_id)
+    const {ready, checks, repositories} = await inspectMappedRepositories(payload.repositories, this.roots(), repo => this.index.watchMapping(repo, payload.task_id))
+    if (!ready) { this.index.close(payload.task_id); return {ready, checks} }
+    try { this.requireUnoccupied(payload.task_id, repositories) }
+    catch (error) { this.index.close(payload.task_id); throw error }
+    const task = {task_id: payload.task_id, task_root: path.join(this.state, 'mapped-tasks', payload.task_id), large_manifest: payload.large_manifest === true}
+    const metrics = { elapsed_ms: 0, commit_repositories: repositories.length }
+    const started = performance.now()
+    const work = this.captureCheckout(repositories, task).then(snapshot => { metrics.elapsed_ms = performance.now() - started; return snapshot })
+    void work.catch(() => {})
+    this.checkout = { taskId: payload.task_id, request: mappingRequest(payload.repositories), repositories, work, metrics }
+    return {ready, checks}
   }
-  private prefetch(payload: any) {
-    if (this.findBinding(payload.task_id)) return { started: false }
-    const repositories = requireCleanMappings(payload.repositories, this.roots()), context = prefetchContext(repositories)
-    this.requireUnoccupied(payload.task_id, repositories)
-    const prior = this.prefetched
-    if (prior && prior.taskId === payload.task_id && prior.context === context && !prior.cancelled) return { started: true }
-    // One bounded stream per desktop host; rapid task navigation cannot queue reads.
-    if (prior && !prior.done) return { started: false }
-    if (prior) this.discardPrefetch(prior.taskId)
-    const pending: BaselinePrefetch = { taskId: payload.task_id, context, work: Promise.resolve(), done: false, cancelled: false }
-    this.prefetched = pending
-    pending.work = this.preparePreview(repositories, payload.task_id, pending, payload.large_manifest === true).catch(() => this.discardPrefetch(payload.task_id)).finally(() => {
-      pending.done = true
-      if (pending.cancelled) {
-        this.index.clearPrefetch(payload.task_id)
-        if (!this.findBinding(payload.task_id)) this.index.close(payload.task_id)
-        if (this.prefetched === pending) this.prefetched = undefined
-      }
-    })
-    // Keep the single bounded stream while this task is open. Source changes
-    // and page disposal invalidate it; an idle timer must not cause a new scan
-    // when the user enables collaboration after reading a long Agent response.
-    return { started: true }
+  private async captureCheckout(repositories: LocalRepository[], task: {task_id: string; task_root: string; large_manifest: boolean}) {
+    this.index.beginOperation()
+    const snapshots: SyncRepository[] = [], scans: (GitScanMetrics & {task_repository_id: string})[] = []
+    for (const repository of repositories) {
+      const {snapshot, metrics} = await this.index.seedCommit(repository, this.objects, task)
+      snapshots.push(snapshot); scans.push(metrics)
+    }
+    repositories.forEach(validateRepositoryIdentity)
+    if (!task.large_manifest && snapshots.reduce((sum, repo) => sum + repo.files.reduce((bytes, file) => bytes + file.size, 0), 0) > 512 * 1024 * 1024) {
+      fail('COLLABORATION_SNAPSHOT_LIMIT')
+    }
+    return {snapshots, scans}
+  }
+  private resumesMapped(binding: SyncBinding | null, payload: any) {
+    return binding?.directory_mode === 'MAPPED' && (!binding.released || binding.suspended) && binding.baseline
+      && (!payload.initial_delivery || binding.baseline.snapshot_id)
+      && (binding.binding_id === payload.binding_id || (binding.suspended && payload.previous_binding_id === binding.binding_id))
   }
   async executeAsync(kind: string, payload: any) {
-    if (kind === 'prefetch') return this.prefetch(payload)
-    if (kind === 'discard_prefetch') { this.discardPrefetch(payload.task_id); return { discarded: true } }
-    // Preview barriers are private, short-lived source markers. Finish their
-    // drain before a foreground Git cleanliness check can observe them.
-    if (kind === 'inspect_mappings' && this.prefetched && !this.prefetched.done) await this.prefetched.work
-    const coldMapped = kind === 'prepare' && payload.directory_mode === 'MAPPED' && !this.findBinding(payload.task_id)
-    if (coldMapped) {
-      const repositories = requireCleanMappings(payload.repositories, this.roots())
-      this.requireUnoccupied(payload.task_id, repositories)
-      try {
-        const pending = this.prefetched
-        let warmed = false
-        if (pending) {
-          await pending.work
-          if (this.prefetched === pending) this.prefetched = undefined
-          warmed = pending.taskId === payload.task_id && pending.context === prefetchContext(repositories) && !pending.cancelled
-          if (!warmed) this.discardPrefetch(pending.taskId)
-        }
-        if (!warmed) await this.preparePreview(repositories, payload.task_id, undefined, payload.large_manifest === true)
-        await this.index.flush(payload.task_id)
-        let candidate: SyncBinding | undefined
-        const result = this.execute(kind, payload, repositories, binding => { candidate = binding })
-        // No source writes have occurred. Refuse a changing cut, including
-        // same-size writes hidden by source index flags or restored mtimes.
-        await this.index.flush(payload.task_id)
-        if (this.index.hasChanges(payload.task_id)) fail('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')
-        if (candidate) this.save(candidate)
-        return result
-      } finally {
-        this.index.clearPrefetch(payload.task_id)
-        if (!this.findBinding(payload.task_id)) this.index.close(payload.task_id)
-      }
+    if (kind === 'stage_mappings') return this.stageCheckout(payload)
+    if (kind === 'cancel_checkout') return this.cancelCheckout(payload.task_id)
+    if (kind === 'inspect_mappings') {
+      if (this.checkout) await this.checkout.work.catch(() => undefined)
+      const {repositories: _bound, ...result} = await inspectMappedRepositories(payload.repositories, this.roots())
+      return result
     }
-    if (['status', 'capture', 'prepare', 'reconcile', 'accept_input'].includes(kind)) await this.index.flush(payload.task_id)
+    if (kind === 'prepare' && payload.directory_mode === 'MAPPED' && !this.resumesMapped(this.findBinding(payload.task_id), payload)) {
+      if (!this.checkout || this.checkout.taskId !== payload.task_id || this.checkout.request !== mappingRequest(payload.repositories)) {
+        const result = await this.stageCheckout(payload)
+        if (!result.ready) fail('COLLABORATION_MAPPING_CHECK_FAILED: ' + JSON.stringify(result.checks))
+      }
+      const cut = this.checkout!
+      try {
+        const {snapshots, scans} = await cut.work
+        await this.index.flush(payload.task_id)
+        if (!this.index.verifyMappings(cut.repositories, payload.task_id)) fail('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')
+        const result = this.execute(kind, payload, { repositories: cut.repositories, snapshots })
+        return { ...result, initial_capture: { ...cut.metrics, scans } }
+      } finally { await this.cancelCheckout(payload.task_id) }
+    }
     return this.execute(kind, payload)
   }
-  execute(kind: string, payload: any, preparedMappings?: LocalRepository[], commit?: (binding: SyncBinding) => void): any {
+  execute(kind: string, payload: any, checkout?: { repositories: LocalRepository[]; snapshots: SyncRepository[] }): any {
     if (payload.target?.delta) payload = { ...payload, target: expandManifest(this.load(payload.task_id).baseline, payload.target) }
-    const result = this.objects.withOperation(() => this.dispatch(kind, payload, preparedMappings, commit))
+    const result = this.objects.withOperation(() => this.dispatch(kind, payload, checkout))
     if (!payload.delta_transport) { if (kind === 'capture') delete result.transfer_manifest; return result }
     const status = kind === 'capture' ? result.status : result
     if (!status?.task_id || !status.state) return result
     const previous = this.transports.get(status.task_id), token = randomUUID()
     const wire = statusDelta(previous && previous.token === payload.status_token ? previous.status : undefined, status, token, previous?.token)
     this.transports.set(status.task_id, { token, status })
-    if (kind === 'capture') { const { transfer_manifest, ...capture } = result; return { ...capture, manifest: payload.manifest_delta === false ? result.manifest : transfer_manifest || result.manifest, status: wire } }
+    if (kind === 'capture') { const { transfer_manifest, ...capture } = result; return { ...capture, manifest: transfer_manifest || result.manifest, status: wire } }
     return wire
   }
-  private dispatch(kind: string, payload: any, preparedMappings?: LocalRepository[], commit?: (binding: SyncBinding) => void): any {
+  private dispatch(kind: string, payload: any, checkout?: { repositories: LocalRepository[]; snapshots: SyncRepository[] }): any {
     this.index.beginOperation()
     if (['prepare', 'capture', 'reconcile', 'restore', 'accept_input'].includes(kind)) {
       const binding = this.findBinding(payload.task_id)
@@ -191,8 +172,7 @@ export class CollaborationRuntime {
     }
     switch (kind) {
       case 'initialize': return this.initialize(payload)
-      case 'inspect_mappings': { const { repositories: _bound, ...result } = inspectMappedRepositories(payload.repositories, this.roots()); return result }
-      case 'prepare': return this.prepare(payload, preparedMappings, commit)
+      case 'prepare': return this.prepare(payload, checkout)
       case 'release': return this.release(payload)
       case 'suspend': return this.release({ ...payload, suspend: true })
       case 'binding': return payload.optional === true ? this.findBinding(payload.task_id) : this.load(payload.task_id, true)
@@ -225,9 +205,9 @@ export class CollaborationRuntime {
     this.save(binding)
     return binding.initialization!.receipt
   }
-  private prepare(payload: any, preparedMappings?: LocalRepository[], commit?: (binding: SyncBinding) => void) {
+  private prepare(payload: any, checkout?: { repositories: LocalRepository[]; snapshots: SyncRepository[] }) {
     identifier(payload.task_id); identifier(payload.binding_id)
-    if (payload.directory_mode === 'MAPPED') return this.prepareMapped(payload, preparedMappings, commit)
+    if (payload.directory_mode === 'MAPPED') return this.prepareMapped(payload, checkout)
     if (!Array.isArray(payload.repositories) || !payload.repositories.length || payload.repositories.length > 100) fail('COLLABORATION_REPOSITORIES_REQUIRED')
     const taskRoot = child(inside(payload.workspace_root, this.roots()), payload.task_id)
     const inputs = payload.repositories as LocalRepository[]
@@ -284,11 +264,10 @@ export class CollaborationRuntime {
     }
     return this.status(binding)
   }
-  private prepareMapped(payload: any, preparedMappings?: LocalRepository[], commit?: (binding: SyncBinding) => void) {
+  private prepareMapped(payload: any, checkout?: { repositories: LocalRepository[]; snapshots: SyncRepository[] }) {
     const file = this.bindingFile(payload.task_id)
     const previous = fs.existsSync(file) ? readJson<SyncBinding>(file) : null
-    if (previous?.directory_mode === 'MAPPED' && (!previous.released || previous.suspended) && previous.baseline
-      && (previous.binding_id === payload.binding_id || (previous.suspended && payload.previous_binding_id === previous.binding_id))) {
+    if (previous && this.resumesMapped(previous, payload)) {
       if (previous.repositories.length !== payload.repositories.length || previous.repositories.some(repo => !payload.repositories.some((input: LocalRepository) =>
         input.task_repository_id === repo.task_repository_id && resolved(input.local_path) === repo.mapped_repo_root
         && input.base_commit_sha === repo.base_commit_sha && input.rel_path === repo.rel_path && input.branch_name === repo.branch_name))) fail('COLLABORATION_BINDING_CONFLICT')
@@ -300,7 +279,8 @@ export class CollaborationRuntime {
       this.save(previous)
       return this.status(previous, local)
     }
-    const repositories = preparedMappings ?? requireCleanMappings(payload.repositories, this.roots())
+    if (!checkout) return fail('COLLABORATION_CHECKOUT_REQUIRED')
+    const { repositories, snapshots } = checkout
     this.requireUnoccupied(payload.task_id, repositories)
     if (previous && (previous.target || previous.conflicts.length || Object.keys(previous.applied).length)) fail('COLLABORATION_DELIVERY_REQUIRED')
     if (previous && !previous.released && previous.binding_id !== payload.binding_id && payload.previous_binding_id !== previous.binding_id) fail('COLLABORATION_BINDING_CONFLICT')
@@ -311,18 +291,34 @@ export class CollaborationRuntime {
       metadata: { protocol_version: 2, task_id: payload.task_id, snapshot_id: '', workspace_revision: payload.workspace_revision ?? 0,
         session_generation: payload.session_generation, session_revision: payload.session_revision,
         repository_set_digest: payload.repository_set_digest, source: 'INITIAL' } }
-    const baseline = this.scan(binding)
-    // Refuse edits or branch changes arriving during first capture; no source files have been written.
-    requireCleanMappings(payload.repositories, this.roots())
-    repositories.forEach(validateRepositoryIdentity)
+    const baseline: SyncManifest = { ...binding.metadata, repositories: snapshots }
     binding.baseline = baseline
+    const delivery = payload.initial_delivery as InitialDelivery | undefined
+    const target = delivery && this.checkoutTarget(baseline, payload.snapshot_id, delivery)
+    const changed = delivery?.target.repositories.some(repo => repo.files.length || repo.deleted.length)
+    if (target && !changed) {
+      binding.baseline = target
+      binding.metadata = this.metadata(target)
+    }
     if (previous) durableJson(path.join(this.state, 'previous-bindings', payload.task_id + '-' + randomUUID() + '.json'), previous)
-    if (commit) commit(binding); else this.save(binding)
-    return this.status(binding, baseline)
+    if (changed) return this.reconcile({ ...payload, target, operation_id: 'delivery-' + target!.snapshot_id }, {binding, local: baseline})
+    this.save(binding)
+    return this.status(binding, binding.baseline)
+  }
+  private checkoutTarget(base: SyncManifest, snapshotId: string, delivery: InitialDelivery): SyncManifest {
+    const {checkout, target} = delivery
+    if (!snapshotId || snapshotId !== target.snapshot_id || target.protocol_version !== 2 || target.source !== 'INITIAL'
+      || base.session_generation !== target.session_generation || base.session_revision !== target.session_revision
+      || checkout.length !== base.repositories.length) fail('COLLABORATION_TARGET_IDENTITY_MISMATCH')
+    const proved = new Map(checkout.map(proof => [proof.task_repository_id, proof]))
+    for (const repo of base.repositories) {
+      const proof = proved.get(repo.task_repository_id)
+      if (proof?.base_commit_sha !== repo.base_commit_sha || proof.files_digest !== checkoutFilesDigest(repo.files)) fail('COLLABORATION_CHECKOUT_BASE_MISMATCH')
+    }
+    return expandManifest<SyncManifest & {delta?: {base_snapshot_id: string}}>(base, { ...target, delta: {base_snapshot_id: base.snapshot_id} })
   }
   async close() {
-    const pending = this.prefetched
-    if (pending) { this.discardPrefetch(pending.taskId); await pending.work }
+    if (this.checkout) await this.cancelCheckout(this.checkout.taskId)
     this.index.close()
   }
   private requireUnoccupied(taskId: string, repositories: LocalRepository[]) {
@@ -356,6 +352,7 @@ export class CollaborationRuntime {
   }
   private received(binding: SyncBinding): SyncManifest | null {
     if (!binding.baseline) return null
+    if (Object.keys(binding.applied).length === 0) return binding.baseline
     const received = structuredClone(binding.baseline)
     for (const repo of received.repositories) {
       const entries = new Map(repo.files.map(file => [file.path, file]))
@@ -404,10 +401,10 @@ export class CollaborationRuntime {
   }
   private status(binding: SyncBinding, local?: SyncManifest, verify = true, verifyRaw = false) {
     try { local ??= this.scan(binding, verify, verifyRaw) } catch (error) { return { ...binding, state: 'RECOVERY_REQUIRED', local_changes: [], errors: [String(error)] } }
-    this.observations.set(binding.task_id, structuredClone(local))
     const received = this.received(binding)
+    this.observations.set(binding.task_id, received === local ? local : structuredClone(local))
     return { ...binding, state: binding.errors.length ? 'RECOVERY_REQUIRED' : binding.conflicts.length ? 'CONFLICT_PENDING'
-      : binding.baseline?.snapshot_id ? 'READY' : 'PREPARED', local_changes: this.changes(received, local), manifest: local, received,
+      : binding.baseline?.snapshot_id ? 'READY' : 'PREPARED', local_changes: received === local ? [] : this.changes(received, local), manifest: local, received,
       local_scan_seq: this.scanSequence(binding, local), ...this.backupDirectories(binding), scan_metrics: this.index.measurements() }
   }
   private capture(payload: any) {
@@ -503,8 +500,8 @@ export class CollaborationRuntime {
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value
     return JSON.stringify(stable(canonical(previous))) === JSON.stringify(stable(canonical(target)))
   }
-  private reconcile(payload: any) {
-    const binding = this.load(payload.task_id), target = payload.target as SyncManifest
+  private reconcile(payload: any, initial?: {binding: SyncBinding; local: SyncManifest}) {
+    const binding = initial?.binding ?? this.load(payload.task_id), target = payload.target as SyncManifest
     this.validateTarget(binding, target)
     if (!payload.preview) {
       identifier(payload.operation_id)
@@ -515,7 +512,7 @@ export class CollaborationRuntime {
       }
       binding.target = target; binding.errors = []; this.save(binding)
     }
-    const local = this.scan(binding), conflicts: SyncConflict[] = []
+    const local = initial ? structuredClone(initial.local) : this.scan(binding), conflicts: SyncConflict[] = []
     const newlyApplied: Record<string, SyncFile | null> = {}
     for (const repo of target.repositories) {
       const bound = binding.repositories.find(item => item.task_repository_id === repo.task_repository_id)!

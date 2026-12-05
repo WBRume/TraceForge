@@ -23,7 +23,7 @@ STORE_ACTIONS = frozenset(
         "read_journal",
         "write_journal",
         "input_journals",
-        "attach",
+        "attach_content",
         "record",
         "bind",
     }
@@ -59,6 +59,7 @@ def object_store(host, task_id: str) -> content.ObjectStore:
         root=str(_store_root(host, task_id)),
         managed=True,
         legacy_sources=partial(_legacy_directories, host, task_id),
+        artifacts=host.storage.commit_artifacts,
     )
 
 
@@ -116,10 +117,10 @@ def execute(disk, task_id: str, action: str, data: dict):
     if action == "bind":
         checkpoint = disk.checkpoint(task_id, data["checkpoint"])
         return store.bind(str(checkpoint), str(task_root), snapshot_root=str(snapshots))
-    if action == "capture":
-        return content.capture_task(task_root, store, repositories, stable=data["stable"])
+    if action in {"capture", "capture_initial"}:
+        return _capture(task_root, store, repositories, action, data)
     if action == "committed":
-        return review.committed_inventory(str(task_root), repositories, store)
+        return review.committed_inventory(str(task_root), repositories, store, canonical=data.get("canonical", False))
     if action == "checkpoint":
         root = disk.checkpoint(task_id, data["checkpoint"])
         task = SimpleNamespace(project_path=str(task_root))
@@ -146,11 +147,19 @@ def execute(disk, task_id: str, action: str, data: dict):
         return content.apply_manifest(
             task_root, data["baseline"], data["target"], store, data["operation_id"], recover=data["recover"]
         )
-    if action == "attach":
-        return store.attach_snapshot(repositories, segment(data["snapshot_id"]))
+    if action == "attach_content":
+        return content.attach_capture(store.root, data["content_key"], segment(data["snapshot_id"]))
     if action == "record":
         return store.snapshot_record(segment(data["snapshot_id"]))
     return _objects(store, action, data)
+
+
+def _capture(task_root, store, repositories, action, data):
+    from app.domains.workspace_collaboration import initial_delivery
+
+    if action == "capture_initial":
+        return initial_delivery.capture(task_root, store, repositories, segment(data["snapshot_id"]))
+    return content.capture_task(task_root, store, repositories, stable=data["stable"])
 
 
 def _objects(store, action, data):

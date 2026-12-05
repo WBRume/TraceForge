@@ -1,16 +1,24 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { gitRaw } from './filesystem'
+import { fail, gitRaw } from './filesystem'
 import { COLLABORATION_SCRATCH_DIR, isCollaborationScratchPart, validateRepositoryIdentity, type LocalRepository, type SyncRepository, type SyncObjects } from './collaboration-store'
-import { captureAllowlist, captureCollaborationGit, disconnectedChanges, type GitScanMetrics } from './collaboration-git'
-import { prefetchCapture, reserveCaptureBudget, type CaptureBudget, type PreparedCapture } from './collaboration-prefetch'
+import { captureCollaborationGit, captureCommitForCollaboration, disconnectedChanges, type GitScanMetrics } from './collaboration-git'
+import { cleanCommitInventory } from './collaboration-clean'
 import type { Part } from './git-snapshots'
 
-interface RepositoryIndex { taskId: string; root: string; watcher?: fs.FSWatcher; prepared?: PreparedCapture; revision: number; dirty: boolean; gap: boolean; changedPaths: Set<string>; verifiedAt: number; snapshot?: SyncRepository; part?: Part; indexPath: string; indexStamp: string; controlStamp?: string; suspended?: boolean; barrier?: { name: string; done: () => void } }
-function stamp(file: string) { try { const s = fs.statSync(file); return `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}` } catch { return '' } }
-const controls = (repo: LocalRepository, index: RepositoryIndex) => [path.join(repo.common_git_dir, 'config'), path.join(repo.common_git_dir, 'info/exclude'), ...(index.part ? [path.join(index.part.git_dir, 'index')] : [])].map(stamp).join('|')
+interface RepositoryIndex { taskId: string; root: string; watcher?: fs.FSWatcher; revision: number; dirty: boolean; gap: boolean; changedPaths: Set<string>; snapshot?: SyncRepository; part?: Part; indexPath: string; indexStamp: string; controlStamp?: string; suspended?: boolean; barrier?: { name: string; done: () => void } }
+function stamp(file: string) { try { const s = fs.lstatSync(file, {bigint: true}); return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` } catch { return '' } }
+function controls(repo: LocalRepository, index: RepositoryIndex) {
+  const common = repo.common_git_dir, git = repo.git_dir ?? common
+  return [
+    path.join(common, 'config'), path.join(common, 'info/exclude'), path.join(common, 'info/attributes'),
+    path.join(common, 'packed-refs'), path.join(common, 'refs/heads', repo.task_branch), path.join(common, 'reftable/tables.list'),
+    path.join(git, 'HEAD'), path.join(git, 'config.worktree'),
+    ...['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock'].map(name => path.join(git, name)),
+    ...(index.part ? [path.join(index.part.git_dir, 'index')] : []),
+  ].map(stamp).join('|')
+}
 
 /** Git owns the index; watcher paths supplement its stat check for restored mtimes. */
 export class CollaborationIndex {
@@ -19,10 +27,6 @@ export class CollaborationIndex {
   private readonly indexes = new Map<string, RepositoryIndex>()
   private scans: (GitScanMetrics & { task_repository_id: string })[] = []
   private flushed = new Set<string>()
-  hasChanges(taskId: string) {
-    for (const index of this.indexes.values()) if (index.taskId === taskId && (index.dirty || index.gap)) return true
-    return false
-  }
   beginOperation() { this.scans = [] }
   measurements() { return this.scans }
   private notify(taskId: string) {
@@ -55,8 +59,8 @@ export class CollaborationIndex {
     const key = JSON.stringify([taskId, repo.task_repository_id, repo.local_worktree_path])
     let index = this.indexes.get(key)
     if (!index) {
-      const indexPath = gitRaw(repo.local_worktree_path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).toString().trim()
-      index = { taskId, root: repo.local_worktree_path, revision: 0, dirty: true, gap: true, changedPaths: new Set(), verifiedAt: 0, indexPath, indexStamp: stamp(indexPath) }
+      const indexPath = repo.git_index_path ?? gitRaw(repo.local_worktree_path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).toString().trim()
+      index = { taskId, root: repo.local_worktree_path, revision: 0, dirty: true, gap: true, changedPaths: new Set(), indexPath, indexStamp: stamp(indexPath) }
       this.indexes.set(key, index)
     }
     const resuming = index.suspended
@@ -67,42 +71,51 @@ export class CollaborationIndex {
           if (watched.barrier && name?.toString() === watched.barrier.name) { watched.barrier.done(); return }
           if (name?.toString().split(/[\\/]/).some(isCollaborationScratchPart)) return
           const relative = name?.toString().replaceAll('\\', '/')
-          if (relative?.startsWith('.git/') && !/^\.git\/(?:HEAD|index|config|packed-refs|refs\/.*|info\/exclude)$/.test(relative)) return
-          watched.revision++; watched.prepared?.dispose(); watched.prepared = undefined
+          if (relative?.startsWith('.git/') && !/^\.git\/(?:HEAD|index|config(?:\.worktree)?|packed-refs|refs\/heads(?:\/.*)?|reftable\/tables\.list|info\/(?:exclude|attributes))$/.test(relative)) return
+          watched.revision++
           watched.dirty = true
           if (!name || name.toString().split(/[\\/]/).some(part => ['.git', '.gitignore'].includes(part))) watched.gap = true
           if (name) watched.changedPaths.add(name.toString().replaceAll('\\', '/'))
           this.notify(watched.taskId)
         })
-        index.watcher.on('error', () => { watched.dirty = true; watched.gap = true; watched.prepared?.dispose(); watched.prepared = undefined; watched.watcher?.close(); watched.watcher = undefined; this.notify(watched.taskId) })
+        index.watcher.on('error', () => { watched.dirty = true; watched.gap = true; watched.watcher?.close(); watched.watcher = undefined; this.notify(watched.taskId) })
       } catch { /* Unsupported watchers always fall back to stable scans. */ }
     }
     return { key, index }
   }
-  async prefetch(repo: LocalRepository, taskId: string, objects?: SyncObjects, maxBytes: CaptureBudget = 512 * 1024 * 1024) {
-    const { index } = this.observe(repo, taskId), watcher = index.watcher, revision = index.revision
-    if (!watcher || index.snapshot) return 0
-    if (index.prepared && !index.changedPaths.size && stamp(index.indexPath) === index.indexStamp) { reserveCaptureBudget(maxBytes, index.prepared.bytes); return index.prepared.bytes }
-    const started = performance.now(), inventory = captureAllowlist(repo, undefined, undefined, false)
-    const prepared = await prefetchCapture(repo.local_worktree_path, inventory, objects?.state ?? tmpdir(), repo.base_commit_sha.length === 64 ? 'sha256' : 'sha1', maxBytes)
-    prepared.elapsed_ms = performance.now() - started
-    if (index.watcher === watcher && index.revision === revision) index.prepared = prepared
-    else prepared.dispose()
-    return prepared.bytes
+  watchMapping(repo: LocalRepository, taskId: string) {
+    this.observe(repo, taskId)
   }
-  clearPrefetch(taskId: string) {
-    for (const index of this.indexes.values()) if (index.taskId === taskId) { index.prepared?.dispose(); index.prepared = undefined }
+  async seedCommit(repo: LocalRepository, objects: SyncObjects, task: { task_id: string; task_root: string; large_manifest: boolean }) {
+    const {key, index} = this.observe(repo, task.task_id)
+    const revision = index.revision, originalControls = controls(repo, index), started = performance.now()
+    const clean = await cleanCommitInventory(repo)
+    if (!clean) return fail('COLLABORATION_COMMIT_CHECKOUT_REQUIRED')
+    await this.flush(task.task_id)
+    if (!index.watcher || !this.flushed.has(key) || index.changedPaths.size || index.revision !== revision
+      || stamp(index.indexPath) !== index.indexStamp || controls(repo, index) !== originalControls) fail('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')
+    const {snapshot, metrics, part} = objects.withOperation(() => captureCommitForCollaboration(repo, objects, task, clean))
+    metrics.elapsed_ms = performance.now() - started
+    this.record(index, repo, snapshot, metrics, part, index.indexStamp)
+    return {snapshot, metrics: {task_repository_id: repo.task_repository_id, ...metrics}}
+  }
+  verifyMappings(repositories: LocalRepository[], taskId: string) {
+    return repositories.every(repo => {
+      const {index} = this.observe(repo, taskId)
+      return !!index.watcher && !index.gap && !index.dirty && stamp(index.indexPath) === index.indexStamp
+        && controls(repo, index) === index.controlStamp
+    })
+  }
+  private record(index: RepositoryIndex, repo: LocalRepository, snapshot: SyncRepository, metrics: GitScanMetrics, part: Part, indexStamp: string) {
+    this.scans.push({ task_repository_id: repo.task_repository_id, ...metrics })
+    index.snapshot = snapshot; index.part = part; index.dirty = false; index.gap = false; index.indexStamp = indexStamp; index.changedPaths.clear()
+    index.controlStamp = controls(repo, index)
   }
   scan(repo: LocalRepository, objects: SyncObjects, verify: boolean, verifyRaw: boolean, task: { task_id: string; task_root: string; large_manifest?: boolean }): SyncRepository {
     const { key, index } = this.observe(repo, task.task_id), resuming = index.suspended
     const currentStamp = stamp(index.indexPath)
     if (currentStamp !== index.indexStamp) index.gap = true
     const flushed = this.flushed.delete(key)
-    // A marker observed after all reads fences path additions, replacements and
-    // restored-mtime edits. Any hint or watcher gap uses the ordinary raw cut.
-    const prepared = flushed && index.watcher && !index.changedPaths.size && currentStamp === index.indexStamp ? index.prepared : undefined
-    if (!prepared) { index.prepared?.dispose(); index.prepared = undefined }
-    if (prepared) validateRepositoryIdentity(repo)
     const directoryHints = [...index.changedPaths].filter(name => {
       try { return fs.lstatSync(path.join(index.root, name)).isDirectory() } catch { return false }
     })
@@ -127,14 +140,9 @@ export class CollaborationIndex {
     }
     const incremental = !verifyRaw && !index.gap && index.watcher && index.snapshot && index.part
       && (!verify || trusted) && index.changedPaths.size && index.changedPaths.size < 500
-    let capture
-    try { capture = captureCollaborationGit(repo, objects, task, verifyRaw, index.changedPaths,
-      incremental ? { snapshot: index.snapshot!, part: index.part! } : undefined, prepared) }
-    finally { prepared?.dispose(); if (index.prepared === prepared) index.prepared = undefined }
-    const { snapshot, metrics, part } = capture
-    this.scans.push({ task_repository_id: repo.task_repository_id, ...metrics })
-    index.snapshot = snapshot; index.part = part; index.dirty = false; index.gap = false; index.indexStamp = currentStamp; index.changedPaths.clear(); index.verifiedAt = Date.now()
-    index.controlStamp = controls(repo, index)
+    const { snapshot, metrics, part } = captureCollaborationGit(repo, objects, task, verifyRaw, index.changedPaths,
+      incremental ? { snapshot: index.snapshot!, part: index.part! } : undefined)
+    this.record(index, repo, snapshot, metrics, part, currentStamp)
     return snapshot
   }
   suspend(taskId: string) {
@@ -156,7 +164,6 @@ export class CollaborationIndex {
   close(taskId?: string) {
     for (const task of this.notifications.keys()) if (!taskId || taskId === task) this.cancelNotification(task)
     for (const [key, index] of this.indexes) if (!taskId || index.taskId === taskId) {
-      index.prepared?.dispose(); index.prepared = undefined
       index.watcher?.close(); index.watcher = undefined; index.barrier?.done(); this.indexes.delete(key)
     }
   }

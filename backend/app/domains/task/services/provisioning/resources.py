@@ -54,28 +54,13 @@ def _prepare_initial_workspace_checkpoint(db: Session, ws: Workspace, task: SddT
             ws.name,
             task.id,
             task.name,
+            seed_initial=True,
         )
         checkpoint = result["root"]
     metadata["initial_workspace_checkpoint"] = checkpoint
     task.task_meta_json = metadata
     # Persist ownership before the next cancellation check / terminal rollback.
     db.commit()
-    if not resource.is_local(task) and task.task_type != TaskType.DIAGNOSIS:
-        # The immutable remote baseline belongs to resource preparation. Building
-        # its content identities here keeps the first code drawer from hashing
-        # a whole repository, while ordinary chat remains independent of review.
-        from app.domains.workspace_collaboration import review, session
-
-        try:
-            if task_task_workspace_repositories.get_task_repositories(db, task.id):
-                review.committed_baseline(db, task, task.creator_id)
-                # Seed the live inventory as well: the first drawer should only
-                # verify its watcher journal, not capture the whole checkout.
-                session.latest_snapshot(db, task, task.creator_id, None)
-                db.commit()
-        except Exception:
-            db.rollback()
-            logger.warning("Initial code review preparation failed", exc_info=True)
 
 
 def _load_provision_task(db: Session, workspace_id: str, task_id: str) -> SddTask:
@@ -175,7 +160,12 @@ def prepare_task_resources_for_provision(
             sm.dispatch(db, task, sm.Trigger.RESOURCES_READY, event_key="resources-ready")
             task.current_phase = None
             task.error_message = None
-            return _commit_prepared_task(db, task, before_ready_commit)
+            prepared = _commit_prepared_task(db, task, before_ready_commit)
+            if not is_local(prepared) and prepared.task_type != TaskType.DIAGNOSIS:
+                from app.domains.workspace_collaboration.prewarm import schedule
+
+                schedule(prepared.id)
+            return prepared
         except Exception:
             db.rollback()
             # The provision job owns terminal compensation in a fresh transaction.

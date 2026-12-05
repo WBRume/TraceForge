@@ -19,6 +19,10 @@ export type CollaborationManifest = {
   session_turn_id?: string; turn_index?: number; turn_title?: string; turn_created_at?: string
   delta?: { base_snapshot_id: string }
 }
+export type CollaborationInitialDelivery = {
+  checkout: { task_repository_id: string; base_commit_sha: string; files_digest: string }[]
+  target: CollaborationManifest
+}
 export type CollaborationConflict = {
   task_repository_id: string; path: string; local_sha256?: string | null
   expected_sha256?: string | null; cloud_sha256?: string | null
@@ -37,8 +41,9 @@ export type CollaborationReviewDiff = {
   running: boolean
 }
 export type CollaborationState = {
-  capabilities?: { manifest_delta?: number; manifest_pages?: number }
+  capabilities?: { manifest_delta?: number; checkout_delivery?: number; large_manifest?: number }
   repository_configured?: boolean
+  checkout_delivery_pending?: boolean
   input_mode?: 'LOCAL' | 'CLOUD'
   enabled: boolean; sync_phase: string; state_version: number; workspace_revision: number
   snapshot_id: string | null; input_snapshot_id: string | null; progress_snapshot_id: string | null
@@ -65,6 +70,7 @@ export type LocalCollaborationStatus = {
   preview_conflicts?: CollaborationConflict[]
   local_changes?: Array<{ task_repository_id: string; path: string; base: CollaborationFile | null; local: CollaborationFile | null }>
   state?: string; errors?: string[]
+  initial_capture?: { elapsed_ms: number; commit_repositories: number; scans: Array<Record<string, unknown>> }
   workspace_root?: string; applied_snapshot_id?: string
 }
 export type CollaborationCapture = {

@@ -123,6 +123,43 @@ def test_parallel_tasks_share_one_template_without_sharing_writes(host):
     assert git(two, "status", "--short") == git(three, "status", "--short") == ""
 
 
+def test_task_baselines_project_and_restore_independent_worktrees(host):
+    from app.domains.task.services import task_git_snapshot_store as snapshots
+    from app.domains.workspace_collaboration import change_journal
+
+    repo = repository(host)
+    one, two = (task(host, repo, name) for name in ("baseline-one", "baseline-two"))
+    original = (one / "README.md").read_bytes()
+    (one.parent / "task-only.txt").write_bytes(b"task one\n")
+
+    def checkpoint(name):
+        return dispatch(
+            host,
+            "task.snapshot_create",
+            {
+                "task_id": name,
+                "workspace_id": "workspace",
+                "workspace_name": "workspace",
+                "task_name": name,
+                "provider": "none",
+                "seed_initial": True,
+            },
+        )
+
+    first, second = checkpoint("baseline-one"), checkpoint("baseline-two")
+    assert "task-only.txt" in snapshots.entries(first["worktree"])
+    assert "task-only.txt" not in snapshots.entries(second["worktree"])
+    if host.pool:
+        assert len(list((host.layout.root / "templates").glob("*/*/snapshot-*/seed.json"))) == 1
+    (one / "README.md").write_bytes(b"changes to undo\n")
+    (one / "new.txt").write_bytes(b"addition\n")
+    dispatch(host, "task.snapshot", {"task_id": "baseline-one", "action": "restore", "checkpoint": first["root"]})
+    assert (one / "README.md").read_bytes() == (two / "README.md").read_bytes() == original
+    assert not (one / "new.txt").exists()
+    assert (one.parent / "task-only.txt").read_bytes() == b"task one\n"
+    change_journal.close_all()
+
+
 def test_undo_checkpoint_survives_a_reallocated_git_admin_directory(host):
     repo = repository(host)
     old = task(host, repo, "old")

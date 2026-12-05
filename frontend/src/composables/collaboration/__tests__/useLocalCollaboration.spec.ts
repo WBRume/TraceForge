@@ -6,7 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import zh from '@/locales/zh.json'
 import type { CollaborationManifest, CollaborationState, LocalCollaborationStatus } from '@/types/collaboration'
 
-const mocks = vi.hoisted(() => ({ desktop: true, changed: vi.fn(), unsubscribe: vi.fn(), api: { reviewDiff: vi.fn(), state: vi.fn(), post: vi.fn(), snapshot: vi.fn(), object: vi.fn(), upload: vi.fn() }, native: vi.fn(), mapping: vi.fn(), setMapping: vi.fn(), directory: vi.fn(), validate: vi.fn(), remotes: vi.fn(), open: vi.fn(), auth: { user: null as { id: string } | null } }))
+const mocks = vi.hoisted(() => ({ desktop: true, changed: vi.fn(), unsubscribe: vi.fn(), api: { reviewDiff: vi.fn(), state: vi.fn(), enable: vi.fn(), initialDelivery: vi.fn(), post: vi.fn(), snapshot: vi.fn(), object: vi.fn(), upload: vi.fn() }, native: vi.fn(), mapping: vi.fn(), setMapping: vi.fn(), directory: vi.fn(), validate: vi.fn(), remotes: vi.fn(), open: vi.fn(), auth: { user: null as { id: string } | null } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 vi.mock('@/utils/runtime', () => ({ getSddDesktop: () => mocks.desktop ? ({ collaboration: { execute: mocks.native, onChanged: mocks.changed }, config: { getRepoMapping: mocks.mapping, setRepoMapping: mocks.setMapping }, git: { selectDirectory: mocks.directory, validateGitRepo: mocks.validate, getFetchRemotes: mocks.remotes }, system: { openPath: mocks.open } }) : null }))
 vi.mock('@/services/collaborationApi', async importOriginal => ({ ...await importOriginal<typeof import('@/services/collaborationApi')>(), collaborationApi: () => mocks.api, bytesBase64: () => 'AQ==' }))
@@ -38,7 +38,8 @@ beforeEach(() => {
   mocks.auth = reactive({ user: { id: crypto.randomUUID() } })
   const repo = { task_repository_id: 'repo1', repository_id: 'r1', repo_url: 'https://example.test/api', repo_slug: 'api', rel_path: 'api', branch_name: 'release/2.x', base_commit_sha: 'commit', files: [{ path: 'auth.py', sha256: 'a'.repeat(64), content_sha256: 'a'.repeat(64), size: 1, mode: '100644' as const }] }
   manifest = { protocol_version: 2, task_id: crypto.randomUUID(), snapshot_id: 'snapshot1', workspace_revision: 1, session_generation: 1, session_revision: 1, repository_set_digest: 'digest', source: 'INITIAL', repositories: [repo] }
-  state = { ...manifest, enabled: false, sync_phase: 'OFF', state_version: 1, input_snapshot_id: null, progress_snapshot_id: null, lease_epoch: 1, binding_id: 'binding', conflicts: [] }
+  state = { ...manifest, enabled: false, sync_phase: 'OFF', state_version: 1, input_snapshot_id: null, progress_snapshot_id: null, lease_epoch: 1, binding_id: 'binding',
+    capabilities: {checkout_delivery: 1, manifest_delta: 1}, conflicts: [] }
   local = { directory_mode: 'MAPPED', task_id: manifest.task_id, binding_id: 'binding', task_root: 'G:/private/task', manifest, baseline: manifest, target: manifest, repositories: [{ ...repo, local_worktree_path: 'G:/private/task/api', mapped_repo_root: 'G:/api' }], state: 'READY', conflicts: [], local_changes: [] }
   mocks.api.reviewDiff.mockImplementation(async (scope = 'cumulative') => ({ scope, baseline_snapshot_id: 'before', cloud_snapshot_id: 'after', protocol_version: 2, repositories: manifest.repositories.map(repo => ({ task_repository_id: repo.task_repository_id, repo_slug: repo.repo_slug, branch_name: repo.branch_name })), files: [], running: false }))
   mocks.api.state.mockImplementation(async () => ({ ...state }))
@@ -54,6 +55,11 @@ beforeEach(() => {
     if (action === 'fail-preparation') state = { ...state, sync_phase: 'READY', pending_submission_id: null }
     return { ...state }
   })
+  const delivery = () => ({ checkout: manifest.repositories.map(repo => ({
+    task_repository_id: repo.task_repository_id, base_commit_sha: repo.base_commit_sha, files_digest: 'a'.repeat(64),
+  })), target: { ...manifest, repositories: manifest.repositories.map(repo => ({ ...repo, files: [], deleted: [] })) } })
+  mocks.api.enable.mockImplementation(async payload => ({ ...await mocks.api.post('enable', payload), initial_delivery: delivery() }))
+  mocks.api.initialDelivery.mockImplementation(async () => delivery())
   mocks.mapping.mockResolvedValue({ localPath: 'G:/api', gitRemoteUrl: repo.repo_url })
   mocks.directory.mockResolvedValue({ canceled: false, path: 'G:/selected-api' })
   mocks.validate.mockResolvedValue({ ok: true })
@@ -61,7 +67,7 @@ beforeEach(() => {
   mocks.setMapping.mockImplementation(async (mapping) => { mocks.mapping.mockResolvedValue(mapping); return mapping })
   mocks.api.upload.mockReset().mockResolvedValue(undefined)
   mocks.native.mockImplementation(async ({ kind, payload }) => {
-    if (kind === 'inspect_mappings') return { ready: true, checks: manifest.repositories.map(repo => ({ task_repository_id: repo.task_repository_id, local_path: `G:/${repo.repo_slug}`, expected_head: repo.base_commit_sha, local_head: repo.base_commit_sha, clean: true, changes: [], errors: [] })) }
+    if (kind === 'inspect_mappings' || kind === 'stage_mappings') return { ready: true, checks: manifest.repositories.map(repo => ({ task_repository_id: repo.task_repository_id, local_path: `G:/${repo.repo_slug}`, expected_head: repo.base_commit_sha, local_head: repo.base_commit_sha, clean: true, changes: [], errors: [] })) }
     if (kind === 'describe') return { mapped_repositories: 1, task_root: local.task_root, repositories: local.repositories }
     if (kind === 'binding' && payload.optional && !state.enabled) return null
     if (['status', 'binding'].includes(kind) && !state.enabled) throw new Error('COLLABORATION_BINDING_MISSING')
@@ -90,8 +96,35 @@ describe('local collaboration coordinator', () => {
     expect(preparedAt).toBeGreaterThan(-1)
     expect(calls.slice(0, preparedAt).some(request => request.kind === 'status')).toBe(false)
     expect(calls.filter(request => request.kind === 'binding').every(request => request.payload.optional === true)).toBe(true)
+    expect(calls[preparedAt].payload.initial_delivery.target.repositories[0].files).toEqual([])
+    expect(mocks.api.enable).toHaveBeenCalledWith(expect.objectContaining({
+      checkout: [{task_repository_id: 'repo1', base_commit_sha: 'commit'}],
+    }))
+    expect(mocks.api.snapshot).not.toHaveBeenCalled()
     expect(controller.phase.value).toBe('READY')
     expect(controller.error.value).toBe('')
+  })
+  it('retries an interrupted checkout delivery using its retained delta', async () => {
+    const native = mocks.native.getMockImplementation()!
+    const post = mocks.api.post.getMockImplementation()!
+    mocks.api.post.mockImplementation(async (action, body) => {
+      const next = await post(action, body)
+      if (action === 'enable') state = { ...next, checkout_delivery_pending: true }
+      return state
+    })
+    let attempts = 0
+    mocks.native.mockImplementation(async request => {
+      if (request.kind === 'binding') return null
+      if (request.kind === 'prepare' && ++attempts === 1) throw new Error('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')
+      return native(request)
+    })
+    setup(); await flushPromises(); await controller.enable()
+    expect(controller.error.value).toContain('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE')
+    await controller.recover()
+    expect(mocks.api.initialDelivery).toHaveBeenCalledWith(manifest.snapshot_id)
+    expect(mocks.api.enable).toHaveBeenCalledTimes(1)
+    expect(mocks.api.snapshot).not.toHaveBeenCalled()
+    expect(controller.phase.value).toBe('READY')
   })
   it.each([false, true])('reads uncached preview text from the cloud (legacy host: %s)', async legacy => {
     setup(); await flushPromises()
@@ -242,7 +275,9 @@ describe('local collaboration coordinator', () => {
       return { ...state }
     })
     await controller.enable()
-    expect(controller.input.value).toBeNull()
+    expect(controller.input.value?.snapshot_id).toBe(manifest.snapshot_id)
+    manifest = { ...manifest, snapshot_id: 'input-after-event' }
+    state = { ...state, input_snapshot_id: manifest.snapshot_id, state_version: state.state_version + 1 }
     mocks.api.state.mockClear()
     controller.onEvent({ task_id: manifest.task_id, state_version: state.state_version })
     await flushPromises()
@@ -477,6 +512,9 @@ describe('local collaboration coordinator', () => {
       return implementation(request)
     })
     setup(); await flushPromises(); await controller.enable()
+    manifest = { ...manifest, snapshot_id: 'delivery-after-enable', source: 'AGENT_OUTPUT', workspace_revision: 2 }
+    state = { ...state, snapshot_id: manifest.snapshot_id, sync_phase: 'DELIVERY_PENDING', state_version: state.state_version + 1 }
+    await controller.refresh()
     const errors: string[] = []
     const stop = watch(controller.error, value => errors.push(value), { flush: 'sync' })
     await vi.advanceTimersByTimeAsync(7500)
@@ -520,7 +558,7 @@ describe('local collaboration coordinator', () => {
   })
   it('refuses cloud enable when either repository fails HEAD or cleanliness checks', async () => {
     const nativeImplementation = mocks.native.getMockImplementation()!
-    mocks.native.mockImplementation(async request => request.kind === 'inspect_mappings' ? {
+    mocks.native.mockImplementation(async request => request.kind === 'stage_mappings' ? {
       ready: false, checks: [{ task_repository_id: 'repo1', local_path: 'G:/api', expected_head: 'commit', local_head: 'different', clean: false, changes: [' M auth.py'], errors: ['HEAD_MISMATCH', 'WORKTREE_DIRTY'] }],
     } : nativeImplementation(request))
     setup(); await flushPromises(); await controller.enable()
@@ -680,7 +718,7 @@ describe('local collaboration coordinator', () => {
     state = { ...state, enabled: true, sync_phase: 'DELIVERY_PENDING', client_id: 'existing-client', instance_id: 'existing-instance', driver_user_id: mocks.auth.user!.id, driver_connected: true }
     mocks.mapping.mockResolvedValue(null)
     mocks.native.mockImplementation(async ({ kind }) => {
-      if (kind === 'inspect_mappings') return { ready: true, checks: [] }
+      if (kind === 'inspect_mappings' || kind === 'stage_mappings') return { ready: true, checks: [] }
     if (kind === 'describe') return { mapped_repositories: 1, task_root: local.task_root, repositories: local.repositories, client_id: state.client_id, instance_id: state.instance_id }
       throw new Error('COLLABORATION_BINDING_MISSING')
     })
@@ -696,7 +734,7 @@ describe('local collaboration coordinator', () => {
   it('keeps other filesystem failures visible during local preparation', async () => {
     state = { ...state, enabled: true, sync_phase: 'DELIVERY_PENDING', client_id: 'existing-client', instance_id: 'existing-instance', driver_user_id: mocks.auth.user!.id, driver_connected: true }
     mocks.native.mockImplementation(async ({ kind }) => {
-      if (kind === 'inspect_mappings') return { ready: true, checks: [] }
+      if (kind === 'inspect_mappings' || kind === 'stage_mappings') return { ready: true, checks: [] }
     if (kind === 'describe') return { mapped_repositories: 1, task_root: local.task_root, repositories: local.repositories, client_id: state.client_id, instance_id: state.instance_id }
       throw new Error('ENOENT: missing Git index')
     })
@@ -748,7 +786,6 @@ describe('local collaboration coordinator', () => {
     state = { ...state, sync_phase: 'PREPARING', pending_submission_id: 'submission1' }
     await controller.refresh()
     expect(mocks.native).toHaveBeenCalledWith({ kind: 'capture', payload: expect.objectContaining({ task_id: manifest.task_id, operation_id: 'handoff:submission1', include_objects: false, session_generation: 1, session_revision: 1, delta_transport: true }) })
-    expect(mocks.native).toHaveBeenCalledWith({ kind: 'capture', payload: expect.objectContaining({ manifest_delta: false }) })
     expect(mocks.api.post).toHaveBeenCalledWith('handoff', expect.objectContaining({ submission_id: 'submission1', manifest }))
     expect(mocks.api.post.mock.calls.filter(([action]) => action === 'objects/missing')).toHaveLength(1)
     expect(mocks.native.mock.calls.some(([request]) => request.kind === 'status')).toBe(false)
@@ -835,13 +872,12 @@ describe('local collaboration coordinator', () => {
     expect(controller.state.value?.input_submission_id).toBe('accepted-input')
     expect(controller.phase.value).toBe('PREPARING')
   })
-  it('only enables delta handoff after the server advertises support', async () => {
+  it('requires the server checkout-delivery capability before enabling', async () => {
     state.capabilities = { manifest_delta: 1 }
-    setup(); await flushPromises(); await controller.enable(); await controller.refresh()
-    mocks.native.mockClear()
-    state = { ...state, sync_phase: 'PREPARING', pending_submission_id: 'submission-delta' }
-    await controller.refresh()
-    expect(mocks.native).toHaveBeenCalledWith({ kind: 'capture', payload: expect.objectContaining({ manifest_delta: true }) })
+    setup(); await flushPromises(); await controller.enable()
+    expect(controller.error.value).toBe(zh.collaboration.checkoutServerRequired)
+    expect(mocks.api.enable).not.toHaveBeenCalled()
+    expect(mocks.api.snapshot).not.toHaveBeenCalled()
   })
   it('accepts the handoff before receiving output after rejoining', async () => {
     setup(); await flushPromises(); await controller.enable(); await controller.leave()

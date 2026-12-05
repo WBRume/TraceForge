@@ -33,7 +33,12 @@ def diagnosis_task(db):
 
 @pytest.mark.parametrize("action", ["enable", "claim_driver", "latest_snapshot"])
 def test_diagnosis_cannot_start_local_collaboration(db, diagnosis_task, action):
-    request = EnableRequest(operation_id="diagnosis", client_id="desktop", instance_id="instance")
+    request = EnableRequest(
+        operation_id="diagnosis",
+        client_id="desktop",
+        instance_id="instance",
+        checkout=[{"task_repository_id": "example", "base_commit_sha": "a" * 40}],
+    )
     function = session.latest_snapshot if action == "latest_snapshot" else getattr(service, action)
     with pytest.raises(service.CollaborationError) as error:
         function(db, diagnosis_task, "u", request)

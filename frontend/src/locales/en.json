@@ -5034,6 +5034,7 @@
     "deliveryRetryRequired": "Code delivery failed. Retry required.",
     "preparationRetryHint": "Cloud collaboration is enabled, but this device is not ready. Retry checks HEAD and cleanliness for every mapped repository before establishing the local baseline.",
     "restartDesktop": "Restart Tolfane to load mapped-repository collaboration. Reloading the page does not update the local runtime.",
+    "checkoutServerRequired": "This server version does not support connecting collaboration from a Git commit.",
     "mappingCheckFailed": "Repository checks failed. Resolve the issues below, then retry.",
     "headMismatch": "Local HEAD differs from the task base commit. Align the repository yourself or create a task from the current commit.",
     "worktreeDirty": "The repository is not clean. Resolve staged, unstaged and untracked changes before enabling collaboration.",

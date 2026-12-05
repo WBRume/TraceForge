@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import uuid
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -373,6 +374,7 @@ def _restore_worktree_sync(
     managed_git_dirs: dict[str, str] | None = None,
     previous_git_dirs: dict[str, set[str]] | None = None,
     preserve_backup: bool = False,
+    clone_file=None,
 ) -> None:
     try:
         task_git_snapshot_store.restore(
@@ -382,6 +384,7 @@ def _restore_worktree_sync(
             managed_git_dirs=managed_git_dirs,
             previous_git_dirs=previous_git_dirs,
             preserve_backup=preserve_backup,
+            clone_file=clone_file,
         )
     except task_git_snapshot_store.UnsupportedSnapshotVersion as exc:
         raise TaskSessionSnapshotError(str(exc), code="WORKTREE_CHECKPOINT_VERSION") from exc
@@ -477,6 +480,8 @@ def _create_checkpoint_sync(
     pinned_worktree: dict | None = None,
     *,
     root_override: str | None = None,
+    seed_initial: bool = False,
+    seed_worktree=None,
 ) -> dict[str, Any]:
     if root_override is None:
         from app.workspace_host import client as workspace_host
@@ -495,6 +500,7 @@ def _create_checkpoint_sync(
                 session_id=session_id,
                 initial=initial_checkpoint,
                 pinned=pinned_worktree,
+                **({"seed_initial": True} if seed_initial else {}),
             )
     task_root = _task_root(task_root)
     root = _checkpoint_store_root(
@@ -505,9 +511,17 @@ def _create_checkpoint_sync(
     try:
         with store.store_lock(root):
             if pinned_worktree is None:
-                worktree = task_git_snapshot_store.capture(
-                    task_root, repo_rel_paths, operation_root, root, _snapshot_policy()
-                )
+                if seed_initial:
+                    from app.domains.workspace_collaboration import change_journal
+
+                    cut = change_journal.get(Path(task_root), root)
+                    cut.journal.drain()
+                policy = _snapshot_policy()
+                worktree = seed_worktree(task_root, operation_root, root, policy) if seed_worktree else None
+                if worktree is None:
+                    worktree = task_git_snapshot_store.capture(task_root, repo_rel_paths, operation_root, root, policy)
+                if seed_initial:
+                    cut.set_seed(Path(operation_root), worktree)
             else:
                 worktree = task_git_snapshot_store.retain_checkpoint(
                     pinned_worktree, task_root, root, operation_root, _snapshot_policy()

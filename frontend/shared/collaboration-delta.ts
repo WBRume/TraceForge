@@ -7,7 +7,9 @@ const equal = (a?: File, b?: File) => a?.content_sha256 === b?.content_sha256 &&
 export function manifestDelta<T extends Manifest>(base: T, target: T): T {
   if (base.task_id !== target.task_id || base.repository_set_digest !== target.repository_set_digest) return target
   return { ...target, delta: { base_snapshot_id: base.snapshot_id }, repositories: target.repositories.map(repo => {
-    const before = new Map(base.repositories.find(item => item.task_repository_id === repo.task_repository_id)?.files.map(file => [file.path, file]))
+    const previous = base.repositories.find(item => item.task_repository_id === repo.task_repository_id)
+    if (previous?.files === repo.files) return { ...repo, files: [], deleted: [] }
+    const before = new Map(previous?.files.map(file => [file.path, file]))
     const now = new Set(repo.files.map(file => file.path))
     return { ...repo, files: repo.files.filter(file => !equal(file, before.get(file.path))), deleted: [...before.keys()].filter(name => !now.has(name)) }
   }) }
@@ -26,8 +28,10 @@ export function expandManifest<T extends Manifest>(base: T | null | undefined, i
     for (const key of ['repository_id', 'repo_url', 'repo_slug', 'rel_path', 'branch_name', 'base_commit_sha']) {
       if (old[key] !== next[key]) throw new Error('COLLABORATION_DELTA_REPOSITORY_MISMATCH')
     }
+    const { deleted = [], ...metadata } = repo
+    if (!deleted.length && !repo.files.length) return { ...metadata, files: previous.files }
     const files = new Map(previous.files.map(file => [file.path, file])), touched = new Set<string>()
-    for (const name of repo.deleted || []) {
+    for (const name of deleted) {
       if (touched.has(name) || !files.has(name)) throw new Error('COLLABORATION_DELTA_PATH_MISMATCH')
       touched.add(name); files.delete(name)
     }
@@ -35,7 +39,6 @@ export function expandManifest<T extends Manifest>(base: T | null | undefined, i
       if (touched.has(file.path)) throw new Error('COLLABORATION_DELTA_PATH_MISMATCH')
       touched.add(file.path); files.set(file.path, file)
     }
-    const { deleted: _deleted, ...metadata } = repo
     return { ...metadata, files: [...files.values()] }
   })
   const { delta: _delta, ...metadata } = incoming

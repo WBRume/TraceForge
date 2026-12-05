@@ -119,7 +119,7 @@ def manifest_exceeds_limit(store, files: int, size: int) -> bool:
 
 
 class ObjectStore:
-    def __init__(self, task_id, *, root: str | None = None, managed: bool = False, legacy_sources=None):
+    def __init__(self, task_id, *, root: str | None = None, managed: bool = False, legacy_sources=None, artifacts=None):
         from app.workspace_host import client as workspace_host
 
         from .git_objects import GitObjects
@@ -143,8 +143,40 @@ class ObjectStore:
             self.root = workspace_host.path_type(self.host)(
                 self.host["data_root"], "snapshots", "collaboration", task_id
             )
-        self.git_objects = None if self.host else GitObjects(self.root, managed=managed, legacy_sources=legacy_sources)
+        self.git_objects = (
+            None
+            if self.host
+            else GitObjects(
+                self.root,
+                managed=managed,
+                legacy_sources=legacy_sources,
+                artifacts=artifacts,
+                fingerprints=artifacts.root / "fingerprints.sqlite3" if artifacts else None,
+            )
+        )
         self._verified_input: dict[str, bytes] = {}
+
+    def project_checkout(self, root, repositories, payload, project, *, publish):
+        artifacts = self.git_objects.artifacts
+        if artifacts is not None:
+            return artifacts.project_checkout(root, self, repositories, payload, project, publish=publish)
+        return project(root, self, repositories, payload)
+
+    def canonical_checkout(self, root, repositories, trees):
+        from . import review
+
+        artifacts = self.git_objects.artifacts
+        cached = artifacts.canonical_checkout(repositories, trees) if artifacts else None
+        if cached is not None:
+            return cached
+        return review.committed_inventory(root, repositories, self, canonical=True)
+
+    def capture_initial(self, root, repositories: list[dict], snapshot_id: str) -> dict:
+        from . import initial_delivery
+
+        if self.host:
+            return self.execute("capture_initial", repositories=repositories, snapshot_id=snapshot_id)
+        return initial_delivery.capture(Path(root), self, repositories, snapshot_id)
 
     def execute(self, action, **data):
         from app.workspace_host import client as workspace_host
@@ -313,7 +345,7 @@ class ObjectStore:
 
     def attach_snapshot(self, repositories: list[dict], snapshot_id: str) -> None:
         if self.host:
-            self.execute("attach", repositories=repositories, snapshot_id=snapshot_id)
+            self.execute("attach_content", content_key=digest(repositories), snapshot_id=snapshot_id)
             return
         attach_private_snapshot(self.root, repositories, snapshot_id)
 
@@ -325,14 +357,24 @@ class ObjectStore:
 
 
 def attach_private_snapshot(root: Path, repositories: list[dict], snapshot_id: str) -> None:
+    attach_capture(root, digest(repositories), snapshot_id)
+
+
+def attach_capture(root: Path, content_key: str, snapshot_id: str) -> None:
     from app.domains.task.services import task_snapshot_store
 
-    capture = root / "captures" / (digest(repositories) + ".json")
+    if not re.fullmatch(r"[a-f0-9]{64}", content_key):
+        raise ValueError("Invalid collaboration capture digest")
+    capture = root / "captures" / (content_key + ".json")
     if capture.is_file():
-        task_snapshot_store.write_json(
-            str(root / "snapshots" / (snapshot_id + ".json")),
-            json.loads(capture.read_text(encoding="utf-8")),
-        )
+        target = root / "snapshots" / (snapshot_id + ".json")
+        target.parent.mkdir(exist_ok=True)
+        try:
+            os.link(capture, target)
+        except FileExistsError:
+            return
+        except OSError:
+            task_snapshot_store.write_json(str(target), json.loads(capture.read_text(encoding="utf-8")))
 
 
 def git(root: Path, arguments: list[str]) -> bytes:
@@ -397,6 +439,12 @@ def _excluded_export(relative: str, tracked: dict, nested: list[str]) -> bool:
 
 
 def capture_task(task_root: Path, store: ObjectStore, repositories: list[dict], *, stable: bool) -> list[dict]:
+    return capture_cut(task_root, store, repositories, stable=stable)[0]
+
+
+def capture_cut(
+    task_root: Path, store: ObjectStore, repositories: list[dict], *, stable: bool
+) -> tuple[list[dict], dict]:
     """Project the existing private Git checkpoint into the public wire scope."""
     from app.domains.task.services import task_git_snapshot_store as git_store
     from app.domains.task.services import task_session_snapshot_service as snapshots
@@ -408,8 +456,58 @@ def capture_task(task_root: Path, store: ObjectStore, repositories: list[dict], 
     shared = store.git_objects.shared_root()
     checkpoint = shared / ("collaboration-" + str(uuid4()) if stable else "collaboration-preview-" + store.task_id)
     with files.store_lock(str(shared)):
-        cached = change_journal.get(task_root, digest([str(shared), repositories, snapshots._snapshot_policy()]))
+        cached = change_journal.get(task_root, str(shared))
+        scope = digest(repositories)
         changed = cached.journal.drain()
+        seed, cached.seed = cached.seed, None
+        if cached.repository_scope != scope:
+            cached.payload = cached.repositories = None
+            cached.stable_checkpoint = None
+            cached.repository_scope = scope
+        policy = snapshots._snapshot_policy()
+        if cached.payload and (
+            cached.payload["policy"] != policy or cached.controls != change_journal.control_stamp(cached.payload)
+        ):
+            cached.payload = cached.repositories = None
+            cached.stable_checkpoint = None
+        if (
+            changed == {}
+            and cached.payload is not None
+            and cached.repositories is not None
+            and cached.stable_checkpoint is not None
+            and (cached.stable_checkpoint / "worktree.json").is_file()
+        ):
+            logger.info(
+                "Collaboration stable inventory reused: task={} elapsed_ms={:.1f}",
+                store.task_id,
+                (perf_counter() - started) * 1000,
+            )
+            return cached.repositories, cached.payload
+        if (
+            seed
+            and changed is not None
+            and len(changed) < 500
+            and not any(part in {".git", ".gitignore"} for name in changed for part in name.split("/"))
+            and seed[1]["policy"] == policy
+            and cached.controls == change_journal.control_stamp(seed[1])
+            and (seed[0] / "worktree.json").is_file()
+        ):
+            seed_path, payload = seed
+            result, metrics = store.project_checkout(
+                task_root, repositories, payload, _project_checkpoint, publish=not changed
+            )
+            cached.payload, cached.repositories = payload, result
+            logger.info(
+                "Collaboration initial checkpoint projected: task={} hashed_blobs={} hashed_bytes={} total_ms={:.1f}",
+                store.task_id,
+                metrics["hashed_blobs"],
+                metrics["hashed_bytes"],
+                (perf_counter() - started) * 1000,
+            )
+            if not changed:
+                _retain_capture(store, seed_path, payload, result, stable=stable)
+                cached.stable_checkpoint = seed_path if stable else None
+                return result, payload
         try:
             incremental = incremental_capture.capture_changed(
                 task_root, checkpoint, cached, changed, store, stable=stable
@@ -421,6 +519,8 @@ def capture_task(task_root: Path, store: ObjectStore, repositories: list[dict], 
             payload, result, metrics = incremental
             _retain_capture(store, checkpoint, payload, result, stable=stable)
             cached.payload, cached.repositories = payload, result
+            cached.controls = change_journal.control_stamp(payload)
+            cached.stable_checkpoint = checkpoint if stable else None
             logger.info(
                 "Collaboration Git delta: task={} stable={} paths_checked={} hashed_blobs={} hashed_bytes={} total_ms={:.1f}",
                 store.task_id,
@@ -430,7 +530,7 @@ def capture_task(task_root: Path, store: ObjectStore, repositories: list[dict], 
                 metrics["hashed_bytes"],
                 (perf_counter() - started) * 1000,
             )
-            return result
+            return result, payload
         logger.info(
             "Collaboration full inventory fallback: task={} warm={} paths={}",
             store.task_id,
@@ -443,69 +543,14 @@ def capture_task(task_root: Path, store: ObjectStore, repositories: list[dict], 
             [repo["rel_path"] for repo in repositories],
             str(checkpoint),
             str(shared),
-            snapshots._snapshot_policy(),
+            policy,
             capture_controls=stable,
         )
-        # The Git tree is the immutable cut. Changed blobs are checked while
-        # importing; stable publication does not require re-reading the worktree.
-        entries = git_store.entries(payload, paths=files.validate_relative_path)
-        exported, public_entries = [], []
-        total = 0
-        for repo in repositories:
-            root = safe_path(task_root, repo["rel_path"])
-            tracked = _tracked_modes(root)
-            placeholders = windows_link_placeholder_paths(root, tracked)
-            allowed = set(tracked) | {
-                item.decode("utf-8")
-                for item in git(root, ["ls-files", "--others", "--exclude-standard", "-z"]).split(b"\0")
-                if item
-            }
-            nested = [
-                r["rel_path"][len(repo["rel_path"]) + 1 :]
-                for r in repositories
-                if r["rel_path"].startswith(repo["rel_path"] + "/")
-            ]
-            scoped = []
-            folded = set()
-            for relative in sorted(allowed):
-                if _excluded_export(relative, tracked, nested):
-                    continue
-                validate_path(relative)
-                if relative.casefold() in folded:
-                    raise ValueError(f"Case-colliding collaboration path: {relative}")
-                folded.add(relative.casefold())
-                item = entries.get(repo["rel_path"] + "/" + relative)
-                if item is None:
-                    continue
-                if item["mode"] == "120000" or tracked.get(relative) == "120000":
-                    validate_export_type(root, relative, item["mode"], tracked, placeholders)
-                if item["size"] > MAX_OBJECT_BYTES:
-                    raise ValueError(f"Collaboration file exceeds 64 MiB: {relative}")
-                total += item["size"]
-                scoped.append((relative, item))
-                public_entries.append(item)
-            exported.append((repo, scoped))
-        if manifest_exceeds_limit(store, len(public_entries), total):
-            raise ValueError("Collaboration snapshot exceeds snapshot limits")
-        mapped, metrics = store.git_objects.export(public_entries)
-        result = [
-            {
-                **repo,
-                "files": [
-                    {
-                        "path": name,
-                        "sha256": mapped[item["git_dir"], item["oid"]][0],
-                        "content_sha256": mapped[item["git_dir"], item["oid"]][1],
-                        "size": item["size"],
-                        "mode": item["mode"],
-                    }
-                    for name, item in scoped
-                ],
-            }
-            for repo, scoped in exported
-        ]
+        result, metrics = _project_checkpoint(task_root, store, repositories, payload)
         _retain_capture(store, checkpoint, payload, result, stable=stable)
         cached.payload, cached.repositories = payload, result
+        cached.controls = change_journal.control_stamp(payload)
+        cached.stable_checkpoint = checkpoint if stable else None
         logger.info(
             "Collaboration Git capture: task={} stable={} hashed_blobs={} hashed_bytes={} total_ms={:.1f}",
             store.task_id,
@@ -514,7 +559,74 @@ def capture_task(task_root: Path, store: ObjectStore, repositories: list[dict], 
             metrics["hashed_bytes"],
             (perf_counter() - started) * 1000,
         )
-        return result
+        return result, payload
+
+
+def _project_checkpoint(task_root: Path, store: ObjectStore, repositories: list[dict], payload: dict, *, remember=None):
+    from app.domains.task.services import task_git_snapshot_store as git_store
+    from app.domains.task.services import task_snapshot_store as files
+
+    # The Git tree is the immutable cut. Changed blobs are checked while
+    # importing; stable publication does not require re-reading the worktree.
+    entries = git_store.entries(payload, paths=files.validate_relative_path)
+    exported, public_entries = [], []
+    total = 0
+    for repo in repositories:
+        root = task_root if repo["rel_path"] == "." else safe_path(task_root, repo["rel_path"])
+        tracked = _tracked_modes(root)
+        placeholders = windows_link_placeholder_paths(root, tracked)
+        allowed = set(tracked) | {
+            item.decode("utf-8")
+            for item in git(root, ["ls-files", "--others", "--exclude-standard", "-z"]).split(b"\0")
+            if item
+        }
+        nested = [
+            r["rel_path"][len(repo["rel_path"]) + 1 :]
+            for r in repositories
+            if r["rel_path"].startswith(repo["rel_path"] + "/")
+        ]
+        scoped = []
+        folded = set()
+        for relative in sorted(allowed):
+            if _excluded_export(relative, tracked, nested):
+                continue
+            validate_path(relative)
+            if relative.casefold() in folded:
+                raise ValueError(f"Case-colliding collaboration path: {relative}")
+            folded.add(relative.casefold())
+            item = entries.get(relative if repo["rel_path"] == "." else repo["rel_path"] + "/" + relative)
+            if item is None:
+                continue
+            if item["mode"] == "120000" or tracked.get(relative) == "120000":
+                validate_export_type(root, relative, item["mode"], tracked, placeholders)
+            if item["size"] > MAX_OBJECT_BYTES:
+                raise ValueError(f"Collaboration file exceeds 64 MiB: {relative}")
+            total += item["size"]
+            scoped.append((relative, item))
+            public_entries.append(item)
+        exported.append((repo, scoped))
+    if manifest_exceeds_limit(store, len(public_entries), total):
+        raise ValueError("Collaboration snapshot exceeds snapshot limits")
+    mapped, metrics = store.git_objects.export(public_entries)
+    result = [
+        {
+            **repo,
+            "files": [
+                {
+                    "path": name,
+                    "sha256": mapped[item["git_dir"], item["oid"]][0],
+                    "content_sha256": mapped[item["git_dir"], item["oid"]][1],
+                    "size": item["size"],
+                    "mode": item["mode"],
+                }
+                for name, item in scoped
+            ],
+        }
+        for repo, scoped in exported
+    ]
+    if remember:
+        remember([[item["oid"] for _, item in entries] for _, entries in exported], result)
+    return result, metrics
 
 
 def _retain_capture(store: ObjectStore, checkpoint: Path, payload: dict, result: list[dict], *, stable: bool):

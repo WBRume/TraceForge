@@ -50,18 +50,12 @@ def request_cloud_input(db, task, state, submission_id):
 
 
 def download(db, task, user_id, base_snapshot_id):
-    target = latest_snapshot(db, task, user_id, None)
-    if base_snapshot_id:
-        from .delta import between
+    if not base_snapshot_id:
+        return latest_snapshot(db, task, user_id, None)
+    from .delta import between
 
-        try:
-            base = service.get_snapshot(db, task.id, base_snapshot_id)
-        except service.CollaborationError as exc:
-            if exc.status_code != 404:
-                raise
-        else:
-            return between(base, target)
-    return target
+    base = service.get_snapshot(db, task.id, base_snapshot_id)
+    return between(base, latest_snapshot(db, task, user_id, None))
 
 
 def release_driver(db, task, user_id, request):

@@ -5,7 +5,7 @@ import pytest
 from app.domains.workspace_collaboration import service, session
 from app.domains.workspace_collaboration.models import CollaborationState
 from app.domains.workspace_collaboration.router import ReleaseRequest
-from app.domains.workspace_collaboration.schemas import EnableRequest, LeaseRequest
+from app.domains.workspace_collaboration.schemas import DriverOperation, LeaseRequest
 from tests.workspace_collaboration.test_service import acknowledge, enabled, fence
 from tests.workspace_collaboration.test_service import environment as repository_environment
 
@@ -36,12 +36,12 @@ def test_same_instance_reconnects_without_active_driver_error(environment):
     db, task, _ = environment
     state = enabled(environment)
     result = service.claim_driver(
-        db, task, "u", EnableRequest(client_id="desktop", instance_id="boot", operation_id="same-device")
+        db, task, "u", DriverOperation(client_id="desktop", instance_id="boot", operation_id="same-device")
     )
     assert result["lease_epoch"] == state["lease_epoch"]
     with pytest.raises(service.CollaborationError, match="active lease"):
         service.claim_driver(
-            db, task, "u", EnableRequest(client_id="desktop", instance_id="other", operation_id="other")
+            db, task, "u", DriverOperation(client_id="desktop", instance_id="other", operation_id="other")
         )
     with pytest.raises(service.CollaborationError, match="active desktop instance"):
         session.release_driver(

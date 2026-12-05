@@ -58,10 +58,22 @@ function selectDiffScope(scope: CollaborationReviewScope) {
   tab.value = 'all'
   diffScope.value = scope
 }
-watch([() => props.reviewQuery, () => c.value.view.page, () => props.taskId], ([query, page], _, cleanup) => {
-  if (page !== 'files') return
-  cleanup(query.open())
-  if (diffScope.value === 'round') void query.loadRound()
+watch([() => props.reviewQuery, () => c.value.view.page, () => props.taskId, () => c.value.establishing], ([query, page, , establishing], _, cleanup) => {
+  if (page !== 'files' || establishing) return
+  let close: (() => void) | undefined
+  const open = () => {
+    close = query.open()
+    if (diffScope.value === 'round') void query.loadRound()
+  }
+  if (!c.value.available || c.value.state?.capabilities?.checkout_delivery !== 1) {
+    open()
+    cleanup(() => close?.())
+    return
+  }
+  // An immediate connect action takes priority over the background review
+  // read, which uses the same task lock on the server.
+  const timer = window.setTimeout(open, 250)
+  cleanup(() => { window.clearTimeout(timer); close?.() })
 }, { immediate: true })
 watch(diffScope, () => { pair.value = 'auto' })
 watch(diffScope, scope => { if (scope === 'round' && c.value.view.page === 'files') void props.reviewQuery.loadRound() })

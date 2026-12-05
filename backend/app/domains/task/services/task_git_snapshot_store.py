@@ -24,6 +24,7 @@ from typing import BinaryIO
 from loguru import logger
 
 from app.core.subprocess_runner import GIT_REPOSITORY_ENV_VARS, run_git
+from app.domains.task.services import snapshot_restore_capture, snapshot_restore_files
 from app.domains.task.services import task_snapshot_store as files
 
 VERSION = 4
@@ -118,7 +119,9 @@ def nul(paths) -> bytes:
     return b"".join(os.fsencode(p) + b"\0" for p in paths)
 
 
-def scan(root: str, policy: dict) -> tuple[list[str], list[str], dict[str, os.stat_result]]:
+def scan(
+    root: str, policy: dict, *, sealed: frozenset[str] = frozenset()
+) -> tuple[list[str], list[str], dict[str, os.stat_result]]:
     """One scandir pass; DirEntry supplies cached Windows stat information.
 
     Parents are inspected before recursion, so enumerated children need no
@@ -147,7 +150,8 @@ def scan(root: str, policy: dict) -> tuple[list[str], list[str], dict[str, os.st
                     raise ValueError(f"Protected junction is unsupported: {relative}")
                 if stat.S_ISDIR(info.st_mode):
                     directories.append(relative)
-                    visit(entry.path, relative + "/")
+                    if relative not in sealed:
+                        visit(entry.path, relative + "/")
                 elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
                     leaves[relative] = info
                 else:
@@ -158,13 +162,14 @@ def scan(root: str, policy: dict) -> tuple[list[str], list[str], dict[str, os.st
 
 
 class Shadow:
-    def __init__(self, root: str, object_store: str, relative: str, source: str | None):
+    def __init__(self, root: str, object_store: str, relative: str, source: str | None, *, object_format: str = "sha1"):
         self.root = root
         self.relative = relative
         self.cwd = os.path.join(root, relative) if relative != "." else root
         key = hashlib.sha256(relative.encode()).hexdigest()[:24]
         self.directory = os.path.join(object_store, "shadow", key)
         self.source = source
+        self.object_format = object_format
         self.source_objects: str | None = None
         self.cold = not os.path.exists(self.directory)
 
@@ -204,7 +209,7 @@ class Shadow:
             if os.path.exists(os.path.join(self.directory, "objects", "info", "alternates")):
                 raise ValueError("Snapshot initialization did not finish")
             return
-        fmt, objects, index = "sha1", None, None
+        fmt, objects, index = self.object_format, None, None
         if self.source:
             fmt, objects, index = (
                 git(
@@ -675,14 +680,16 @@ def retain_checkpoint(payload: dict, task_root: str, object_store: str, checkpoi
     return result
 
 
-def validate(payload: dict, *, rehash: bool = True) -> dict:
-    result = entries(payload)
+def validate(payload: dict, *, rehash: bool = True, inventory: bool = True) -> dict:
+    result = entries(payload) if inventory or rehash else {}
     objects = defaultdict(set)
     if rehash:
         for item in result.values():
             objects[item["git_dir"]].add((item["oid"], item["size"]))
     for part in payload["partitions"]:
         directory = part["git_dir"]
+        if not Path(directory).resolve().is_relative_to(Path(payload["object_store"]).resolve()):
+            raise ValueError("Snapshot object path escapes store")
         # Validate connectivity, then hash the blobs reachable from this cut.
         # Full fsck also decompresses objects from unrelated history and turns.
         shadow_git(directory, ["fsck", "--connectivity-only", "--no-reflogs", "--no-dangling", part["tree"]])
@@ -690,6 +697,51 @@ def validate(payload: dict, *, rehash: bool = True) -> dict:
             for _ in read_blobs(directory, sorted(objects[directory]), max_blob_size=None):
                 pass
     return result
+
+
+def _file_delta(current: dict, saved: dict):
+    old = {part["relative"]: part for part in current["partitions"]}
+    new = {part["relative"]: part for part in saved["partitions"]}
+    if old.keys() != new.keys() or any(old[key]["git_dir"] != new[key]["git_dir"] for key in old):
+        return None
+    permission_changes = {
+        name
+        for name in current["modes"].keys() | saved["modes"].keys()
+        if current["modes"].get(name) != saved["modes"].get(name)
+    }
+    roots = sorted(new, key=len, reverse=True)
+    scopes = {name: set() for name in roots}
+    for name in permission_changes:
+        part = next(key for key in roots if key == "." or name.startswith(key + "/"))
+        scopes[part].add(name if part == "." else name[len(part) + 1 :])
+    for relative, part in new.items():
+        if old[relative]["tree"] != part["tree"]:
+            delta = shadow_git(
+                part["git_dir"],
+                [
+                    "diff-tree",
+                    "-r",
+                    "-z",
+                    "--name-only",
+                    "--no-commit-id",
+                    "--no-renames",
+                    old[relative]["tree"],
+                    part["tree"],
+                ],
+            )
+            scopes[relative].update(os.fsdecode(name) for name in delta.split(b"\0") if name)
+    if any(sum(len(name) + 1 for name in scope) > 12000 for scope in scopes.values()):
+        return None
+    paths = files.ReadPhasePaths(saved["task_root"])
+    changes = [
+        {
+            path: item
+            for relative, part in rows.items()
+            for path, item in tree_entries(part, saved["task_root"], paths, selected=sorted(scopes[relative])).items()
+        }
+        for rows in (old, new)
+    ]
+    return (*changes, changes[0].keys() | changes[1].keys())
 
 
 def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs=None, previous_git_dirs=None):
@@ -724,7 +776,7 @@ def _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs
             raise ValueError("Snapshot Git index is corrupt")
 
 
-def _restore_worktree_files(root, current, saved, before, desired, changed):
+def _restore_worktree_files(root, current, saved, before, desired, changed, clone_file):
     for rel in sorted(changed & before.keys(), key=lambda p: p.count("/"), reverse=True):
         os.remove(files.safe_path(root, rel))
     for rel in sorted(
@@ -735,38 +787,7 @@ def _restore_worktree_files(root, current, saved, before, desired, changed):
             os.rmdir(directory)
     for rel in sorted(set(saved["directories"]) - set(current["directories"]), key=lambda p: p.count("/")):
         os.makedirs(files.safe_path(root, rel), exist_ok=True)
-    for rel in sorted(changed & desired.keys()):
-        item = desired[rel]
-        path = files.safe_path(root, rel)
-        if os.path.isdir(path):
-            os.rmdir(path)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        if item["mode"] == "120000" and rel not in saved.get("link_placeholders", []):
-            data = next(read_blobs(item["git_dir"], [(item["oid"], item["size"])]))[1]
-            os.symlink(os.fsdecode(data), path, target_is_directory=rel in saved.get("directory_links", []))
-        else:
-            fd, temporary = tempfile.mkstemp(prefix=".restore-", dir=os.path.dirname(path))
-            try:
-                with os.fdopen(fd, "w+b") as handle:
-                    _write_verified_blob(item, handle)
-                os.chmod(temporary, saved["modes"][rel])
-                os.replace(temporary, path)
-            finally:
-                if os.path.exists(temporary):
-                    os.remove(temporary)
-
-
-def _write_verified_blob(item: dict, handle: BinaryIO) -> None:
-    shadow_git(item["git_dir"], ["cat-file", "blob", item["oid"]], stdout_file=handle)
-    if handle.tell() != item["size"]:
-        raise ValueError("Snapshot blob is incomplete")
-    handle.seek(0)
-    algorithm = "sha1" if len(item["oid"]) == 40 else "sha256"
-    checksum = hashlib.new(algorithm, f"blob {item['size']}\0".encode(), usedforsecurity=False)
-    for block in iter(lambda: handle.read(256 * 1024), b""):
-        checksum.update(block)
-    if checksum.hexdigest() != item["oid"]:
-        raise ValueError("Snapshot blob checksum differs")
+    return snapshot_restore_files.apply(root, saved, desired, changed, clone_file)
 
 
 def _drop_capture_refs(payload: dict) -> None:
@@ -782,6 +803,7 @@ def restore(
     managed_git_dirs: dict[str, str] | None = None,
     previous_git_dirs: dict[str, set[str]] | None = None,
     preserve_backup: bool = False,
+    clone_file: snapshot_restore_files.CloneFile | None = None,
 ) -> None:
     from app.domains.task.services import task_session_snapshot_service as service
 
@@ -794,29 +816,38 @@ def restore(
         replay = preserve_backup and os.path.isfile(backup_manifest)
         if replay:
             read_manifest(backup_manifest)
-        desired = validate(saved, rehash=managed_git_dirs is None)
+        managed = managed_git_dirs is not None
+        desired = validate(saved, rehash=not managed, inventory=not managed)
         validated_at = time.perf_counter()
         logger.info(
             "Snapshot restore validated: root={} files={} elapsed_ms={:.1f}",
             root,
-            len(desired),
+            len(saved["modes"]),
             (validated_at - started) * 1000,
         )
         _restore_and_validate_git_controls(checkpoint, root, saved, managed_git_dirs, previous_git_dirs)
 
         if replay:
             backup = captures.enter_context(tempfile.TemporaryDirectory(prefix=".undo-replay-", dir=backup))
-        current = capture(
-            root,
-            [r["repo_rel_path"] for r in saved["repositories"]],
-            backup,
-            saved["object_store"],
-            saved["policy"],
-            set(saved["tracked"]),
-        )
+        cut = snapshot_restore_capture.begin(root, saved["object_store"], managed=managed_git_dirs is not None)
+        current, backup_mode = snapshot_restore_capture.backup(cut, root, backup, saved)
+        if backup_mode == "journal":
+            for part in current["partitions"]:
+                shadow_git(part["git_dir"], ["update-ref", part["ref"], part["tree"]])
         if replay:
             captures.callback(_drop_capture_refs, current)
-        before = entries(current)
+        delta = _file_delta(current, saved) if managed else None
+        if delta is not None:
+            before, selected, changed = delta
+        else:
+            desired = entries(saved) if managed else desired
+            before, selected = entries(current), desired
+            changed = {
+                p
+                for p in before.keys() | desired.keys()
+                if (before.get(p, {}).get("oid"), before.get(p, {}).get("mode"), current["modes"].get(p))
+                != (desired.get(p, {}).get("oid"), desired.get(p, {}).get("mode"), saved["modes"].get(p))
+            }
         backed_up_at = time.perf_counter()
         wanted_repos = {r["repo_rel_path"] for r in saved["repositories"]}
         current["quarantined_controls"] = {}
@@ -830,45 +861,52 @@ def restore(
         files.write_json(os.path.join(backup, "worktree.json"), current)
         for rel, parked in current["quarantined_controls"].items():
             os.replace(os.path.join(root, rel, ".git"), parked)
-        changed = {
-            p
-            for p in before.keys() | desired.keys()
-            if (before.get(p, {}).get("oid"), before.get(p, {}).get("mode"), current["modes"].get(p))
-            != (desired.get(p, {}).get("oid"), desired.get(p, {}).get("mode"), saved["modes"].get(p))
-        }
-        _restore_worktree_files(root, current, saved, before, desired, changed)
+        cloned, installed = _restore_worktree_files(root, current, saved, before, selected, changed, clone_file)
 
         service._restore_git_metadata(saved["repositories"])
         restored_at = time.perf_counter()
-        # A new capture verifies both deletions and additions and refreshes the live index.
-        verified = capture(
-            root,
-            [r["repo_rel_path"] for r in saved["repositories"]],
-            os.path.join(backup, "verification"),
-            saved["object_store"],
-            saved["policy"],
-            set(saved["tracked"]),
-            capture_controls=False,
-        )
-        if replay:
-            captures.callback(_drop_capture_refs, verified)
-        actual = entries(verified)
-        if {p: (e["oid"], e["mode"]) for p, e in actual.items()} != {
-            p: (e["oid"], e["mode"]) for p, e in desired.items()
-        }:
-            raise ValueError("Restored files differ from checkpoint")
-        if verified["modes"] != saved["modes"] or not set(saved["directories"]).issubset(verified["directories"]):
-            raise ValueError("Restored file modes or directories differ from checkpoint")
+        verify_mode = "journal"
+        if snapshot_restore_capture.verify(cut, root, saved, current, changed, installed):
+            cut.set_seed(Path(checkpoint), saved)
+        else:
+            verify_mode = "inventory"
+            _verify_restored(
+                root, backup, saved, entries(saved) if delta is not None else desired, captures if replay else None
+            )
         logger.info(
-            "Snapshot restored: root={} changed_files={} validate_ms={:.1f} backup_ms={:.1f} restore_ms={:.1f} verify_ms={:.1f} total_ms={:.1f}",
+            "Snapshot restored: root={} changed_files={} reflink_files={} backup={} verify={} validate_ms={:.1f} backup_ms={:.1f} restore_ms={:.1f} verify_ms={:.1f} total_ms={:.1f}",
             root,
             len(changed),
+            cloned,
+            backup_mode,
+            verify_mode,
             (validated_at - started) * 1000,
             (backed_up_at - validated_at) * 1000,
             (restored_at - backed_up_at) * 1000,
             (time.perf_counter() - restored_at) * 1000,
             (time.perf_counter() - started) * 1000,
         )
+
+
+def _verify_restored(root, backup, saved, desired, captures):
+    verified = capture(
+        root,
+        [repo["repo_rel_path"] for repo in saved["repositories"]],
+        os.path.join(backup, "verification"),
+        saved["object_store"],
+        saved["policy"],
+        set(saved["tracked"]),
+        capture_controls=False,
+    )
+    if captures:
+        captures.callback(_drop_capture_refs, verified)
+    actual = entries(verified)
+    if {path: (item["oid"], item["mode"]) for path, item in actual.items()} != {
+        path: (item["oid"], item["mode"]) for path, item in desired.items()
+    }:
+        raise ValueError("Restored files differ from checkpoint")
+    if verified["modes"] != saved["modes"] or not set(saved["directories"]).issubset(verified["directories"]):
+        raise ValueError("Restored file modes or directories differ from checkpoint")
 
 
 def collect(object_store: str) -> None:

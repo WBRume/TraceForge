@@ -84,7 +84,7 @@ export const registerLocalResourcesIpc = () => {
       const workspaceRoot = mapped ? null : join(app.getPath('userData'), 'collaboration-workspaces')
       const taskRoot = taskId && workspaceRoot ? join(workspaceRoot, taskId) : null
       return clientIdentity().then(client_id => ({ client_id, instance_id: collaborationInstanceId,
-        mapped_repositories: 1, baseline_prefetch: 1,
+        mapped_repositories: 1,
         workspace_root: workspaceRoot, task_root: taskRoot, repositories: (command.payload?.repositories ?? []).map((repo: any) => ({
           task_repository_id: repo.task_repository_id, local_worktree_path: mapped ? repo.local_path || null : taskRoot ? join(taskRoot, syncPath(repo.rel_path)) : null,
         })) }))
@@ -92,7 +92,7 @@ export const registerLocalResourcesIpc = () => {
     const execute = async () => {
       await requestServices({ backend: 'collaboration' }, false)
       let managedRoots: string[] | undefined
-      if (['prepare', 'inspect_mappings', 'prefetch'].includes(command.kind)) {
+      if (['prepare', 'inspect_mappings', 'stage_mappings'].includes(command.kind)) {
         const configFile = join(serviceStateRoot('collaboration'), 'host.json')
         const config = JSON.parse(await readFile(configFile, 'utf8'))
         const mapped = command.kind !== 'prepare' || command.payload.directory_mode === 'MAPPED'

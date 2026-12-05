@@ -3,9 +3,11 @@
 from pathlib import Path
 
 from . import repo_generations
+from .commit_artifacts import CommitArtifacts
 from .layout import Layout
 from .reflink import TemplatePool, check_volume
 from .repository import git, repo_key
+from .snapshot_templates import ReflinkSnapshots, WorktreeSnapshots
 
 
 class WorktreeStorage:
@@ -15,6 +17,11 @@ class WorktreeStorage:
 
     def __init__(self, layout: Layout, _template_limit: int):
         self.layout = layout
+        self.commit_artifacts = CommitArtifacts(layout)
+
+    @staticmethod
+    def snapshots(_entries, _leases):
+        return WorktreeSnapshots()
 
     def base(self, workspace: Path, relative: str, _url: str) -> Path:
         return self.layout.scoped(self.repository_namespace, workspace / relative)
@@ -44,6 +51,10 @@ class ReflinkStorage:
         check_volume(layout)
         self.layout = layout
         self.pool = TemplatePool(layout, template_limit)
+        self.commit_artifacts = CommitArtifacts(layout)
+
+    def snapshots(self, entries, leases):
+        return ReflinkSnapshots(self.layout, self.pool, entries, leases)
 
     def base(self, workspace: Path, relative: str, url: str) -> Path:
         return repo_generations.current(self.layout, repo_key(url))

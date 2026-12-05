@@ -29,68 +29,62 @@ beforeEach(() => {
   input = { directory_mode: 'MAPPED', task_id: 'task', binding_id: 'binding', repositories,
     workspace_revision: 1, session_generation: 1, session_revision: 1, repository_set_digest: 'dual' }
 }, 60_000)
-afterEach(() => { runtime.close(); fs.rmSync(root, { recursive: true, force: true }) })
+afterEach(async () => { await runtime.close(); fs.rmSync(root, { recursive: true, force: true }) })
 
-test('read-only drawer preparation makes no binding or source changes and is consumed on enable', async () => {
+test('captures only on enable and reuses the immutable commit cut across tasks', async () => {
   const indexes = repositories.map(index), heads = repositories.map(head)
-  expect(await runtime.executeAsync('prefetch', input)).toEqual({started: true})
+  expect((await runtime.executeAsync('inspect_mappings', input)).ready).toBe(true)
+  expect(fs.existsSync(path.join(root, 'private/commit-checkouts'))).toBe(false)
+  expect((await runtime.executeAsync('stage_mappings', input)).ready).toBe(true)
   expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
-  await (runtime as any).prefetched.work
-  expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
-  expect(repositories.map(head)).toEqual(heads)
-  repositories.forEach((repo, i) => expect(index(repo)).toEqual(indexes[i]))
   const prepared = await runtime.executeAsync('prepare', input)
   expect(prepared.state).toBe('PREPARED')
-  expect(prepared.scan_metrics.every((scan: any) => scan.kind === 'cached' && scan.files_read === 0)).toBe(true)
-  expect(prepared.baseline.repositories.map((repo: any) => repo.files[0].sha256)).toEqual([hash('api:base\n'), hash('web:base\n')])
-  expect(fs.readdirSync(path.join(root, 'private')).some(name => name.startsWith('.capture-'))).toBe(false)
+  runtime.execute('release', {task_id: 'task', binding_id: 'binding'})
+  const second = await runtime.executeAsync('prepare', {...input, task_id: 'other', binding_id: 'other-binding'})
+  expect(second.initial_capture.scans.every((scan: any) => scan.kind === 'git-commit' && !scan.full_inventory && scan.files_read === 0)).toBe(true)
+  expect(repositories.map(head)).toEqual(heads)
+  repositories.forEach((repo, i) => expect(index(repo)).toEqual(indexes[i]))
+  expect(second.baseline.repositories.map((repo: any) => repo.files[0].sha256)).toEqual([hash('api:base\n'), hash('web:base\n')])
 }, 60_000)
 
-test('an edit after background preparation refreshes the raw cut before claiming a binding', async () => {
+test('refuses assume-unchanged edits without a raw first-connect path', async () => {
   const repo = repositories[0], file = path.join(repo.local_path, 'shared.txt')
   git(repo.local_path, 'update-index', '--assume-unchanged', 'shared.txt')
-  const originalIndex = index(repo)
-  await runtime.executeAsync('prefetch', input)
-  await (runtime as any).prefetched.work
-  const before = fs.statSync(file)
+  const originalIndex = index(repo), before = fs.statSync(file)
   fs.writeFileSync(file, 'api:edit\n'); fs.utimesSync(file, before.atime, before.mtime)
-  const prepared = await runtime.executeAsync('prepare', input)
-  expect(prepared.baseline.repositories[0].files[0].sha256).toBe(hash('api:edit\n'))
+  await expect(runtime.executeAsync('prepare', input)).rejects.toThrow('COLLABORATION_COMMIT_CHECKOUT_REQUIRED')
+  expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
   expect(index(repo)).toEqual(originalIndex)
 }, 60_000)
 
-test('foreground mapping checks cannot mistake a background watcher barrier for a user edit', async () => {
-  const flush = runtime.index.flush.bind(runtime.index)
-  let release!: () => void, reached!: () => void, first = true
-  const gate = new Promise<void>(resolve => { release = resolve })
-  const ready = new Promise<void>(resolve => { reached = resolve })
-  const marker = path.join(repositories[0].local_path, '.workspace-sync-barrier-test')
-  const hook = vi.spyOn(runtime.index, 'flush').mockImplementation(async taskId => {
-    if (first) { first = false; fs.writeFileSync(marker, ''); reached(); await gate; fs.unlinkSync(marker) }
-    return flush(taskId)
-  })
-  try {
-    await runtime.executeAsync('prefetch', input); await ready
-    const inspected = runtime.executeAsync('inspect_mappings', input)
-    await Promise.resolve(); release()
-    expect((await inspected).ready).toBe(true)
-  } finally { release(); await (runtime as any).prefetched?.work; hook.mockRestore() }
-}, 60_000)
-
-test('large raw preparation retains selected Git blobs and audits hidden edits independently of the source', async () => {
-  const repo = repositories[0], large = Buffer.alloc(9 * 1024 * 1024, 97)
-  fs.writeFileSync(path.join(repo.local_path, 'large.bin'), large)
-  git(repo.local_path, 'add', 'large.bin'); git(repo.local_path, 'commit', '-m', 'large fixture')
-  repo.base_commit_sha = head(repo)
-  git(repo.local_path, 'update-index', '--assume-unchanged', 'shared.txt')
-  const originalIndex = index(repo), file = path.join(repo.local_path, 'shared.txt'), before = fs.statSync(file)
-  fs.writeFileSync(file, 'api:edit\n'); fs.utimesSync(file, before.atime, before.mtime)
+test('retains commit blobs independently of the mapped Git object directory', async () => {
+  const repo = repositories[0]
   const prepared = await runtime.executeAsync('prepare', input)
-  expect(prepared.baseline.repositories[0].files.find((file: any) => file.path === 'shared.txt').sha256).toBe(hash('api:edit\n'))
-  expect(index(repo)).toEqual(originalIndex)
+  const digest = prepared.baseline.repositories[0].files[0].sha256
   fs.renameSync(path.join(repo.local_path, '.git/objects'), path.join(repo.local_path, '.git/parked-objects'))
   fs.mkdirSync(path.join(repo.local_path, '.git/objects'))
-  expect(runtime.objects.get(hash(large))).toEqual(large)
+  expect(runtime.objects.get(digest).toString()).toBe('api:base\n')
+}, 60_000)
+
+test('canceling a staged checkout leaves the repositories untouched and creates no binding', async () => {
+  const source = fs.readFileSync(path.join(repositories[0].local_path, 'shared.txt'))
+  expect((await runtime.executeAsync('stage_mappings', input)).ready).toBe(true)
+  await runtime.executeAsync('cancel_checkout', {task_id: 'task'})
+  expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
+  expect(fs.readFileSync(path.join(repositories[0].local_path, 'shared.txt'))).toEqual(source)
+}, 60_000)
+
+test('rejects a restored-mtime edit during the checkout fence before committing a binding', async () => {
+  const repo = repositories[0], file = path.join(repo.local_path, 'shared.txt'), before = fs.statSync(file)
+  const originalIndex = index(repo), flush = runtime.index.flush.bind(runtime.index)
+  const hook = vi.spyOn(runtime.index, 'flush').mockImplementationOnce(async task => {
+    fs.writeFileSync(file, 'api:edit\n'); fs.utimesSync(file, before.atime, before.mtime)
+    await flush(task)
+  })
+  try { await expect(runtime.executeAsync('prepare', input)).rejects.toThrow('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE') }
+  finally { hook.mockRestore() }
+  expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
+  expect(index(repo)).toEqual(originalIndex)
 }, 60_000)
 
 test('occupancy checks observe atomic binding replacements from another process', async () => {
@@ -103,46 +97,6 @@ test('occupancy checks observe atomic binding replacements from another process'
   durableJson(file, saved)
   expect((await runtime.executeAsync('prepare', other)).state).toBe('PREPARED')
 }, 60_000)
-
-test('discarding an unfinished preview releases its temporary streams without binding repositories', async () => {
-  await runtime.executeAsync('prefetch', input)
-  const work = (runtime as any).prefetched.work
-  await runtime.executeAsync('discard_prefetch', {task_id: 'task'})
-  await work
-  expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
-  expect(fs.readdirSync(path.join(root, 'private')).some(name => name.startsWith('.capture-'))).toBe(false)
-  expect(fs.readFileSync(path.join(repositories[0].local_path, 'shared.txt'), 'utf8')).toBe('api:base\n')
-}, 60_000)
-
-test('first async prepare audits hidden raw edits without changing the source index', async () => {
-  const repo = repositories[0], file = path.join(repo.local_path, 'shared.txt'), before = fs.statSync(file)
-  git(repo.local_path, 'update-index', '--assume-unchanged', 'shared.txt')
-  const originalIndex = index(repo)
-  fs.writeFileSync(file, 'api:edit\n'); fs.utimesSync(file, before.atime, before.mtime)
-  const result = await runtime.executeAsync('prepare', input)
-  expect(result.baseline.repositories[0].files.find((file: any) => file.path === 'shared.txt').sha256).toBe(hash('api:edit\n'))
-  expect(index(repo)).toEqual(originalIndex)
-}, 60_000)
-
-test('refuses a restored-mtime write during the forced audit before committing a binding', async () => {
-  const repo = repositories[0], file = path.join(repo.local_path, 'shared.txt'), before = fs.statSync(file)
-  git(repo.local_path, 'update-index', '--assume-unchanged', 'shared.txt')
-  const originalIndex = index(repo), truncate = fs.ftruncateSync
-  let edited = false
-  // The import stream is allocated after the stat pass and before Node workers
-  // read the raw bytes. Mutate at that boundary, retaining the original mtime.
-  const hook = vi.spyOn(fs, 'ftruncateSync').mockImplementation(((...args: Parameters<typeof truncate>) => {
-    if (!edited) { edited = true; fs.writeFileSync(file, 'api:edit\n'); fs.utimesSync(file, before.atime, before.mtime) }
-    return truncate(...args)
-  }) as typeof truncate)
-  try { await expect(runtime.executeAsync('prepare', input)).rejects.toThrow('SNAPSHOT_FILE_CHANGED_DURING_CAPTURE') }
-  finally { hook.mockRestore() }
-  expect(edited).toBe(true)
-  expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
-  expect(fs.readFileSync(file, 'utf8')).toBe('api:edit\n')
-  expect(index(repo)).toEqual(originalIndex)
-}, 60_000)
-
 test('a released dual-repository task can move to new clean clones and retain the old files and snapshots', async () => {
   const first = await runtime.executeAsync('prepare', input)
   runtime.execute('release', { task_id: 'task', binding_id: 'binding' })
@@ -167,15 +121,15 @@ test('a released dual-repository task can move to new clean clones and retain th
   expect(reopened.repositories.map((repo: any) => repo.local_worktree_path)).toEqual(remapped.map(repo => repo.local_path))
 }, 120_000)
 
-test('checks every repository and refuses HEAD mismatch and dirty files before any binding or checkout', () => {
+test('checks every repository and refuses HEAD mismatch and dirty files before any binding or checkout', async () => {
   const [api, web] = repositories, originalHeads = repositories.map(head), originalIndexes = repositories.map(index)
   fs.writeFileSync(path.join(api.local_path, 'shared.txt'), 'local edit')
   input.repositories[1] = { ...web, base_commit_sha: 'f'.repeat(40) }
-  const inspected = runtime.execute('inspect_mappings', input)
+  const inspected = await runtime.executeAsync('inspect_mappings', input)
   expect(inspected.ready).toBe(false)
   expect(inspected.checks[0].errors).toContain('WORKTREE_DIRTY')
   expect(inspected.checks[1].errors).toContain('HEAD_MISMATCH')
-  expect(() => runtime.execute('prepare', input)).toThrow('COLLABORATION_MAPPING_CHECK_FAILED')
+  await expect(runtime.executeAsync('prepare', input)).rejects.toThrow('COLLABORATION_MAPPING_CHECK_FAILED')
   expect(fs.existsSync(path.join(root, 'private/bindings/task.json'))).toBe(false)
   expect(repositories.map(head)).toEqual(originalHeads)
   repositories.forEach((repo, i) => expect(index(repo)).toEqual(originalIndexes[i]))
@@ -212,34 +166,34 @@ test('reconnect reuses both Git indexes and only reads paths changed while disco
   expect(checked.local_changes).toHaveLength(3)
   runtime.execute('suspend', { task_id: 'task', binding_id: 'binding' })
   git(repositories[0].local_path, 'checkout', '-b', 'another-branch')
-  expect(() => runtime.execute('prepare', input)).toThrow('COLLABORATION_REPOSITORY_IDENTITY_CHANGED')
+  await expect(runtime.executeAsync('prepare', input)).rejects.toThrow('COLLABORATION_REPOSITORY_IDENTITY_CHANGED')
 }, 120_000)
 
-test('rejects staged changes, untracked files and overlapping repository mappings', () => {
+test('rejects staged changes, untracked files and overlapping repository mappings', async () => {
   const api = repositories[0]
   git(api.local_path, 'config', 'status.showUntrackedFiles', 'no')
   fs.writeFileSync(path.join(api.local_path, 'new.txt'), 'untracked')
-  expect(runtime.execute('inspect_mappings', input).checks[0].errors).toContain('WORKTREE_DIRTY')
+  expect((await runtime.executeAsync('inspect_mappings', input)).checks[0].errors).toContain('WORKTREE_DIRTY')
   git(api.local_path, 'add', 'new.txt')
-  expect(runtime.execute('inspect_mappings', input).checks[0].errors).toContain('WORKTREE_DIRTY')
+  expect((await runtime.executeAsync('inspect_mappings', input)).checks[0].errors).toContain('WORKTREE_DIRTY')
   fs.rmSync(path.join(api.local_path, 'new.txt')); git(api.local_path, 'reset', '--', 'new.txt')
   const duplicate = { ...api, task_repository_id: 'other', rel_path: 'other' }
-  expect(runtime.execute('inspect_mappings', { ...input, repositories: [api, duplicate] }).checks[1].errors).toContain('COLLABORATION_REPOSITORY_OVERLAP')
+  expect((await runtime.executeAsync('inspect_mappings', { ...input, repositories: [api, duplicate] })).checks[1].errors).toContain('COLLABORATION_REPOSITORY_OVERLAP')
 }, 60_000)
 
 test('reserves mapped directories per task and releases them without cleaning user changes', async () => {
   await runtime.executeAsync('prepare', input)
   const another = { ...input, task_id: 'another', binding_id: 'another-binding' }
-  expect(() => runtime.execute('prepare', another)).toThrow('COLLABORATION_DIRECTORY_IN_USE')
+  await expect(runtime.executeAsync('prepare', another)).rejects.toThrow('COLLABORATION_DIRECTORY_IN_USE')
   fs.writeFileSync(path.join(repositories[0].local_path, 'shared.txt'), 'keep local edit')
   expect(runtime.execute('release', { task_id: 'task', binding_id: 'binding' }).managed_roots).toEqual([])
-  expect(() => runtime.execute('prepare', another)).toThrow('COLLABORATION_MAPPING_CHECK_FAILED')
+  await expect(runtime.executeAsync('prepare', another)).rejects.toThrow('COLLABORATION_MAPPING_CHECK_FAILED')
   expect(fs.readFileSync(path.join(repositories[0].local_path, 'shared.txt'), 'utf8')).toBe('keep local edit')
   fs.writeFileSync(path.join(repositories[0].local_path, 'shared.txt'), 'api:base\n')
   // A new desktop process has no previous binding ID in renderer memory.
-  expect(runtime.execute('prepare', { ...input, binding_id: 're-enabled' }).directory_mode).toBe('MAPPED')
+  expect((await runtime.executeAsync('prepare', { ...input, binding_id: 're-enabled' })).directory_mode).toBe('MAPPED')
   runtime.execute('release', { task_id: 'task', binding_id: 're-enabled' })
-  expect(runtime.execute('prepare', another).directory_mode).toBe('MAPPED')
+  expect((await runtime.executeAsync('prepare', another)).directory_mode).toBe('MAPPED')
 }, 120_000)
 
 test('uses the mapped directories for dual delivery and selected recovery without changing HEAD, branch or user index', async () => {
