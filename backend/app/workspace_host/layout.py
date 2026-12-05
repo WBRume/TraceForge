@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
+from app.core import git_progress
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
 
@@ -148,6 +149,8 @@ class Layout:
                 except OSError as exc:
                     if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
                         raise
+                    if (activity := git_progress.current()) is not None and timeout > 0:
+                        activity.checkpoint()
                     if time.monotonic() >= until:
                         code = "WORKSPACE_REPO_LOCK_TIMEOUT" if key[0].startswith("repo") else "WORKSPACE_RESOURCE_BUSY"
                         raise GitWorktreeError(

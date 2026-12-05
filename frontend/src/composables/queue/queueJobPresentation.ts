@@ -135,7 +135,7 @@ export const queueStageLabel = (item: QueueJobItem, t: TranslateFn): string => {
 export const queueJobStatusLabel = (item: QueueJobItem, t: TranslateFn): string =>
   awaitsWorkspaceResult(item.failure)
     ? t('workspaces.queue.workspace_failure.awaiting')
-    : queueStatusLabel(item.status, t, item.interrupt_kind)
+    : queueStatusLabel(isWorkspaceCreation(item) && item.stage === 'CANCELLING' ? 'TERMINATING' : item.status, t, item.interrupt_kind)
 
 export const queueJobStatusClass = (item: QueueJobItem): string => {
   if (awaitsWorkspaceResult(item.failure)) return 'status-pending'

@@ -38,9 +38,9 @@ def git_result(root: Path | str, *args: str, data: bytes | None = None, env=None
         )
     except ProcessTimeoutError as exc:
         raise GitWorktreeError(
-            f"Git 操作超时（{args[0]}，{exc.timeout_seconds:g} 秒）。",
+            f"Git {'无进展超时' if exc.idle else '操作超时'}（{args[0]}，{exc.timeout_seconds:g} 秒）。",
             status_code=504,
-            code=timeout_code(args[0]),
+            code=timeout_code(args[0], idle=exc.idle),
             timeout_seconds=exc.timeout_seconds,
         ) from exc
     except OSError as exc:
@@ -189,14 +189,20 @@ def ensure_repo(url: str, path: Path, *, bare: bool) -> bool:
                 git(temporary, "config", "core.checkStat", "default")
                 git(temporary, "config", "core.trustctime", "true")
                 configure_bare_maintenance(temporary)
+            _verify_remote(temporary, url)
             temporary.rename(path)
         finally:
             if temporary.exists():
                 remove_owned_directory(temporary)
+        return True
+    _verify_remote(path, url)
+    return False
+
+
+def _verify_remote(path: Path, url: str) -> None:
     origin = git(path, "config", "--local", "--get", "remote.origin.url")
     if repo_key(origin) != repo_key(url):
         raise GitWorktreeError("工作区仓库的远端地址与绑定不一致。", code="GIT_REMOTE_MISMATCH")
-    return created
 
 
 def configure_bare_maintenance(base: Path) -> None:

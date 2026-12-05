@@ -1777,9 +1777,29 @@
             "title": "Git fetch timed out",
             "message": "The workspace node did not finish fetching updates in time. Check its connection to the Git remote."
           },
+          "checkout_timeout": {
+            "title": "Git checkout reached its time limit",
+            "message": "The checkout ran for the maximum allowed duration."
+          },
           "git_timeout": {
             "title": "Git operation timed out",
             "message": "The Git command on the workspace node exceeded its time limit."
+          },
+          "clone_idle": {
+            "title": "Git clone stopped making progress",
+            "message": "No new objects or bytes arrived within the idle limit. Check the connection to the Git remote."
+          },
+          "fetch_idle": {
+            "title": "Git fetch stopped making progress",
+            "message": "No new objects or bytes arrived within the idle limit. Check the connection to the Git remote."
+          },
+          "checkout_idle": {
+            "title": "Git checkout stopped making progress",
+            "message": "No checkout progress appeared within the idle limit. Check the node storage and Git output."
+          },
+          "git_idle": {
+            "title": "Git stopped making progress",
+            "message": "No new Git progress appeared within the idle limit."
           },
           "git_auth": {
             "title": "Git authentication failed",
@@ -1873,7 +1893,18 @@
     "debug_ids": "Debug Identifiers",
     "debug_job": "Job",
     "debug_workspace": "Workspace",
-    "debug_task": "Task"
+    "debug_task": "Task",
+    "git_output": {
+      "title": "Git output",
+      "copy": "Copy",
+      "copied": "Git output copied",
+      "copy_failed": "Could not copy Git output",
+      "collapse": "Collapse",
+      "expand": "Expand",
+      "waiting": "Waiting for Git output…",
+      "empty": "No Git output is available.",
+      "load_failed": "Git output is temporarily unavailable."
+    }
   },
   "rag_queue": {
     "entry": "Case Sync Queue",

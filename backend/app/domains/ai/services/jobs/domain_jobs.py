@@ -247,6 +247,8 @@ def begin_cancel_finalization(job_id: str) -> bool:
         receipt = db.get(SddAiJob, job_id)
         if receipt is None or not receipt.cancel_requested_at:
             return False
+        if workspace_cleanup_pending(receipt):
+            return False
         attempt = current_agent_attempt()
         request_attempt_termination_in_txn(
             db,
@@ -262,6 +264,15 @@ def begin_cancel_finalization(job_id: str) -> bool:
 
             _clear_cancel_event(job_id)
         return True
+
+
+def workspace_cleanup_pending(job: SddAiJob) -> bool:
+    return (
+        job.queue_source == "provision"
+        and job.job_type == "CREATE_WORKSPACE"
+        and job.cancel_requested_at is not None
+        and (job.completion_json or {}).get("outcome") != "CANCELLED"
+    )
 
 
 def should_cancel() -> bool:

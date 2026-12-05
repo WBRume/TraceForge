@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { ExternalLink, Loader2 } from '@/components/icons'
+import WorkspaceGitOutput from '@/components/workspace/WorkspaceGitOutput.vue'
 import { formatApiError } from '@/utils/error'
 import { useProvisioningStore } from '@/stores/provisioning'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -71,9 +72,12 @@ const stopPolling = () => {
   }
 }
 
-const startPolling = () => {
-  stopPolling()
-  if (disposed) return
+const syncPolling = () => {
+  if (disposed || (job.value && ['SUCCESS', 'FAILED', 'CANCELLED', 'REVERTED'].includes(job.value.status))) {
+    stopPolling()
+    return
+  }
+  if (timer !== null) return
   timer = window.setInterval(() => {
     void loadJob({ silent: true })
   }, 1500)
@@ -102,6 +106,7 @@ const loadJob = async ({ silent = false }: { silent?: boolean } = {}) => {
     if (request === requestGeneration) {
       loading.value = false
       fetching.value = false
+      syncPolling()
     }
   }
 }
@@ -168,7 +173,6 @@ onMounted(async () => {
   }
   void workspaceStore.fetchWorkspaces().catch(() => {})
   await loadJob()
-  startPolling()
 })
 
 onBeforeUnmount(() => {
@@ -186,6 +190,7 @@ watch(
       errorMessage.value = t('queue_ops.invalid_source')
       job.value = null
       loading.value = false
+      stopPolling()
       return
     }
     await loadJob()
@@ -281,6 +286,9 @@ watch(
               <p>{{ jobMessage }}</p>
             </div>
           </section>
+
+          <WorkspaceGitOutput v-if="job.source === 'provision' && job.job_type === 'CREATE_WORKSPACE'"
+            :key="job.job_id" :job-id="job.job_id" :status="job.status" />
 
           <!-- Business Context Card -->
           <section class="context-card glass-panel">

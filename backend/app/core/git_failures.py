@@ -39,11 +39,22 @@ def failure_code(detail: str) -> str:
 
 def redact(detail: str) -> str:
     detail = re.sub(r"((?:https?|ssh|git)://)[^/\s'\"]+@", r"\1", detail, flags=re.IGNORECASE)
-    return re.sub(r"((?:https?|ssh|git)://[^\s'\"?]+)\?[^\s'\"]*", r"\1", detail, flags=re.IGNORECASE)
+    detail = re.sub(r"((?:https?|ssh|git)://[^\s'\"?#]+)[?#][^\s'\"]*", r"\1", detail, flags=re.IGNORECASE)
+    detail = re.sub(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+", r"\1 [redacted]", detail, flags=re.IGNORECASE)
+    detail = re.sub(
+        r"\b((?:access[_-]?)?token|password|passwd|private[_-]token|api[_-]key)\s*[:=]\s*[^\s;,]+",
+        r"\1=[redacted]",
+        detail,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\b(?:gh[pousr]_\w{12,}|github_pat_\w{12,}|glpat-[\w-]{12,})\b", "[redacted]", detail)
 
 
-def timeout_code(command: str) -> str:
-    return {"clone": "GIT_CLONE_TIMEOUT", "fetch": "GIT_FETCH_TIMEOUT"}.get(command, "GIT_OPERATION_TIMEOUT")
+def timeout_code(command: str, *, idle: bool = False) -> str:
+    if command == "reset":
+        command = "checkout"
+    operation = command.upper() if command in {"clone", "fetch", "checkout"} else "OPERATION"
+    return f"GIT_{operation}_{'IDLE_' if idle else ''}TIMEOUT"
 
 
 def storage_failure_code(error: OSError) -> str:

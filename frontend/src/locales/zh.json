@@ -1777,9 +1777,29 @@
             "title": "Git 拉取超时",
             "message": "执行节点未在时限内更新仓库。请检查节点到 Git 远端的网络。"
           },
+          "checkout_timeout": {
+            "title": "Git 检出达到时限",
+            "message": "检出操作达到最长运行时限。"
+          },
           "git_timeout": {
             "title": "Git 命令执行超时",
             "message": "执行节点上的 Git 命令未在时限内完成。"
+          },
+          "clone_idle": {
+            "title": "Git 克隆长时间没有进展",
+            "message": "在空闲时限内未收到新增对象或数据，请检查执行节点与 Git 远端的连接。"
+          },
+          "fetch_idle": {
+            "title": "Git 拉取长时间没有进展",
+            "message": "在空闲时限内未收到新增对象或数据，请检查执行节点与 Git 远端的连接。"
+          },
+          "checkout_idle": {
+            "title": "Git 检出长时间没有进展",
+            "message": "在空闲时限内未收到检出进度，请检查执行节点存储和 Git 输出。"
+          },
+          "git_idle": {
+            "title": "Git 长时间没有进展",
+            "message": "在空闲时限内未收到新的 Git 进度。"
           },
           "git_auth": {
             "title": "Git 仓库认证失败",
@@ -1873,7 +1893,18 @@
     "debug_ids": "调试标识",
     "debug_job": "任务",
     "debug_workspace": "工作区",
-    "debug_task": "子任务"
+    "debug_task": "子任务",
+    "git_output": {
+      "title": "Git 输出",
+      "copy": "复制",
+      "copied": "已复制 Git 输出",
+      "copy_failed": "复制 Git 输出失败",
+      "collapse": "折叠",
+      "expand": "展开",
+      "waiting": "正在等待 Git 输出…",
+      "empty": "没有可显示的 Git 输出。",
+      "load_failed": "暂时无法读取 Git 输出。"
+    }
   },
   "rag_queue": {
     "entry": "案例同步队列",

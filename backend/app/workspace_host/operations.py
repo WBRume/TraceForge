@@ -529,6 +529,7 @@ HOST_OPERATIONS = {
     "workspace.create": "create_workspace",
     "workspace.prepare": "prepare_repository",
     "workspace.prepare_batch": "prepare_workspace",
+    "workspace.rollback_creation": "rollback_workspace_creation",
     "workspace.archive": "archive_workspace",
     "workspace.preview_prepare": "prepare_preview",
     "workspace.preview_result": "preview_result",

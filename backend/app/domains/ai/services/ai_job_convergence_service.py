@@ -598,6 +598,10 @@ def _derive_termination_business_status(
     request: AttemptConvergenceRequest,
 ) -> AiJobStatus:
     """TERMINATION/REAPER 意图下“死亡已证明”时的业务终态（渠道策略）。"""
+    from app.domains.ai.services.jobs.domain_jobs import workspace_cleanup_pending
+
+    if workspace_cleanup_pending(job):
+        return AiJobStatus.PENDING
     if request.requested_status is not None:
         return request.requested_status
     queue_key = str(job.queue_key or "")
@@ -726,6 +730,22 @@ def _apply_final_progress(
     job.progress = 100 if requested_progress is None else max(0, min(100, int(requested_progress)))
 
 
+def _requeue_in_txn(job: SddAiJob, request: AttemptConvergenceRequest, reason: str) -> None:
+    from app.domains.ai.services.jobs.domain_jobs import workspace_cleanup_pending
+
+    job.status = AiJobStatus.PENDING
+    if workspace_cleanup_pending(job):
+        job.stage = "CANCELLING"
+        job.message = "Waiting for workspace cancellation cleanup"
+    else:
+        job.progress = 0
+        job.message = request.message or "Agent interrupted; preview queued for retry"
+        job.error_message = request.error_message or reason or None
+    job.finished_at = None
+    job.provider_execution_json = None
+    _clear_ownership_fields(job)
+
+
 def _apply_business_status_in_txn(
     db: Session,
     job: SddAiJob,
@@ -739,13 +759,7 @@ def _apply_business_status_in_txn(
     queue_key = str(job.queue_key or "")
     if final_status == AiJobStatus.PENDING:
         # Requirement preview 中断重试：回到队列而不是终态。
-        job.status = AiJobStatus.PENDING
-        job.progress = 0
-        job.message = request.message or "Agent interrupted; preview queued for retry"
-        job.error_message = request.error_message or reason or None
-        job.finished_at = None
-        job.provider_execution_json = None
-        _clear_ownership_fields(job)
+        _requeue_in_txn(job, request, reason)
     elif final_status == AiJobStatus.INTERRUPTED and request.mark_task_interrupted:
         task = db.query(SddTask).filter(SddTask.id == job.task_id).first() if job.task_id else None
         _apply_task_interrupt_in_txn(db, job, task, request, now)

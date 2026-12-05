@@ -15,18 +15,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
+from app.core import git_progress
 from app.core.git_failures import redact, storage_failure_code
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workspace_collaboration.content import HASH, MAX_OBJECT_BYTES
 
-from . import asset_files, binary, collaboration, preview, repo_gc
+from . import asset_files, binary, collaboration, preview, provision, repo_gc
 from .client import local_host
 from .layout import read_json, write_json
 from .operations import dispatch
 
 logger = logging.getLogger(__name__)
 MAX_REQUEST_BYTES = 96 * 1024**2
-_WORKSPACE_PREPARATION = {"workspace.create", "workspace.prepare_batch"}
 
 
 class Operation(BaseModel):
@@ -49,16 +49,20 @@ async def lifespan(app: FastAPI):
     if not settings.WORKSPACE_AGENT_TOKEN.get_secret_value():
         raise ValueError("WORKSPACE_AGENT_TOKEN is required by workspace-agent")
     app.state.host = await run_in_threadpool(local_host)
+    app.state.provision = provision.ProvisionOperations(app.state.host, _execute)
     preview.tool_api.state.host = app.state.host
-    if not app.state.host.pool:
-        yield
-        return
-    worker = asyncio.create_task(repo_gc.run_worker(app.state.host), name="workspace_repo_maintenance")
+    worker = (
+        asyncio.create_task(repo_gc.run_worker(app.state.host), name="workspace_repo_maintenance")
+        if app.state.host.pool
+        else None
+    )
     try:
         yield
     finally:
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        await run_in_threadpool(app.state.provision.close)
 
 
 app = FastAPI(
@@ -133,31 +137,52 @@ def get_asset(task_id: str, asset_id: str, version_id: str, name: str, request: 
         raise HTTPException(getattr(exc, "status_code", 422), str(exc)) from exc
 
 
-@app.post("/v1/operations")
-async def operation(request: Request):
+async def _read_operation(request: Request) -> Operation:
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > MAX_REQUEST_BYTES:
             raise HTTPException(413, "工作区请求超出大小限制。")
         body.extend(chunk)
     try:
-        value = Operation.model_validate_json(body)
+        return Operation.model_validate_json(body)
     except ValidationError:
         raise HTTPException(422, "工作区请求不符合协议。") from None
+
+
+@app.post("/v1/operations")
+async def operation(request: Request):
+    value = await _read_operation(request)
     return await run_in_threadpool(_execute, request.app.state.host, value)
+
+
+@app.post("/v1/workspace-preparations", status_code=202)
+async def start_preparation(request: Request):
+    value = await _read_operation(request)
+    return await run_in_threadpool(request.app.state.provision.start, value, _operation_digest(value))
+
+
+@app.get("/v1/workspace-preparations/{operation_id}")
+def preparation_status(operation_id: UUID, request: Request):
+    return request.app.state.provision.status(str(operation_id))
+
+
+@app.delete("/v1/workspace-preparations/{operation_id}")
+def stop_preparation(operation_id: UUID, request: Request):
+    return request.app.state.provision.stop(str(operation_id))
+
+
+@app.get("/v1/workspace-preparations/{operation_id}/output")
+def preparation_output(operation_id: UUID, request: Request):
+    return request.app.state.provision.output(str(operation_id))
 
 
 @app.get("/v1/operations/{operation_id}")
 def operation_status(operation_id: UUID, request: Request):
     host = request.app.state.host
-    receipt = read_json(host.layout.root / "receipts" / f"{operation_id}.json")
+    receipt = read_json(provision.receipt_path(host, str(operation_id)))
     if receipt is None:
         raise HTTPException(404, "工作区操作回执不存在。")
-    if "result" in receipt:
-        return {"status": "COMPLETED", "result": receipt["result"]}
-    if "failure" in receipt:
-        return {"status": "FAILED", "failure": receipt["failure"]}
-    return {"status": "PENDING"}
+    return provision.receipt_status(receipt)
 
 
 def _error_details(exc: ValueError | OSError, operation_id: str) -> dict:
@@ -177,13 +202,27 @@ def _error_details(exc: ValueError | OSError, operation_id: str) -> dict:
 def _run_operation(host, value, path, digest):
     identifier = str(value.operation_id)
     try:
+        activity = git_progress.current()
+        if activity is not None:
+            activity.checkpoint(force=True)
+        if value.name in provision.OPERATIONS and provision.cancellation_path(host, identifier).exists():
+            raise git_progress.GitProgressCancelled("Workspace preparation cancelled")
         return jsonable_encoder(dispatch(host, value.name, value.payload))
+    except provision.PreparationInterrupted:
+        raise
+    except git_progress.GitProgressCancelled as exc:
+        if activity:
+            activity.announce("Workspace preparation stopped.")
+        write_json(path, {"digest": digest, "cancelled": True})
+        raise HTTPException(409, "工作区准备已取消。") from exc
     except HTTPException:
         raise
     except (ValueError, OSError) as exc:
         failure = _error_details(exc, identifier)
-        if value.name in _WORKSPACE_PREPARATION:
+        if value.name in provision.OPERATIONS:
             write_json(path, {"digest": digest, "failure": failure})
+            if activity:
+                activity.announce(failure["code"] or "Workspace preparation failed.")
         logger.warning(
             "Workspace operation %s id=%s failed: %s", value.name, identifier, failure["code"] or type(exc).__name__
         )
@@ -194,19 +233,23 @@ def _run_operation(host, value, path, digest):
             GitWorktreeError("工作区执行节点处理失败。", status_code=500, code="WORKSPACE_PROVISION_FAILED"),
             identifier,
         )
-        if value.name in _WORKSPACE_PREPARATION:
+        if value.name in provision.OPERATIONS:
             write_json(path, {"digest": digest, "failure": failure})
         raise HTTPException(500, failure) from exc
+
+
+def _operation_digest(value: Operation) -> str:
+    return hashlib.sha256(
+        json.dumps([value.name, value.payload], ensure_ascii=True, sort_keys=True).encode()
+    ).hexdigest()
 
 
 def _execute(host, value: Operation):
     if value.node_id != host.node_id:
         raise HTTPException(409, "工作区节点不匹配。")
     identifier = str(value.operation_id)
-    digest = hashlib.sha256(
-        json.dumps([value.name, value.payload], ensure_ascii=True, sort_keys=True).encode()
-    ).hexdigest()
-    path = host.layout.root / "receipts" / f"{identifier}.json"
+    digest = _operation_digest(value)
+    path = provision.receipt_path(host, identifier)
     try:
         with host.layout.operation_lock(identifier, timeout=settings.WORKSPACE_AGENT_TIMEOUT_SECONDS):
             receipt = read_json(path)
@@ -218,6 +261,8 @@ def _execute(host, value: Operation):
                 if "failure" in receipt:
                     failure = receipt["failure"]
                     raise HTTPException(failure["status_code"], failure)
+                if receipt.get("cancelled"):
+                    raise HTTPException(409, "工作区准备已取消。")
             else:
                 write_json(path, {"digest": digest})
             result = _run_operation(host, value, path, digest)
@@ -227,7 +272,7 @@ def _execute(host, value: Operation):
                 write_json(path, {"digest": digest, "result": result})
             return {"result": result}
     except GitWorktreeError as exc:
-        if value.name in _WORKSPACE_PREPARATION and exc.code == "WORKSPACE_RESOURCE_BUSY":
+        if value.name in provision.OPERATIONS and exc.code == "WORKSPACE_RESOURCE_BUSY":
             exc = GitWorktreeError(
                 "等待同一工作区操作释放锁超时，结果待确认。",
                 status_code=exc.status_code,
@@ -235,6 +280,9 @@ def _execute(host, value: Operation):
                 timeout_seconds=exc.timeout_seconds,
             )
         raise HTTPException(exc.status_code, _error_details(exc, identifier)) from exc
+    except git_progress.GitProgressCancelled as exc:
+        # A queued operation was stopped while waiting on the receipt lock.
+        raise HTTPException(409, "工作区准备已取消。") from exc
     except OSError as exc:
         failure = _error_details(exc, identifier)
         raise HTTPException(failure["status_code"], failure) from exc

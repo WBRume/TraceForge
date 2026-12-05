@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.agents.supervision import process_supervisor
@@ -29,6 +29,7 @@ from app.domains.ai.schemas.queue import (
     QueueSourceValue,
     QueueStatusValue,
     QueueViewValue,
+    WorkspaceJobOutput,
 )
 from app.domains.ai.services import queue_service
 from app.domains.auth.models.user import User
@@ -333,6 +334,24 @@ def get_queue_job(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{source}/{job_id}/output", response_model=WorkspaceJobOutput)
+def get_workspace_output(
+    source: QueueSourceValue,
+    job_id: str,
+    response: Response,
+    after: str = Query(default="", max_length=64),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return queue_service.get_workspace_output(
+            db, source=source, job_id=job_id, user_id=current_user.id, after=after
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/{source}/{job_id}/{action}", response_model=QueueJobActionResponse)

@@ -37,6 +37,11 @@ class QueueJobActions(BaseModel):
     can_open: bool = False
 
 
+class WorkspaceJobOutput(BaseModel):
+    revision: str = ""
+    lines: list[str] | None = None
+
+
 class QueueJobItem(BaseModel):
     source: QueueSourceValue
     job_id: str

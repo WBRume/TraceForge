@@ -13,6 +13,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from app.config import settings
+from app.core import git_progress
 from app.core.filesystem import remove_owned_directory
 from app.domains.task.services.git_worktree_service import GitWorktreeError, task_branch_name
 
@@ -149,7 +150,11 @@ class WorkspaceHost:
             with self._reserve_bases(locations) as reserved, ExitStack() as fallback:
                 try:
                     entries = []
-                    for item, url, rel, base in reserved:
+                    for index, (item, url, rel, base) in enumerate(reserved, 1):
+                        if (activity := git_progress.current()) is not None:
+                            activity.repository(
+                                index, len(reserved), workspace.name if rel == "." else rel, url, item.ref
+                            )
                         try:
                             entries.append(
                                 self._prepare_entry(
@@ -203,23 +208,49 @@ class WorkspaceHost:
             had_directory = workspace.exists()
             try:
                 try:
-                    return self._bind_workspace(workspace, repositories, record, owner, requested)
+                    return self._bind_workspace(workspace, repositories, record, owner, requested, not had_directory)
                 except repo_generations.RouteChanged:
-                    return self._bind_workspace(workspace, repositories, record, owner, requested)
+                    return self._bind_workspace(workspace, repositories, record, owner, requested, not had_directory)
             except BaseException:
                 if not had_directory and workspace.is_dir() and not any(workspace.iterdir()):
                     workspace.rmdir()
                 raise
 
-    def _bind_workspace(self, workspace, repositories, record, owner, requested):
+    def _bind_workspace(self, workspace, repositories, record, owner, requested, created_directory):
         with self._prepare_group(workspace, repositories, checkout=True) as entries:
+            if (activity := git_progress.current()) is not None:
+                activity.checkpoint(force=True)
             workspace.mkdir(parents=True, exist_ok=True)
-            value = {"workspace_id": owner, "sources": requested, "entries": entries}
+            value = {
+                "workspace_id": owner,
+                "sources": requested,
+                "entries": entries,
+                "created_directory": created_directory,
+            }
             if self.pool:
                 repo_generations.save_workspace(self.layout, record, value)
             else:
                 write_json(record, value)
             return entries
+
+    def rollback_workspace_creation(self, workspace_path: str, workspace_id: str) -> None:
+        workspace = self.workspace(workspace_path)
+        record = self._workspace_record(workspace)
+        with self.layout.lock("workspace-path", os.path.normcase(str(workspace))):
+            value = read_json(record)
+            if not value or value["workspace_id"] != segment(workspace_id):
+                return
+            if not self.pool:
+                for entry in value["entries"]:
+                    if entry.get("created"):
+                        base = inside(workspace, entry["base"], equal=True)
+                        remove_owned_directory(base)
+            if value.get("created_directory") and workspace.is_dir() and not any(workspace.iterdir()):
+                workspace.rmdir()
+            if self.pool:
+                repo_generations.save_workspace(self.layout, record, None)
+            else:
+                record.unlink(missing_ok=True)
 
     def create_workspace(self, workspace_path: str, url: str | None = None, workspace_id: str | None = None) -> None:
         if workspace_id:

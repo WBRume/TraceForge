@@ -15,6 +15,7 @@ vi.mock('@/stores/workspace', () => ({
   useWorkspaceStore: () => ({ workspaces: [], fetchWorkspaces: async () => undefined }),
 }))
 vi.mock('@/composables/queue/queueJobOperations', () => ({ fetchQueueJob }))
+vi.mock('@/utils/api', () => ({ default: { get: async () => ({ data: { revision: '', lines: null } }) } }))
 
 describe('workspace creation diagnostics', () => {
   it.each([

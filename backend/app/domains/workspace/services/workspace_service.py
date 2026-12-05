@@ -637,7 +637,6 @@ def create_workspace(
     product_name: str | None = None,
     provision_job_id: str | None = None,
     workspace_creation_key: str | None = None,
-    workspace_operation_key: str | None = None,
 ) -> Workspace:
     if product_ids and len(product_ids) > 1:
         raise ValueError("workspace can only select one product")
@@ -685,8 +684,8 @@ def create_workspace(
                 status_code=400,
             )
 
-        if not host_profile:
-            _prepare_unbound_workspace(None, normalized_project_path, normalized_git_repo_url, provision_job_id)
+        if not host_profile and not provision_job_id:
+            _prepare_unbound_workspace(None, normalized_project_path, normalized_git_repo_url, None)
 
         workspace = Workspace(
             name=name,
@@ -701,12 +700,12 @@ def create_workspace(
             workspace.id = str(uuid5(NAMESPACE_URL, f"workspace:{workspace_creation_key or provision_job_id}"))
         db.add(workspace)
         db.flush()
-        if host_profile:
+        if host_profile and not provision_job_id:
             _prepare_unbound_workspace(
                 host_profile,
                 normalized_project_path,
                 normalized_git_repo_url,
-                workspace_operation_key or provision_job_id,
+                None,
                 workspace.id,
             )
 
@@ -731,12 +730,6 @@ def create_workspace(
         # retries can find it before any repository has finished cloning.
         job.workspace_id = workspace.id
         job.execution.workspace_id = workspace.id
-        db.flush()
-        # Project and multi-repository workspaces prepare their directory in the next phase.
-        if not project_id and not repositories:
-            from app.domains.workflow.services.provision_job_service import complete_workspace_in_txn
-
-            complete_workspace_in_txn(db, job.id, workspace)
     try:
         db.commit()
         db.refresh(workspace)

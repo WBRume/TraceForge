@@ -10,8 +10,10 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 import httpx
 
 from app.config import settings
+from app.core import git_progress, workspace_output
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 
+from . import provision
 from .host import WorkspaceHost
 
 
@@ -256,20 +258,96 @@ def agent_http(profile: dict) -> httpx.Client:
     return _configured_http()
 
 
+def operation_identifier(name: str, operation_key: str) -> str:
+    return str(uuid5(NAMESPACE_URL, f"workspace:{name}:{operation_key}"))
+
+
+_PREPARATION_PATH = "v1/workspace-preparations"
+
+
+def _preparation_request(method: str, path: str, payload=None):
+    timeout = min(5, settings.WORKSPACE_AGENT_TIMEOUT_SECONDS)
+    return _configured_http().request(method, path, json=payload, timeout=timeout)
+
+
+def preparation_output(operation_id: str) -> dict | None:
+    try:
+        response = _preparation_request("GET", f"{_PREPARATION_PATH}/{operation_id}/output")
+        value = response.json() if response.status_code == 200 else None
+        return value if isinstance(value, dict) else None
+    except (httpx.TransportError, ValueError):
+        return None
+
+
+def _save_preparation_output(operation_id: str, output_key: str) -> None:
+    if value := preparation_output(operation_id):
+        workspace_output.store(output_key, value)
+
+
+def _wait_preparation(operation_id: str, *, activity=None, payload=None, stop=False) -> dict:
+    path = f"{_PREPARATION_PATH}/{operation_id}"
+    contact_deadline = time.monotonic() + settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
+    contacted = False
+    stop_sent = False
+    while time.monotonic() < contact_deadline:
+        if activity:
+            activity.checkpoint(force=True)
+        try:
+            if stop:
+                reply = _response(_preparation_request("GET" if stop_sent else "DELETE", path))
+                stop_sent = True
+            else:
+                reply = _response(_preparation_request("GET", path))
+                if reply.get("status") == "PENDING":
+                    reply = _response(_preparation_request("POST", _PREPARATION_PATH, payload))
+        except (httpx.TransportError, ValueError) as exc:
+            # Git owns its own idle and total limits. This deadline measures
+            # continuous loss of contact, including when requesting a stop.
+            if isinstance(exc, GitWorktreeError) and exc.status_code < 500:
+                raise
+        else:
+            contacted = True
+            contact_deadline = time.monotonic() + settings.WORKSPACE_AGENT_TIMEOUT_SECONDS
+            status = reply.get("status")
+            if status in {"COMPLETED", "FAILED", "CANCELLED"}:
+                return reply
+            if activity and (position := reply.get("repository")) and activity.on_repository:
+                activity.on_repository(*position)
+        time.sleep(0.5 if stop else 1)
+    if stop or contacted:
+        raise _unconfirmed(operation_id, RuntimeError("Preparation node unavailable"), 0)
+    raise GitWorktreeError("无法连接工作区执行节点。", status_code=503, code="WORKSPACE_AGENT_UNREACHABLE")
+
+
+def _run_preparation(payload: dict, activity: git_progress.GitProgress):
+    operation_id = payload["operation_id"]
+    reply = _wait_preparation(operation_id, activity=activity, payload=payload)
+    _save_preparation_output(operation_id, activity.key)
+    if reply["status"] == "CANCELLED":
+        raise git_progress.GitProgressCancelled("Workspace preparation cancelled")
+    if reply["status"] == "FAILED":
+        failure = reply["failure"]
+        raise _remote_failure(failure, failure["status_code"])
+    return reply["result"]
+
+
+def stop_preparation(*, profile: dict, operation: str, operation_key: str, output_key: str) -> None:
+    if settings.WORKSPACE_HOST_MODE != "remote":
+        return
+    require_profile(profile)
+    identifier = operation_identifier(operation, operation_key)
+    _wait_preparation(identifier, stop=True)
+    _save_preparation_output(identifier, output_key)
+
+
 def call(name: str, /, *, profile: dict | None = None, operation_key: str | None = None, **payload):
     current = require_profile(profile)
-    operation_id = uuid5(NAMESPACE_URL, f"workspace:{name}:{operation_key}") if operation_key else uuid4()
+    operation_id = operation_identifier(name, operation_key) if operation_key else str(uuid4())
     if settings.WORKSPACE_HOST_MODE == "remote":
-        return _request(
-            "POST",
-            "v1/operations",
-            {
-                "operation_id": str(operation_id),
-                "node_id": current["node_id"],
-                "name": name,
-                "payload": payload,
-            },
-        )["result"]
+        envelope = {"operation_id": operation_id, "node_id": current["node_id"], "name": name, "payload": payload}
+        if name in provision.OPERATIONS and (activity := git_progress.current()) is not None:
+            return _run_preparation(envelope, activity)
+        return _request("POST", "v1/operations", envelope)["result"]
     from .operations import dispatch
 
     return dispatch(local_host(), name, payload)

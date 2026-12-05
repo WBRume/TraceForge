@@ -20,12 +20,15 @@ import os
 import signal
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterable, Mapping
-from contextlib import contextmanager
-from threading import Timer
+from contextlib import ExitStack, contextmanager
+from queue import Empty, Full, Queue
+from threading import Event, Thread, Timer
 from typing import BinaryIO
 
 from app.config import settings
+from app.core import git_progress
 
 GIT_REPOSITORY_ENV_VARS = (
     "GIT_DIR",
@@ -55,10 +58,11 @@ class ProcessTimeoutError(RuntimeError):
     破坏 str(exc)），此处命名为 ``command``。
     """
 
-    def __init__(self, message: str, *, timeout_seconds: float, command: list[str]) -> None:
+    def __init__(self, message: str, *, timeout_seconds: float, command: list[str], idle: bool = False) -> None:
         super().__init__(message)
         self.timeout_seconds = timeout_seconds
         self.command = command
+        self.idle = idle
 
 
 def _process_group_kwargs() -> dict:
@@ -67,17 +71,22 @@ def _process_group_kwargs() -> dict:
     return {"start_new_session": True}
 
 
-def terminate_process_tree(process: subprocess.Popen) -> None:
+def terminate_process_tree(process: subprocess.Popen, *, include_exited_group: bool = False) -> None:
     """终止整个进程组（Windows 树杀 / POSIX 进程组 SIGKILL）。"""
-    if process.poll() is not None:
+    if (os.name == "nt" or not include_exited_group) and process.poll() is not None:
         return
     if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if process.poll() is None:
+            process.kill()
         return
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -189,16 +198,143 @@ def run_git(
 ) -> subprocess.CompletedProcess:
     """执行 git 命令：防挂 env + 独立进程组 + 硬超时（详见 run_process）。"""
     command = ["git", *args]
+    env = _git_safe_env(env_extra, unset=unset_env)
+    if (activity := git_progress.current()) is not None:
+        operation = args[0]
+        tracked = operation in {"clone", "fetch", "checkout", "reset"}
+        if operation in {"clone", "fetch", "checkout"} and "--progress" not in args:
+            command.insert(2, "--progress")
+        for argument in args:
+            activity.protect(argument)
+        if tracked:
+            activity.announce(f"git {operation}")
+        # These diagnostics can contain transport headers, payloads, or argv.
+        # The provisioning terminal only exposes Git's regular stderr.
+        for key in tuple(env):
+            if key.startswith(("GIT_TRACE", "GCM_TRACE")) or key == "GIT_CURL_VERBOSE":
+                env.pop(key)
+        env.update(LC_ALL="C", GIT_PROGRESS_DELAY="0")
+        return _run_observed(
+            command,
+            cwd=cwd,
+            env=env,
+            activity=activity,
+            timeout_seconds=(
+                settings.WORKSPACE_GIT_MAX_TIMEOUT_SECONDS
+                if tracked
+                else timeout_seconds or settings.GIT_COMMAND_TIMEOUT_SECONDS
+            ),
+            idle_seconds=settings.WORKSPACE_GIT_IDLE_TIMEOUT_SECONDS if tracked else None,
+            decode_text=decode_text,
+            input_data=input_data,
+            stdin_file=stdin_file,
+            stdout_file=stdout_file,
+        )
     return run_process(
         command,
         cwd=cwd,
         timeout_seconds=timeout_seconds,
-        env=_git_safe_env(env_extra, unset=unset_env),
+        env=env,
         decode_text=decode_text,
         input_data=input_data,
         stdin_file=stdin_file,
         stdout_file=stdout_file,
     )
+
+
+def _read_stderr(pipe: BinaryIO, chunks: Queue[bytes | None], stopped: Event) -> None:
+    def send(value: bytes | None) -> None:
+        while not stopped.is_set():
+            try:
+                chunks.put(value, timeout=0.2)
+                return
+            except Full:
+                pass
+
+    try:
+        while not stopped.is_set() and (data := os.read(pipe.fileno(), 8192)):
+            send(data)
+    except OSError:
+        pass
+    finally:
+        send(None)
+
+
+def _run_observed(
+    command, *, cwd, env, activity, timeout_seconds, idle_seconds, decode_text, input_data, stdin_file, stdout_file
+) -> subprocess.CompletedProcess:
+    activity.checkpoint(force=True)
+    with ExitStack() as resources:
+        if input_data is not None:
+            if stdin_file is not None:
+                raise ValueError("Specify stdin_file or input_data, not both")
+            stdin_file = resources.enter_context(tempfile.TemporaryFile())
+            stdin_file.write(input_data.encode() if isinstance(input_data, str) else input_data)
+            stdin_file.seek(0)
+        output = stdout_file if stdout_file is not None else resources.enter_context(tempfile.TemporaryFile())
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=stdin_file if stdin_file is not None else subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.PIPE,
+            **_process_group_kwargs(),
+        )
+        capture = git_progress.GitStderr(activity)
+        deadline = time.monotonic() + timeout_seconds
+        chunks: Queue[bytes | None] = Queue(maxsize=32)
+        stopped = Event()
+        reader = Thread(target=_read_stderr, args=(process.stderr, chunks, stopped), daemon=True)
+        reader.start()
+        try:
+            eof = False
+            while not (eof and process.poll() is not None):
+                try:
+                    chunk = chunks.get(timeout=0.2)
+                except Empty:
+                    pass
+                else:
+                    if chunk is None:
+                        eof = True
+                    else:
+                        capture.feed(chunk)
+                activity.checkpoint()
+                now = time.monotonic()
+                idle = idle_seconds is not None and now - capture.activity_at >= idle_seconds
+                if now >= deadline or idle:
+                    limit = idle_seconds if idle else timeout_seconds
+                    raise ProcessTimeoutError(
+                        f"Git command {'idle' if idle else 'total'} timeout after {limit:g}s",
+                        timeout_seconds=limit,
+                        command=command,
+                        idle=idle,
+                    )
+                activity.flush()
+        except BaseException:
+            terminate_process_tree(process, include_exited_group=True)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+            raise
+        finally:
+            stopped.set()
+            reader.join(timeout=1)
+            if not reader.is_alive():
+                process.stderr.close()
+            stderr = capture.finish()
+        stdout = b""
+        if stdout_file is None:
+            output.seek(0)
+            stdout = output.read()
+        return subprocess.CompletedProcess(
+            command,
+            process.returncode,
+            stdout.decode("utf-8", "replace") if decode_text else stdout,
+            stderr if decode_text else stderr.encode(),
+        )
 
 
 @contextmanager

@@ -2,12 +2,17 @@
 
 import asyncio
 import subprocess
+import time
 from pathlib import Path
+from threading import Event
 
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+from app.core import git_progress, workspace_output
+from app.domains.ai.models.ai_job import AiJobStatus
 from app.domains.ai.models.job_history import JobEvent
+from app.domains.ai.services import queue_service
 from app.domains.auth.models.user import User, Workspace
 from app.domains.management.models.management import SddManagementRepository
 from app.domains.task.services import git_worktree_service as git
@@ -194,6 +199,64 @@ def test_legacy_workspace_without_job_remains_visible(db, workspace_job):
     user, _ = workspace_job
     workspace = workspace_service.create_workspace(db, user, "Legacy workspace")
     assert [w.id for w in workspace_service.list_user_workspaces(db, user)] == [workspace.id]
+
+
+def test_stop_cancels_local_workspace_and_keeps_preexisting_files(db, workspace_job, monkeypatch):
+    user, job = workspace_job
+    root = Path(job.context_json["project_path"])
+    root.mkdir()
+    sentinel = root / "keep.txt"
+    sentinel.write_text("private", encoding="utf-8")
+    entered = Event()
+    monkeypatch.setattr(workspace_output, "_redis", lambda: False)
+    real_prepare = git.prepare_workspace_repository
+
+    def pause_second(repo_url, base_dir, branch, **kwargs):
+        if Path(base_dir).name == "repo-0":
+            return real_prepare(repo_url, base_dir, branch, **kwargs)
+        Path(base_dir).mkdir()
+        activity = git_progress.current()
+        activity.announce("Receiving objects: 1% (1/100)")
+        entered.set()
+        while True:
+            activity.checkpoint()
+            time.sleep(0.1)
+
+    monkeypatch.setattr(git, "prepare_workspace_repository", pause_second)
+    job_id, user_id = job.id, user.id
+
+    async def stop():
+        run = asyncio.create_task(run_provision_job(provision, job_id))
+        assert await asyncio.to_thread(entered.wait, 10)
+        with provision.SessionLocal() as session:
+            item = queue_service.get_queue_job(session, source="provision", job_id=job_id, user_id=user_id)
+            before = session.query(JobEvent).filter_by(job_id=job_id).count()
+            output = queue_service.get_workspace_output(
+                session, source="provision", job_id=job_id, user_id=user_id, after=""
+            )
+            assert any("Receiving objects" in line for line in output.lines)
+            unchanged = queue_service.get_workspace_output(
+                session, source="provision", job_id=job_id, user_id=user_id, after=output.revision
+            )
+            assert unchanged.lines is None
+            with pytest.raises(LookupError):
+                queue_service.get_workspace_output(
+                    session, source="provision", job_id=job_id, user_id="other", after=""
+                )
+            assert session.query(JobEvent).filter_by(job_id=job_id).count() == before
+            assert item.actions.can_stop
+            queue_service.stop_queue_job(
+                session, source="provision", job_id=job_id, user_id=user_id, expected_version=item.version
+            )
+        await asyncio.wait_for(run, 10)
+
+    asyncio.run(stop())
+    db.expire_all()
+    assert job.status == AiJobStatus.CANCELLED
+    assert job.workspace_id is None
+    assert db.query(Workspace).count() == 0
+    assert list(root.iterdir()) == [sentinel]
+    assert not list(root.parent.glob(".tolfane-provision-*"))
 
 
 def test_uncertain_hosted_workspace_retry_uses_same_operation_and_workspace(db, workspace_job, monkeypatch):

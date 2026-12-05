@@ -41,8 +41,8 @@ def cancel_provision_job(
     if job.workspace_id and not workspace_service.get_workspace_member(db, job.workspace_id, current_user.id):
         raise HTTPException(status_code=403, detail="No access to this provision job")
 
-    if str(getattr(job.job_type, "value", job.job_type)) != str(ProvisionJobType.CREATE_TASK.value):
-        raise HTTPException(status_code=400, detail="Only task provisioning jobs can be cancelled")
+    if job.job_type not in {ProvisionJobType.CREATE_TASK, ProvisionJobType.CREATE_WORKSPACE}:
+        raise HTTPException(status_code=400, detail="Only task and workspace provisioning jobs can be cancelled")
 
     if not provision_job_service.request_cancel(db, job, message="Task creation cancelled by user"):
         raise HTTPException(status_code=409, detail="Provision job already finished")

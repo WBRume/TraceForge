@@ -1,11 +1,16 @@
+import time
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.config import settings
+from app.core import git_progress, workspace_output
 from app.core.git_failures import failure_code, redact
 from app.domains.task.services.git_worktree_service import GitWorktreeError
 from app.domains.workflow.services import workspace_failure
@@ -117,6 +122,47 @@ def test_agent_persists_terminal_failure_after_response_disconnect(tmp_path, mon
     assert reply["failure"]["timeout_seconds"] == 900
     assert reply["failure"]["code"] == "GIT_CLONE_TIMEOUT"
     assert calls == [1]
+
+
+def test_remote_preparation_output_stop_and_replay_are_independent(tmp_path, monkeypatch):
+    host = SimpleNamespace(node_id="node", layout=Layout(str(tmp_path.resolve())), pool=False)
+    monkeypatch.setattr(api, "local_host", lambda: host)
+    monkeypatch.setattr(settings, "WORKSPACE_AGENT_TOKEN", SecretStr("test-token"))
+    monkeypatch.setattr(workspace_output, "_redis", lambda: False)
+    entered = Event()
+    calls = []
+
+    def run(*_):
+        calls.append(1)
+        activity = git_progress.current()
+        activity.repository(1, 1, "remote-repo", "https://example.com/git", "main")
+        activity.announce("Receiving objects: 1% (1/100)")
+        entered.set()
+        while True:
+            activity.checkpoint()
+            time.sleep(0.05)
+
+    monkeypatch.setattr(api, "dispatch", run)
+    operation_id = str(uuid4())
+    payload = {"operation_id": operation_id, "node_id": "node", "name": "workspace.prepare_batch", "payload": {}}
+    collection = "/v1/workspace-preparations"
+    resource = f"{collection}/{operation_id}"
+    headers = {"Authorization": "Bearer test-token"}
+    with TestClient(api.app, headers=headers) as http:
+        assert http.post(collection, json=payload).status_code == 202
+        assert entered.wait(5)
+        active = http.get(resource).json()
+        assert active == {"status": "ACTIVE", "repository": [1, 1, "remote-repo", "main"]}
+        assert "Receiving objects: 1% (1/100)" in http.get(f"{resource}/output").json()["lines"]
+        assert http.delete(resource).status_code == 200
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and http.get(resource).json()["status"] == "ACTIVE":
+            time.sleep(0.05)
+        assert http.get(resource).json()["status"] == "CANCELLED"
+        assert http.get(f"/v1/operations/{operation_id}").json()["status"] == "CANCELLED"
+        assert http.post(collection, json=payload).json()["status"] == "CANCELLED"
+        assert http.get(f"{resource}/output").json()["lines"][-1] == "Workspace preparation stopped."
+        assert calls == [1]
 
 
 @pytest.mark.parametrize(

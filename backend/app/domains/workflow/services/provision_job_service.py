@@ -5,12 +5,14 @@ Provision job orchestration service.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.agents.errors import AgentCancelledError
+from app.core import git_progress
 from app.core.distributed_lock import (
     LockAcquireTimeout,
     QueueWaitCancelled,
@@ -41,6 +43,7 @@ from app.domains.workflow.schemas.provision_failure import WorkspaceProvisionFai
 from app.domains.workspace.services import workspace_service
 
 from . import workspace_failure
+from .workspace_files import WorkspaceFiles
 
 logger = get_logger(__name__, category="application")
 task_logger = get_logger(__name__, category="task_execution")
@@ -191,7 +194,9 @@ def retry_job(
     if source_job.job_type == ProvisionJobType.CREATE_WORKSPACE:
         context_json.setdefault("workspace_creation_key", source_job.id)
         issue = workspace_failure.from_job(receipt.result_json, receipt.error_message, stage=receipt.stage)
-        if issue and issue.code in workspace_failure.UNCONFIRMED:
+        if _enum_value(receipt.status) == "CANCELLED":
+            context_json.pop("workspace_operation_key", None)
+        elif issue and issue.code in workspace_failure.UNCONFIRMED:
             context_json.setdefault("workspace_operation_key", source_job.id)
         elif issue and issue.operation_id:
             context_json.pop("workspace_operation_key", None)
@@ -358,6 +363,9 @@ def mark_failed(
         if not job:
             return
         if workspace_error is not None:
+            # A workspace failure and a concurrent stop must arbitrate before
+            # recording completion. A stop still needs filesystem compensation.
+            domain_jobs.check_ownership(db, job_id=job_id)
             issue = (
                 workspace_error
                 if isinstance(workspace_error, WorkspaceProvisionFailure)
@@ -498,7 +506,6 @@ def _create_workspace_sync(*, job_id: str, creator_id: str, context: dict[str, A
             product_name=context.get("product_name"),
             provision_job_id=job_id,
             workspace_creation_key=context.get("workspace_creation_key"),
-            workspace_operation_key=context.get("workspace_operation_key"),
         )
         repositories = []
         for row in workspace.repositories:
@@ -548,6 +555,14 @@ def complete_workspace_in_txn(db, job_id, workspace, repository_result=None):
     )
 
 
+def workspace_operation(context: dict) -> str:
+    return "workspace.prepare_batch" if context.get("project_id") or context.get("repositories") else "workspace.create"
+
+
+def workspace_output_key(job_id: str) -> str:
+    return f"job:{job_id}"
+
+
 def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]:
     from app.domains.workspace.models.workspace_repository import WorkspaceRepositoryState
     from app.workspace_host import client as workspace_host
@@ -555,11 +570,25 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
     issue = None
     job = get_job(db, job_id) if job_id else None
     job_context = (job.context_json or {}) if job else {}
+    operation_key = job_context.get("workspace_operation_key") or job_id or workspace.id
+    if not rows and workspace_operation(job_context) == "workspace.create":
+        workspace_host.call(
+            "workspace.create",
+            profile=workspace.workspace_host,
+            operation_key=operation_key,
+            workspace_path=workspace.project_path,
+            workspace_id=workspace.id,
+            url=workspace.git_repo_url,
+        )
+        if job_id:
+            complete_workspace_in_txn(db, job_id, workspace)
+        db.commit()
+        return {"repositories": []}
     try:
         entries = workspace_host.call(
             "workspace.prepare_batch",
             profile=workspace.workspace_host,
-            operation_key=job_context.get("workspace_operation_key") or job_id or workspace.id,
+            operation_key=operation_key,
             workspace_path=workspace.project_path,
             workspace_id=workspace.id,
             repositories=[
@@ -572,7 +601,7 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
                 for row in rows
             ],
         )
-    except AgentAttemptFencedError:
+    except (AgentAttemptFencedError, AgentCancelledError, git_progress.GitProgressCancelled):
         raise
     except Exception as exc:
         entries = []
@@ -616,8 +645,6 @@ def _materialize_hosted_workspace(db, workspace, rows, job_id) -> dict[str, Any]
 
 
 def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") -> dict[str, Any]:
-    import os as _os
-
     from app.domains.workspace.models.workspace_repository import (
         SddWorkspaceRepository,
         WorkspaceRepositoryState,
@@ -626,8 +653,8 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
     db = domain_jobs.business_session(SessionLocal)
     try:
         workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-        if not workspace or not workspace.project_path:
-            raise ValueError("Workspace or project path is missing")
+        if not workspace:
+            raise ValueError("Workspace is missing")
         rows = (
             db.query(SddWorkspaceRepository)
             .filter(SddWorkspaceRepository.workspace_id == workspace_id)
@@ -636,20 +663,29 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
         )
         if workspace.workspace_host:
             return _materialize_hosted_workspace(db, workspace, rows, job_id)
-        _os.makedirs(workspace.project_path, exist_ok=True)
+        activity = git_progress.current()
+        files = WorkspaceFiles(workspace.project_path, workspace.id) if workspace.project_path else None
         results: dict[str, Any] = {"repositories": []}
-        for index, row in enumerate(rows):
+        if not rows:
+            if files:
+                url = workspace.git_repo_url
+                if activity and url:
+                    activity.repository(1, 1, workspace.name, url)
+                files.prepare_unbound(url)
             if job_id:
-                mark_progress(
-                    job_id,
-                    stage="MATERIALIZE_REPOS",
-                    progress=40 + int(50 * index / len(rows)),
-                    message=f"Preparing repository {index + 1}/{len(rows)}: {row.repo_name} ({row.branch_name})",
-                )
+                complete_workspace_in_txn(db, job_id, workspace)
+            db.commit()
+            _finish_workspace_files(files)
+            return results
+
+        if not files:
+            raise ValueError("Workspace project path is missing")
+        files.prepare_root()
+        for index, row in enumerate(rows):
+            if activity:
+                activity.repository(index + 1, len(rows), row.repo_name, row.repo_url, row.branch_name)
             try:
-                head = git_worktree_service.prepare_workspace_repository(
-                    row.repo_url, row.base_dir or "", row.branch_name, ref_type=row.ref_type or "BRANCH"
-                )
+                head = files.prepare_repository(row)
                 row.state = WorkspaceRepositoryState.READY
                 row.base_commit_sha = head
                 row.error_message = None
@@ -662,7 +698,7 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
                         "base_dir": row.base_dir,
                     }
                 )
-            except AgentAttemptFencedError:
+            except (AgentAttemptFencedError, AgentCancelledError, git_progress.GitProgressCancelled):
                 raise
             except Exception as exc:
                 issue = workspace_failure.describe(
@@ -687,11 +723,58 @@ def _materialize_workspace_repos_sync(*, workspace_id: str, job_id: str = "") ->
             if job_id and index == len(rows) - 1 and all(item["state"] == "READY" for item in results["repositories"]):
                 complete_workspace_in_txn(db, job_id, workspace, results)
             db.commit()
-        if job_id:
-            mark_progress(job_id, stage="MATERIALIZE_REPOS", progress=90, message="Checking repository results")
+        if not results.get("failure"):
+            _finish_workspace_files(files)
         return results
     finally:
         db.close()
+
+
+def _finish_workspace_files(files: WorkspaceFiles | None) -> None:
+    if files:
+        try:
+            files.finish()
+        except OSError as exc:
+            logger.warning("Unable to remove workspace provision journal: {}", type(exc).__name__)
+
+
+def _cancel_workspace_sync(job_id: str) -> None:
+    from app.workspace_host import client as workspace_host
+
+    with domain_jobs.business_session(SessionLocal, allow_cancel=True) as db:
+        job = get_job(db, job_id)
+        if not job or job.execution.completion_json:
+            return
+        if not job.cancel_requested:
+            raise git_worktree_service.GitWorktreeError("执行节点报告工作区准备已取消。")
+        workspace = db.get(Workspace, job.workspace_id) if job.workspace_id else None
+        if workspace and workspace.owner_id == job.creator_id and workspace.project_path:
+            profile = workspace.workspace_host
+            if profile:
+                context = job.context_json or {}
+                workspace_host.stop_preparation(
+                    profile=profile,
+                    operation=workspace_operation(context),
+                    operation_key=context.get("workspace_operation_key") or job.id,
+                    output_key=workspace_output_key(job.id),
+                )
+                workspace_host.call(
+                    "workspace.rollback_creation",
+                    profile=profile,
+                    operation_key=job.id,
+                    workspace_path=workspace.project_path,
+                    workspace_id=workspace.id,
+                )
+            else:
+                WorkspaceFiles(workspace.project_path, workspace.id).rollback()
+        if workspace and workspace.owner_id == job.creator_id:
+            job.workspace_id = None
+            job.execution.workspace_id = None
+            db.delete(workspace)
+        domain_jobs.report(
+            db, job_id, status="CANCELLED", stage="CANCELLED", message="Workspace creation cancelled by user"
+        )
+        db.commit()
 
 
 def _prepare_task_sync(*, workspace_id: str, task_id: str, job_id: str = "") -> dict[str, Any]:
@@ -875,170 +958,156 @@ def _workspace_uses_git(workspace_id: str) -> bool:
         db.close()
 
 
+_WORKSPACE_CANCELLED = (AgentCancelledError, git_progress.GitProgressCancelled, QueueWaitCancelled)
+
+
+def _check_workspace_stop(job_id: str) -> bool:
+    with SessionLocal() as db:
+        try:
+            domain_jobs.check_ownership(db, job_id=job_id)
+        except AgentCancelledError:
+            return True
+    return False
+
+
+@asynccontextmanager
+async def _workspace_creation_lock(context: dict):
+    project_path = str(context.get("project_path") or "").strip()
+    git_repo_url = str(context.get("git_repo_url") or "").strip()
+    project_id = str(context.get("project_id") or "").strip()
+    if project_path or git_repo_url or workspace_operation(context) == "workspace.prepare_batch":
+        async with lock_workspace_repo_creation(
+            project_path=project_path, git_repo_url=git_repo_url or (f"project:{project_id}" if project_id else "")
+        ):
+            yield
+    else:
+        yield
+
+
 async def run_create_workspace_job(job_id: str) -> None:
     payload = _get_job_payload(job_id)
     if not payload:
         return
-
-    context = payload.get("context_json") if isinstance(payload.get("context_json"), dict) else {}
-    creator_id = str(payload.get("creator_id") or "").strip()
-    project_path = str(context.get("project_path") or "").strip()
-    git_repo_url = str(context.get("git_repo_url") or "").strip()
-    project_id = str(context.get("project_id") or "").strip()
-    # 多仓库模式：关联管理项目，或独立模式（未关联项目但手动指定了仓库集合）。
-    # 独立模式若不进入该分支，MATERIALIZE_REPOS 阶段会被跳过，仓库永远不会 clone。
-    context_repositories = context.get("repositories") if isinstance(context.get("repositories"), list) else None
-    use_multi_repo = bool(project_id) or bool(context_repositories)
-    use_repo_lock = bool(project_path and git_repo_url)
-    # 独立模式（无 project_id）时按 project_path 隔离锁；不能落到全局常量“project:”上，
-    # 否则所有独立模式的工作区创建会互相串行阻塞。
-    creation_lock_url = git_repo_url if use_repo_lock else (f"project:{project_id}" if project_id else "")
+    context = payload.get("context_json") or {}
+    creator_id = str(payload.get("creator_id") or "")
+    multi_repo = workspace_operation(context) == "workspace.prepare_batch"
     result: dict[str, Any] | None = None
+    reported_progress = None
+
+    def repository_progress(index: int, total: int, name: str, ref: str):
+        nonlocal reported_progress
+        progress = 40 + int(50 * (index - 1) / total)
+        if reported_progress is None or progress >= reported_progress + 5:
+            detail = f"Preparing repository {index}/{total}: {name}" + (f" ({ref})" if ref else "")
+            mark_progress(
+                job_id,
+                stage="MATERIALIZE_REPOS" if multi_repo else "CLONING_REPOSITORY",
+                progress=progress,
+                message=detail,
+            )
+            reported_progress = progress
+
+    activity = git_progress.GitProgress(
+        workspace_output_key(job_id), lambda: _check_workspace_stop(job_id), on_repository=repository_progress
+    )
 
     with bind_log_context(job_id=job_id, user_id=creator_id):
         try:
-            mark_progress(
-                job_id,
-                stage="WAITING_EXECUTION_QUEUE",
-                progress=5,
-                message="Waiting for provision execution slot",
-            )
-            async with queue_provision_jobs(queue_tag="create_workspace"):
-                mark_running(job_id, stage="VALIDATING_INPUT", progress=10, message="Validating workspace request")
-                if use_repo_lock or use_multi_repo:
+            try:
+                mark_progress(
+                    job_id, stage="WAITING_EXECUTION_QUEUE", progress=5, message="Waiting for provision execution slot"
+                )
+                async with queue_provision_jobs(
+                    queue_tag="create_workspace", cancel_check=lambda: is_cancel_requested(job_id)
+                ):
+                    mark_running(job_id, stage="VALIDATING_INPUT", progress=10, message="Validating workspace request")
                     mark_progress(job_id, stage="WAITING_REPO_LOCK", progress=15, message="Waiting for repository lock")
-                    try:
-                        async with lock_workspace_repo_creation(
-                            project_path=project_path,
-                            git_repo_url=creation_lock_url,
-                        ):
-                            if use_multi_repo:
-                                mark_progress(
-                                    job_id, stage="CREATING_WORKSPACE", progress=25, message="Creating workspace"
+                    async with _workspace_creation_lock(context):
+                        try:
+                            mark_progress(job_id, stage="CREATING_WORKSPACE", progress=25, message="Creating workspace")
+                            result = await run_provision_io(
+                                _create_workspace_sync, job_id=job_id, creator_id=creator_id, context=context
+                            )
+                            workspace_id = str(result["workspace_id"])
+                            mark_progress(
+                                job_id,
+                                stage="MATERIALIZE_REPOS" if multi_repo else "CLONING_REPOSITORY",
+                                progress=40,
+                                message="Preparing workspace repositories",
+                            )
+                            with git_progress.observe(activity):
+                                materialization = await run_provision_io(
+                                    _materialize_workspace_repos_sync, workspace_id=workspace_id, job_id=job_id
                                 )
-                                result = await run_provision_io(
-                                    _create_workspace_sync,
-                                    job_id=job_id,
-                                    creator_id=creator_id,
-                                    context=context,
-                                )
-                                mark_progress(
-                                    job_id,
-                                    stage="MATERIALIZE_REPOS",
-                                    progress=40,
-                                    message="Preparing workspace repositories",
-                                )
-                                repo_result = await run_provision_io(
-                                    _materialize_workspace_repos_sync,
-                                    workspace_id=str(result.get("workspace_id") or "").strip(),
-                                    job_id=job_id,
-                                )
-                                result["repository_materialization"] = repo_result
-                                outcomes = repo_result.get("repositories") or []
-                                by_repo = {row["repository_id"]: row for row in outcomes}
-                                for repository in result.get("repositories") or []:
-                                    outcome = by_repo.get(repository["repository_id"], {})
-                                    repository.update(
-                                        state=outcome.get("state", "FAILED"),
-                                        base_commit_sha=outcome.get("base_commit_sha"),
-                                        error_message=outcome.get("error"),
-                                    )
-                                failed = [row for row in outcomes if row.get("state") != "READY"]
-                                if failed or len(outcomes) != len(result.get("repositories") or []):
-                                    details = "; ".join(
-                                        f"{row.get('repo_name')}: {row.get('error') or 'Repository is not ready'}"
-                                        for row in failed
-                                    )
-                                    raise ValueError(details or "Repository preparation results are incomplete")
-                            else:
-                                mark_progress(
-                                    job_id,
-                                    stage="CLONING_REPOSITORY",
-                                    progress=30,
-                                    message="Cloning workspace repository",
-                                )
-                                result = await run_provision_io(
-                                    _create_workspace_sync,
-                                    job_id=job_id,
-                                    creator_id=creator_id,
-                                    context=context,
-                                )
-                    except LockAcquireTimeout as exc:
-                        raise git_worktree_service.GitWorktreeError(
-                            "Workspace repository is busy. Please retry later.",
-                            status_code=503,
-                            code="WORKSPACE_REPO_LOCK_TIMEOUT",
-                        ) from exc
-                else:
-                    mark_progress(job_id, stage="CREATING_WORKSPACE", progress=40, message="Creating workspace")
-                    result = await run_provision_io(
-                        _create_workspace_sync,
-                        job_id=job_id,
-                        creator_id=creator_id,
-                        context=context,
+                            _apply_repository_outcomes(result, materialization)
+                            mark_success(
+                                job_id,
+                                stage="COMPLETED",
+                                message="Workspace is ready",
+                                result_json=result,
+                                workspace_id=workspace_id,
+                            )
+                        except _WORKSPACE_CANCELLED:
+                            await run_provision_io(_cancel_workspace_sync, job_id=job_id)
+                            return
+                audit_log(
+                    action="create_workspace",
+                    outcome="success",
+                    resource_type="workspace",
+                    resource_id=workspace_id,
+                    user_id=creator_id,
+                    job_id=job_id,
+                )
+            except (*_WORKSPACE_CANCELLED, AgentAttemptFencedError):
+                raise
+            except Exception as exc:
+                if isinstance(exc, LockAcquireTimeout):
+                    reason = (
+                        "WORKSPACE_QUEUE_TIMEOUT"
+                        if exc.resource_type == "provision_queue"
+                        else "WORKSPACE_REPO_LOCK_TIMEOUT"
                     )
+                    cause = git_worktree_service.GitWorktreeError(str(exc), status_code=503, code=reason)
+                else:
+                    materialization = (result or {}).get("repository_materialization") or {}
+                    failure = materialization.get("failure")
+                    cause = WorkspaceProvisionFailure.model_validate(failure) if failure else exc
+                    logger.exception("Workspace provision job failed: job_id={}, error={}", job_id, str(exc))
+                mark_failed(
+                    job_id,
+                    stage="FAILED",
+                    message="Workspace provisioning failed",
+                    error_message=str(exc),
+                    result_json=result,
+                    workspace_error=cause,
+                )
+                audit_log(
+                    action="create_workspace",
+                    outcome="failed",
+                    resource_type="workspace",
+                    user_id=creator_id,
+                    job_id=job_id,
+                    reason=str(exc),
+                )
+        except _WORKSPACE_CANCELLED:
+            async with _workspace_creation_lock(context):
+                await run_provision_io(_cancel_workspace_sync, job_id=job_id)
 
-            workspace_id = str(result.get("workspace_id") or "").strip()
-            mark_success(
-                job_id,
-                stage="COMPLETED",
-                message="Workspace is ready",
-                result_json=result,
-                workspace_id=workspace_id or None,
-            )
-            audit_log(
-                action="create_workspace",
-                outcome="success",
-                resource_type="workspace",
-                resource_id=workspace_id or None,
-                user_id=creator_id,
-                job_id=job_id,
-            )
-        except LockAcquireTimeout as exc:
-            err = "Provision queue is busy. Please retry later."
-            mark_failed(
-                job_id,
-                stage="FAILED",
-                message="Workspace provisioning failed",
-                error_message=err,
-                workspace_error=git_worktree_service.GitWorktreeError(err, code="WORKSPACE_QUEUE_TIMEOUT"),
-            )
-            logger.warning(
-                "Workspace provision lock timeout: job_id={}, resource_type={}, lock_key={}",
-                job_id,
-                exc.resource_type,
-                exc.lock_key,
-            )
-            audit_log(
-                action="create_workspace",
-                outcome="failed",
-                resource_type="workspace",
-                user_id=creator_id,
-                job_id=job_id,
-                reason=err,
-            )
-        except AgentAttemptFencedError:
-            raise
-        except Exception as exc:
-            logger.exception("Workspace provision job failed: job_id={}, error={}", job_id, str(exc))
-            materialization = (result or {}).get("repository_materialization") or {}
-            failure = materialization.get("failure")
-            mark_failed(
-                job_id,
-                stage="FAILED",
-                message="Workspace provisioning failed",
-                error_message=str(exc),
-                result_json=result,
-                workspace_error=WorkspaceProvisionFailure.model_validate(failure) if failure else exc,
-            )
-            audit_log(
-                action="create_workspace",
-                outcome="failed",
-                resource_type="workspace",
-                user_id=creator_id,
-                job_id=job_id,
-                reason=str(exc),
-            )
+
+def _apply_repository_outcomes(result: dict, materialization: dict) -> None:
+    result["repository_materialization"] = materialization
+    outcomes = materialization.get("repositories") or []
+    by_repo = {row["repository_id"]: row for row in outcomes}
+    repositories = result.get("repositories") or []
+    for repository in repositories:
+        outcome = by_repo.get(repository["repository_id"], {})
+        repository.update(
+            state=outcome.get("state", "FAILED"),
+            base_commit_sha=outcome.get("base_commit_sha"),
+            error_message=outcome.get("error"),
+        )
+    if len(outcomes) != len(repositories) or any(row.get("state") != "READY" for row in outcomes):
+        raise ValueError("Workspace repository preparation failed")
 
 
 def _ensure_not_cancelled(job_id: str) -> None:

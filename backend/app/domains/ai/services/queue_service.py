@@ -12,12 +12,13 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core import workspace_output
 from app.core.logging import audit_log
 from app.domains.ai.models.ai_job import AiJobStatus, SddAiJob
-from app.domains.ai.schemas.queue import QueueJobActions, QueueJobItem
+from app.domains.ai.schemas.queue import QueueJobActions, QueueJobItem, WorkspaceJobOutput
 from app.domains.api_mock.models.api_mock import SddApiMockJob, SddApiMockProject
 from app.domains.api_mock.services import api_mock_service
-from app.domains.auth.models.user import User, WorkspaceMember, WorkspacePermission
+from app.domains.auth.models.user import User, Workspace, WorkspaceMember, WorkspacePermission
 from app.domains.skill.models.skill import SddSkill, SddSkillAnalysis
 from app.domains.skill.services import skill_analysis_service
 from app.domains.task.models.task import SddTask
@@ -440,7 +441,7 @@ def _present_job(db: Session, job: SddAiJob, user_id: str) -> QueueJobItem:  # n
             and job_type in {"CREATE_TASK", "CREATE_WORKSPACE", "IMPORT_SKILL"}
         )
         can_stop = (
-            job_type == "CREATE_TASK"
+            job_type in {"CREATE_TASK", "CREATE_WORKSPACE"}
             and business_record_exists
             and _is_mine(job.creator_id, user_id)
             and status in {"PENDING", "RUNNING"}
@@ -581,13 +582,43 @@ def list_queue_jobs(
     return [_present_job(db, job, user_id) for job in rows], total
 
 
-def get_queue_job(db: Session, *, source: str, job_id: str, user_id: str) -> QueueJobItem:
+def _visible_job(db: Session, *, source: str, job_id: str, user_id: str) -> SddAiJob:
     if source not in QUEUE_SOURCES:
         raise ValueError("Unsupported queue source")
     job = _visible_query(db, user_id).filter(SddAiJob.id == job_id, _source_filter(source)).first()
     if job is None:
         raise LookupError("Queue job not found")
-    return _present_job(db, job, user_id)
+    return job
+
+
+def get_queue_job(db: Session, *, source: str, job_id: str, user_id: str) -> QueueJobItem:
+    return _present_job(db, _visible_job(db, source=source, job_id=job_id, user_id=user_id), user_id)
+
+
+def get_workspace_output(db: Session, *, source: str, job_id: str, user_id: str, after: str) -> WorkspaceJobOutput:
+    from app.workspace_host import client as workspace_host
+
+    job = _visible_job(db, source=source, job_id=job_id, user_id=user_id)
+    if source != QUEUE_SOURCE_PROVISION or job.job_type != ProvisionJobType.CREATE_WORKSPACE.value:
+        raise LookupError("Workspace Git output is unavailable for this job")
+    snapshot = workspace_output.load(provision_job_service.workspace_output_key(job.id))
+    if (
+        settings.WORKSPACE_HOST_MODE == "remote"
+        and job.workspace_id
+        and (not snapshot or job.status in {AiJobStatus.PENDING, AiJobStatus.RUNNING, AiJobStatus.TERMINATING})
+    ):
+        profile = db.query(Workspace.workspace_host).filter_by(id=job.workspace_id).scalar()
+        if profile and profile["node_id"] == settings.WORKSPACE_NODE_ID:
+            row = db.get(SddProvisionJob, job_id)
+            context = row.context_json or {} if row else {}
+            identifier = workspace_host.operation_identifier(
+                provision_job_service.workspace_operation(context), context.get("workspace_operation_key") or job.id
+            )
+            snapshot = workspace_host.preparation_output(identifier) or snapshot
+    if not snapshot:
+        return WorkspaceJobOutput()
+    revision = snapshot["revision"]
+    return WorkspaceJobOutput(revision=revision, lines=None if revision == after else snapshot["lines"])
 
 
 def start_provision_job(new_job_id: str, job_type: str) -> None:
@@ -613,7 +644,8 @@ def stop_queue_job(
     if not item.actions.can_stop:
         raise ValueError("Stopping this job is not available")
     if source == QUEUE_SOURCE_PROVISION:
-        provision_job_service.request_cancel(db, db.get(SddProvisionJob, job_id))
+        if not provision_job_service.request_cancel(db, db.get(SddProvisionJob, job_id)):
+            raise ValueError("Job already finished")
     elif source == QUEUE_SOURCE_AGENT:
         from app.domains.ai.services.jobs.attempts import cancel_job
 

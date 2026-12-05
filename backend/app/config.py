@@ -99,6 +99,8 @@ class Settings(BaseSettings):
     GIT_COMMAND_TIMEOUT_SECONDS: int = 180
     # 工作区完整克隆可包含大量历史对象，独立于短 Git 命令设置超时。
     GIT_CLONE_TIMEOUT_SECONDS: int = Field(default=900, ge=1)
+    WORKSPACE_GIT_IDLE_TIMEOUT_SECONDS: float = Field(default=180, gt=0)
+    WORKSPACE_GIT_MAX_TIMEOUT_SECONDS: float = Field(default=7200, gt=0)
 
     @property
     def DATABASE_URL(self) -> str:

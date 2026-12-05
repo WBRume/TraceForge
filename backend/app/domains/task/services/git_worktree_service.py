@@ -88,9 +88,9 @@ def _run_git_raw(args: list[str], *, cwd: str | None = None) -> subprocess.Compl
         raise GitWorktreeError("Git executable not found in PATH", status_code=500, code="GIT_UNAVAILABLE") from exc
     except ProcessTimeoutError as exc:
         raise GitWorktreeError(
-            f"Git command timed out after {exc.timeout_seconds:g}s: git {args[0]}",
+            f"Git {'progress' if exc.idle else 'total'} timeout after {exc.timeout_seconds:g}s: git {args[0]}",
             status_code=504,
-            code=timeout_code(args[0]),
+            code=timeout_code(args[0], idle=exc.idle),
             timeout_seconds=exc.timeout_seconds,
         ) from exc
 
